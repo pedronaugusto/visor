@@ -560,20 +560,20 @@ pub const Layers = struct {
     /// palette entry (or the transparent index). Invalid input is rejected
     /// before changing the image. The palette is the caller's, as in morse.
     pub fn storeSixel(l: *Layers, id: ImageId, image_data: morse.Sixel) StoreSixelError!void {
-        const pixel_count = (aegis.int.Checked(usize).init(image_data.width).mul(image_data.height) catch return error.InvalidImage).raw();
+        const pixel_count = aegis.int.Checked(usize).init(image_data.width).mul(image_data.height) catch return error.InvalidImage;
         const channels: usize = if (image_data.pixels == .rgba) 4 else 1;
-        const len = (aegis.int.Checked(usize).init(pixel_count).mul(channels) catch return error.InvalidImage).raw();
+        const len = pixel_count.mul(channels) catch return error.InvalidImage;
         const pixels = switch (image_data.pixels) {
             .indexed => |v| v,
             .rgba => |v| v,
         };
-        if (pixel_count == 0 or pixels.len != len or image_data.palette.len == 0 or image_data.palette.len > morse.sixel_palette_max) return error.InvalidImage;
+        if (pixel_count.eql(.init(0)) or !len.eql(.init(pixels.len)) or image_data.palette.len == 0 or image_data.palette.len > morse.sixel_palette_max) return error.InvalidImage;
         if (image_data.pixels == .indexed) for (pixels) |index| {
             if (index >= image_data.palette.len and index != image_data.transparent) return error.InvalidImage;
         };
         var held: InlineImage = .{ .id = id, .data = try l.gpa.dupe(u8, pixels) };
         errdefer held.deinit(l.gpa);
-        held.scratch = try l.gpa.alloc(u8, (aegis.int.Checked(usize).init(pixel_count).mul(4) catch return error.InvalidImage).raw());
+        held.scratch = try l.gpa.alloc(u8, (pixel_count.mul(4) catch return error.InvalidImage).raw());
         held.palette = try l.gpa.dupe(morse.Rgb, image_data.palette);
         var copied = image_data;
         copied.pixels = if (channels == 4) .{ .rgba = held.data } else .{ .indexed = held.data };

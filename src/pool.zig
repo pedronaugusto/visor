@@ -161,10 +161,10 @@ pub const Graphemes = struct {
     /// invalidate pooled slices.
     pub fn slice(p: *const Graphemes, t: *const Text) SliceError![]const u8 {
         if (!t.isPooled()) return t.inlineSlice() orelse error.InvalidHandle;
-        const off: usize = t.offset().?.raw();
-        const n = t.length().raw();
-        if (off > p.bytes.items.len or n > p.bytes.items.len - off) return error.InvalidHandle;
-        return p.bytes.items[off..][0..n];
+        const off = aegis.int.Checked(usize).init(t.offset().?.raw());
+        const end = off.add(t.length().raw()) catch return error.InvalidHandle;
+        if (end.compare(.init(p.bytes.items.len)) == .gt) return error.InvalidHandle;
+        return p.bytes.items[off.raw()..end.raw()];
     }
 
     /// Empties the pool, keeping the memory. Pooled `Cell.Text` handles
