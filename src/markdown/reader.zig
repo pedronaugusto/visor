@@ -252,11 +252,11 @@ const Reader = struct {
             .list => {},
             .item => {
                 // The marker as written: a bullet, or up to nine digits and their delimiter.
-                const at = span.start.raw();
+                const marker = src[span.start.raw()..];
                 var digits: usize = 0;
-                while (digits < 9 and at + digits < src.len and std.ascii.isDigit(src[at + digits])) digits += 1;
+                while (digits < 9 and digits < marker.len and std.ascii.isDigit(marker[digits])) digits += 1;
                 const start = r.d.own_markers.items.len;
-                try r.d.own_markers.appendSlice(gpa, src[at..][0 .. digits + 1]);
+                try r.d.own_markers.appendSlice(gpa, marker[0 .. digits + 1]);
                 try r.d.own_markers.append(gpa, ' ');
                 try r.items.append(gpa, .{ .start = start, .end = r.d.own_markers.items.len });
             },
