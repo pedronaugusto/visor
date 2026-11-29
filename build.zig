@@ -340,7 +340,6 @@ pub fn dev(b: *std.Build, tools: type) void {
     pictures_tests.root_module.addImport("shakedown", shakedown);
     preflight.addCi(b, p, .{
         .tests = test_step,
-        .portable_tests = true,
         // The release tier fuzzes the properties and runs the suites under
         // ThreadSanitizer. Input is read by a task beside the caller's,
         // handed over through a queue, and stopped by a cancel; a race at
