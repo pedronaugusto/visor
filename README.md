@@ -873,13 +873,13 @@ structural marks. `examples/gallery.zig` includes a themed document.
 
 | Platform | Tested |
 | --- | --- |
-| Linux | `ubuntu-latest` in CI, every tier |
-| macOS | `macos-latest` in CI, the merge and release tiers |
-| Windows | `windows-latest` in CI, the merge and release tiers |
+| Linux | `ubuntu-latest` in CI, every tier; `ubuntu-24.04-arm`, musl, riscv64 under QEMU and FreeBSD under KVM nightly |
+| macOS | `macos-latest` in CI, every tier |
+| Windows | `windows-latest` in CI, every tier; `windows-11-arm` nightly |
 
 Everything but `tty` is arithmetic and bytes, so the same source builds
 wherever Zig does; `bay check -Dtarget=...` compiles both suites and
-the examples without running them, and CI does that for `x86_64-linux-gnu`,
+the examples without running them, and the release tier does that for `x86_64-linux-gnu`,
 `aarch64-linux-gnu`, `x86_64-linux-musl`, `x86_64-windows-gnu`,
 `aarch64-windows-gnu`, `x86_64-macos` and `aarch64-macos`.
 
