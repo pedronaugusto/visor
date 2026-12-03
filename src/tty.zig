@@ -91,6 +91,9 @@ pub const Tty = struct {
     pub const ModeError = error{
         NotATerminal,
         Unexpected,
+        /// The `Io` is `conduit.testing`'s, a simulation, whose terminal has
+        /// no modes of the system's.
+        Unsupported,
         /// On Windows: the output would not go raw, and the input, made raw before it, would
         /// not come back: the terminal's input is left raw.
         InputLeftRaw,
@@ -144,13 +147,13 @@ pub const Tty = struct {
     ///
     /// The mode is remembered here, and this terminal is registered so
     /// `restoreGlobal` can put it back from a panic.
-    pub fn raw(t: *Tty) ModeError!void {
+    pub fn raw(t: *Tty, io: Io) ModeError!void {
         if (t.saved != null) return;
         if (is_windows) {
-            const input_mode = terminal.rawMode(t.inputFile().handle) catch |err| return modeError(err);
-            const output_mode = terminal.rawMode(t.outputFile().handle) catch |err| {
+            const input_mode = terminal.rawMode(io, t.inputFile().handle) catch |err| return modeError(err);
+            const output_mode = terminal.rawMode(io, t.outputFile().handle) catch |err| {
                 // The output's failure is the one reported, unless the input stays raw.
-                terminal.restore(t.inputFile().handle, input_mode) catch return error.InputLeftRaw;
+                terminal.restore(io, t.inputFile().handle, input_mode) catch return error.InputLeftRaw;
                 return modeError(err);
             };
             const saved: Saved = .{
@@ -163,7 +166,7 @@ pub const Tty = struct {
             t.register();
             return;
         }
-        const was = terminal.rawMode(t.outputFile().handle) catch |err| return modeError(err);
+        const was = terminal.rawMode(io, t.outputFile().handle) catch |err| return modeError(err);
         const saved: Saved = .{ .handle = t.outputFile().handle, .mode = was };
         t.saved = saved;
         t.register();
@@ -216,7 +219,7 @@ pub const Tty = struct {
         modes: render.Modes,
     ) EnterError!void {
         if (t.own_renderer != null or r.entered() != null) return error.AlreadyEntered;
-        try t.raw();
+        try t.raw(io);
         t.own_renderer = r;
         var buffer: [256]u8 = undefined;
         var out = t.writer(io, &buffer);
@@ -249,8 +252,8 @@ pub const Tty = struct {
     /// source for the rest where the terminal has it: the report arrives on
     /// the input stream, in step with everything else, rather than out of
     /// band and after the fact.
-    pub fn size(t: *Tty) SizeError!Winsize {
-        const got = terminal.winSize(t.outputFile().handle) catch |err| return switch (err) {
+    pub fn size(t: *Tty, io: Io) SizeError!Winsize {
+        const got = terminal.winSize(io, t.outputFile().handle) catch |err| return switch (err) {
             error.NotATerminal => error.NotATerminal,
             error.Unexpected => error.Unexpected,
         };
@@ -370,6 +373,7 @@ pub const Tty = struct {
 fn modeError(err: terminal.RawModeError) Tty.ModeError {
     return switch (err) {
         error.NotATerminal => error.NotATerminal,
+        error.Unsupported => error.Unsupported,
         error.ProcessOrphaned, error.Unexpected => error.Unexpected,
     };
 }
@@ -413,11 +417,16 @@ fn closeFile(file: *Io.File, io: Io) void {
 /// undone through a buffer on the stack and output that may fail. On POSIX,
 /// raw mode comes back first and the output never waits for space.
 fn restoreSaved(was: Saved, renderer: ?*Renderer) Tty.Restored {
+    // A mode is saved only once raw mode was had from the system, through an
+    // `Io` whose terminal is the system's (under `conduit.testing`'s it is
+    // `Unsupported`), so it goes back through the process's own: a panic
+    // handler has no `Io` of the caller's to use.
+    const system_io = Io.Threaded.global_single_threaded.io();
     // Raw mode must come back even when output cannot accept a byte. Every
     // step is tried and its outcome kept: the caller may be a panic handler,
     // and a step that fails must not stop the next.
     var done: Tty.Restored = .{};
-    if (!is_windows) done.mode = succeeded(terminal.restore(was.handle, was.mode));
+    if (!is_windows) done.mode = succeeded(terminal.restore(system_io, was.handle, was.mode));
     if (renderer) |r| {
         var buffer: [512]u8 = undefined;
         var out: Writer = .fixed(&buffer);
@@ -427,8 +436,8 @@ fn restoreSaved(was: Saved, renderer: ?*Renderer) Tty.Restored {
         done.screen = whole and wrote.all and wrote.flags_back;
     }
     if (is_windows) {
-        const input = succeeded(terminal.restore(was.input, was.input_mode));
-        const output = succeeded(terminal.restore(was.output, was.output_mode));
+        const input = succeeded(terminal.restore(system_io, was.input, was.input_mode));
+        const output = succeeded(terminal.restore(system_io, was.output, was.output_mode));
         done.mode = input and output;
     }
     return done;
@@ -520,9 +529,9 @@ fn readUntil(io: Io, file: Io.File, buf: []u8, part: []const u8) ![]const u8 {
 /// `std.posix.tcgetattr`: with a C library linked on Linux it writes the C
 /// library's `struct termios` over std's kernel-layout one, which is
 /// smaller, and the stack under it is overwritten.
-fn attributesOf(handle: terminal.Handle) !std.posix.termios {
-    const found = try terminal.rawMode(handle);
-    try terminal.restore(handle, found);
+fn attributesOf(io: Io, handle: terminal.Handle) !std.posix.termios {
+    const found = try terminal.rawMode(io, handle);
+    try terminal.restore(io, handle, found);
     return found.termios;
 }
 
@@ -531,7 +540,7 @@ test "entering through the terminal arms the way back, and the panic path undoes
     var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
     defer pair.close(testing.io);
     var t: Tty = .adopt(pair.slaveFile());
-    const before = try attributesOf(t.adoptedFile().handle);
+    const before = try attributesOf(std.testing.io, t.adoptedFile().handle);
 
     var r: Renderer = try .init(testing.allocator, .{ .cols = 4, .rows = 2 });
     defer r.deinit();
@@ -566,7 +575,7 @@ test "entering through the terminal arms the way back, and the panic path undoes
     const undone = try readUntil(testing.io, pair.readFile(), &out, "\x1b[<u\x1b[?1049l");
     try testing.expect(std.mem.endsWith(u8, undone, want.buffered()));
     try testing.expect(std.mem.endsWith(u8, undone, "\x1b[<u\x1b[?1049l"));
-    var after = try attributesOf(t.adoptedFile().handle);
+    var after = try attributesOf(std.testing.io, t.adoptedFile().handle);
     // A BSD kernel marks input for retyping whenever canonical mode comes
     // back without a flush that waits on the output; it clears on the next
     // read and is not part of the mode that was found.
@@ -610,7 +619,7 @@ test "this program's terminal opens as a value that moves until its first use, a
         var first = opened;
         var t = first;
         first = undefined;
-        _ = t.size() catch {};
+        _ = t.size(std.testing.io) catch {};
         _ = t.inputFile();
         t.close(testing.io);
     } else |_| {}
@@ -622,7 +631,7 @@ test "the size carries the text area in pixels where the terminal set it" {
     defer pair.close(testing.io);
 
     var t: Tty = .adopt(pair.slaveFile());
-    const ws = try t.size();
+    const ws = try t.size(std.testing.io);
     try testing.expectEqual(@as(u16, 132), ws.cells.cols);
     try testing.expectEqual(@as(u16, 40), ws.cells.rows);
     try testing.expectEqual(@as(u32, 1188), ws.area.width);
@@ -640,7 +649,7 @@ test "a file that is not a terminal has no size" {
         _ = std.posix.system.close(fds[1]);
     }
     var t: Tty = .adopt(.{ .handle = fds[0], .flags = .{ .nonblocking = false } });
-    try testing.expectError(error.NotATerminal, t.size());
+    try testing.expectError(error.NotATerminal, t.size(std.testing.io));
 }
 
 /// The pseudo-terminal the suite runs against is conduit's, as the
@@ -716,8 +725,8 @@ test "panic restoration restores every raw terminal and clears its registration"
     var b: Tty = .adopt(second.slaveFile());
     defer _ = a.restore();
     defer _ = b.restore();
-    try a.raw();
-    try b.raw();
+    try a.raw(std.testing.io);
+    try b.raw(std.testing.io);
     restoreGlobal();
     try testing.expect(a.saved == null);
     try testing.expect(b.saved == null);

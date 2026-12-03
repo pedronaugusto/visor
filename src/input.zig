@@ -75,7 +75,11 @@ pub const Input = struct {
 
     /// Anything reading can fail with, cancellation included.
     /// `error.EndOfStream` is the terminal gone.
-    pub const Error = Io.File.ReadStreamingError;
+    pub const Error = Io.File.ReadStreamingError || error{
+        /// Windows: the `Io` is `conduit.testing`'s, a simulation, whose
+        /// console input the system cannot be asked about.
+        Unsupported,
+    };
 
     /// What `init` refuses.
     pub const InitError = error{EmptyReadBuffer};
@@ -137,7 +141,7 @@ pub const Input = struct {
             if (in.resize_due) {
                 in.resize_due = false;
                 // A size the terminal will not tell is no resize to report; the next read goes on.
-                if (in.tty.size() catch null) |ws| return .{ .resize = .{
+                if (in.tty.size(io) catch null) |ws| return .{ .resize = .{
                     .rows = ws.cells.rows,
                     .cols = ws.cells.cols,
                     .ypixels = ws.area.height,
@@ -214,11 +218,11 @@ pub const Input = struct {
                 .timed_out => return if (lim.expires) .expired else .quiet,
             }
             var records: [16]console.InputRecord = undefined;
-            const n = try console.peekInput(file.handle, &records);
+            const n = try console.peekInput(io, file.handle, &records);
             if (keyWaiting(records[0..n])) return in.readBlocking(io, file);
             // Nothing a read would return: take those records off and wait
             // again.
-            _ = try console.readInput(file.handle, records[0..n]);
+            _ = try console.readInput(io, file.handle, records[0..n]);
         }
     }
 

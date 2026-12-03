@@ -13,7 +13,7 @@ pub fn main(init: std.process.Init) !void {
     const io = init.io;
     var tty = try visor.Tty.open(io);
     defer tty.close(io);
-    var session = try visor.Session.init(init.gpa, try tty.size(), .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+    var session = try visor.Session.init(init.gpa, try tty.size(io), .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
     defer session.deinit();
     // The way out is taken however the session ended, a partial entry included,
     // and a failure to leave is the program's error, after the session's own.

@@ -13,8 +13,8 @@
         },
 
         .conduit = .{
-            .url = "git+https://github.com/pedronaugusto/conduit#35556fa2b7c58cc8a4b675ac33587a8c2442ea11",
-            .hash = "conduit-0.10.6-4rIA7yXpFgB1Cz8RSr4GIoOf7oIArwmsWL1YeT6NhT8b",
+            .url = "git+https://github.com/pedronaugusto/conduit#fba57a5db74ca7a51dfa6d54b1a88babee493569",
+            .hash = "conduit-0.10.6-4rIA7wimFwBQNIWW3mLoLKrtOnHf0lPMOPljFhYS8ocD",
         },
 
         .reactor = .{
