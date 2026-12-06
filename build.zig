@@ -247,8 +247,14 @@ pub fn dev(b: *std.Build, tools: type) void {
             .imports = benchImports(b, target, optimize),
         }),
     });
-    // As preflight gives the benchmark program itself: the shakedown visor declares.
+    // As preflight gives the benchmark program itself: the shakedown visor
+    // declares, and the build's provenance `main` records. The module is the
+    // program's whole, so each of its public declarations compiles here as in
+    // the program.
     bench_tests.root_module.addImport("shakedown", b.dependency("shakedown", .{ .target = target, .optimize = optimize }).module("shakedown"));
+    const bench_metadata = b.addOptions();
+    bench_metadata.addOption([]const u8, "commit", "test");
+    bench_tests.root_module.addOptions("preflight_bench_options", bench_metadata);
     test_step.dependOn(&b.addRunArtifact(bench_tests).step);
     check_step.dependOn(&bench_tests.step);
 
