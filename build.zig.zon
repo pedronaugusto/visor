@@ -23,8 +23,8 @@
         },
 
         .warp = .{
-            .url = "git+https://github.com/pedronaugusto/warp#721f1d2848e24a22ce34e8b79ee56c4a4d026db9",
-            .hash = "warp-0.5.1-JASxFYhvMQAtk548EFSoHDOSPlWJ6EtsQzHAdDtct3rt",
+            .url = "git+https://github.com/pedronaugusto/warp#82b38668840a7b3ff62655226922c337a03297a4",
+            .hash = "warp-0.5.1-JASxFY50MQAi2V2-4emlGeJwHif0vIKGeWGVHyxfzfmG",
         },
 
         .xenoglyph = .{
@@ -37,8 +37,8 @@
             .lazy = true,
         },
         .aperture = .{
-            .url = "git+https://github.com/pedronaugusto/aperture#89bbed9e1460b4fc54ae29038ceeba51b8283286",
-            .hash = "aperture-0.1.1-a2JfsqZOCAAAR6yp3lOONx9zp9XPmMZTenr3cSkj711J",
+            .url = "git+https://github.com/pedronaugusto/aperture#a9320684fbcc64219aaf84d54071027291ae30f9",
+            .hash = "aperture-0.1.1-a2JfsqZOCABmMDdna8Uro8q-avTgjzwkzwO0JrFDtSFK",
             .lazy = true,
         },
     },
