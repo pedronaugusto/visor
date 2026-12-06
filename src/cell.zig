@@ -21,7 +21,7 @@ const std = @import("std");
 const morse = @import("dependencies.zig").morse;
 const geom = @import("geom.zig");
 const aegis = @import("dependencies.zig").aegis;
-const native_endian = @import("builtin").cpu.arch.endian();
+const native_endian = @import("builtin").target.cpu.arch.endian();
 
 /// Identity of one complete screen pool; compaction issues a new identity.
 pub const PoolGeneration = aegis.id.Id(struct {}, u64);
