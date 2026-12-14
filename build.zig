@@ -371,7 +371,6 @@ pub fn dev(b: *std.Build, tools: type) void {
         .program = p.path("ci/consumer.zig"),
         .modules = &.{ "visor", "visor.markdown", "visor.pictures" },
         // conduit waits through reactor, and visor listens for a resize through it.
-        .packages = &.{ morse, conduit, reactor, warp, xenoglyph, aegis, datapad, aperture },
     });
     addLeanConsumerCheck(b, p, "markdown", module, markdown, datapad);
     addLeanConsumerCheck(b, p, "pictures", module, pictures, aperture);
