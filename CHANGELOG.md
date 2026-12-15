@@ -30,6 +30,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Requires Zig 0.17.1 (`minimum_zig_version`), the family's Zig.
 - visor's own development holds it to the family's policy: `"policy": "family"` in ci/preflight.json, beside the hardened profile ci/workflow.json declares; the hardened and hardened-tsan legs pass.
 - Pins aegis 0.5.0, morse 0.9.0, xenoglyph 0.6.2, datapad 0.1.0, aperture a932068, warp 82b3866 (warp 0.5.1 with `Inflate.Contiguous`, through which aperture's PNG inflates at every size; aperture on the same warp), conduit 57f07d3 (its console calls refused off Windows, where visor never makes them) and reactor 1482daf, each on aegis 0.5.0, so a program on visor and aperture links one warp and one aegis; development on shakedown 1f0ff62 and preflight fab26f2, and the workflow generated for that preflight's ci, release and nightly tiers. Nothing visor calls changed.
 - The development build adds `check-pictures-consumer`: no module aperture's build made is in the module graph of a program on `visor` alone.

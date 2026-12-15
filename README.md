@@ -10,7 +10,7 @@ and the base never imports it.
 
 ## Install
 
-Requires Zig 0.17.0.
+Requires Zig 0.17.1.
 
 ```sh
 zig fetch --save git+https://github.com/pedronaugusto/visor
@@ -893,7 +893,7 @@ compiled and not run.
 
 ## Built with
 
-- [Zig](https://ziglang.org) 0.17.0 and its standard library.
+- [Zig](https://ziglang.org) 0.17.1 and its standard library.
 - [morse](https://github.com/pedronaugusto/morse) writes every escape sequence and
   parses every reply; [conduit](https://github.com/pedronaugusto/conduit)'s
   `conduit.tty` makes the terminal's own calls;

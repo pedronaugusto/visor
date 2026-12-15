@@ -42,7 +42,7 @@
             .lazy = true,
         },
     },
-    .minimum_zig_version = "0.17.0",
+    .minimum_zig_version = "0.17.1",
     .fingerprint = 0xfc47eb8a53109791,
     .paths = .{
         "build.zig",
