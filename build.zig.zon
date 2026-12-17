@@ -37,8 +37,8 @@
             .lazy = true,
         },
         .aperture = .{
-            .url = "git+https://github.com/pedronaugusto/aperture#fa1a4a32fc482d8c50f2c5075b3210098514e7cf",
-            .hash = "aperture-0.1.1-a2Jfsv9OCAAtGfOLUizfG_Eo7OqMEjvVgNKQaO3l5Oxf",
+            .url = "git+https://github.com/pedronaugusto/aperture#a2dd3f24226f7d4de6395443e3c4e05cf6ec261b",
+            .hash = "aperture-0.1.1-a2Jfsv9OCACb7A9jJwrOKtgsiDYIyUE1C7AZqRTI0VxR",
             .lazy = true,
         },
     },
