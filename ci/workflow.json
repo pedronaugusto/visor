@@ -1,5 +1,5 @@
 {
-  "release_legs": "one",
+  "release_legs": "pairs",
   "compile_step": "check",
   "targets": [
     "x86_64-linux-gnu",
