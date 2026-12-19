@@ -405,15 +405,18 @@ fn corrupt(r: *Renderer, src: *Source) void {
 }
 
 test "the round trip holds against a terminal measuring by codepoint" {
-    try checked(roundTrip, .{textmod.Method.wcwidth}, null);
+    const cases = checked(roundTrip, .{textmod.Method.wcwidth}, null);
+    try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
 }
 
 test "the round trip holds against a terminal measuring by cluster" {
-    try checked(roundTrip, .{textmod.Method.unicode}, null);
+    const cases = checked(roundTrip, .{textmod.Method.unicode}, null);
+    try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
 }
 
 test "the round trip holds against a terminal told every width" {
-    try checked(roundTrip, .{textmod.Method.explicit}, null);
+    const cases = checked(roundTrip, .{textmod.Method.explicit}, null);
+    try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
 }
 
 /// The properties across resizes: the terminal takes a new size first and
@@ -514,15 +517,18 @@ fn nextSize(src: *Source, from: geom.Size) geom.Size {
 }
 
 test "the round trip holds across resizes against a terminal measuring by codepoint" {
-    try checked(roundTripResize, .{textmod.Method.wcwidth}, null);
+    const cases = checked(roundTripResize, .{textmod.Method.wcwidth}, null);
+    try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
 }
 
 test "the round trip holds across resizes against a terminal measuring by cluster" {
-    try checked(roundTripResize, .{textmod.Method.unicode}, null);
+    const cases = checked(roundTripResize, .{textmod.Method.unicode}, null);
+    try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
 }
 
 test "the round trip holds across resizes against a terminal told every width" {
-    try checked(roundTripResize, .{textmod.Method.explicit}, null);
+    const cases = checked(roundTripResize, .{textmod.Method.explicit}, null);
+    try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
 }
 
 /// The rows of a terminal the inline screen occupies, compared with the
@@ -639,11 +645,13 @@ fn roundTripInline(gpa: Allocator, src: *Source, method: textmod.Method, tally: 
 }
 
 test "the round trip holds for an inline screen measuring by codepoint" {
-    try checked(roundTripInline, .{textmod.Method.wcwidth}, null);
+    const cases = checked(roundTripInline, .{textmod.Method.wcwidth}, null);
+    try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
 }
 
 test "the round trip holds for an inline screen measuring by cluster" {
-    try checked(roundTripInline, .{textmod.Method.unicode}, null);
+    const cases = checked(roundTripInline, .{textmod.Method.unicode}, null);
+    try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
 }
 
 //=========================================================================
@@ -917,7 +925,8 @@ const PictureRun = struct {
 };
 
 test "pictures placed, moved, stacked and taken down keep every frame idempotent and out of the text pass" {
-    try checked(imageRoundTrip, .{}, null);
+    const cases = checked(imageRoundTrip, .{}, null);
+    try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
 }
 
 //=========================================================================
@@ -932,22 +941,33 @@ test "pictures placed, moved, stacked and taken down keep every frame idempotent
 const counting_seed = 0x5eed;
 
 /// `property` over the cases `check` draws, with its draws counted when there
-/// is a `tally`.
-fn checked(comptime property: anytype, args: anytype, tally: ?*Tally) !void {
-    const Run = struct { args: @TypeOf(args), tally: ?*Tally };
-    const body = struct {
-        fn run(r: Run, case: *shakedown.Case) !void {
+/// is a `tally`: what a test hands `shakedown.check`, which each test calls in
+/// its own body, where a fuzzing build's first pass finds the property.
+fn Checked(comptime property: anytype, comptime Args: type) type {
+    return struct {
+        args: Args,
+        tally: ?*Tally,
+
+        fn run(r: @This(), case: *shakedown.Case) !void {
             try @call(.auto, property, .{ testing.allocator, case.source } ++ r.args ++ .{r.tally});
         }
-    }.run;
-    // Counted runs use one seed and stay off the fuzzer: what they assert is
-    // about the generators, so the cases are `check`'s own, the same on every run.
-    try shakedown.check(testing.allocator, Run{ .args = args, .tally = tally }, body, .{ .seed = if (tally != null) counting_seed else null, .fuzz = tally == null });
+
+        // Counted runs use one seed and stay off the fuzzer: what they assert is
+        // about the generators, so the cases are `check`'s own, the same on every run.
+        fn options(r: @This()) shakedown.CheckOptions {
+            return .{ .seed = if (r.tally != null) counting_seed else null, .fuzz = r.tally == null };
+        }
+    };
+}
+
+fn checked(comptime property: anytype, args: anytype, tally: ?*Tally) Checked(property, @TypeOf(args)) {
+    return .{ .args = args, .tally = tally };
 }
 
 test "the round trip's cases draw every size, every operation and every grapheme" {
     var t: Tally = .{};
-    try checked(roundTrip, .{textmod.Method.unicode}, &t);
+    const cases = checked(roundTrip, .{textmod.Method.unicode}, &t);
+    try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
     try testing.expect(t.cols.covers(1, 24));
     try testing.expect(t.rows.covers(1, 12));
     try testing.expect(t.ops.covers(0, 7));
@@ -957,7 +977,8 @@ test "the round trip's cases draw every size, every operation and every grapheme
 
 test "the inline round trip's cases draw every width, prompt and height, and resizes" {
     var t: Tally = .{};
-    try checked(roundTripInline, .{textmod.Method.unicode}, &t);
+    const cases = checked(roundTripInline, .{textmod.Method.unicode}, &t);
+    try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
     try testing.expect(t.cols.covers(1, 24));
     try testing.expect(t.rows.covers(1, 16));
     try testing.expect(t.prompt.covers(0, 15));
@@ -969,7 +990,8 @@ test "the inline round trip's cases draw every width, prompt and height, and res
 
 test "the resize round trip's cases draw every size and several steps" {
     var t: Tally = .{};
-    try checked(roundTripResize, .{textmod.Method.unicode}, &t);
+    const cases = checked(roundTripResize, .{textmod.Method.unicode}, &t);
+    try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
     try testing.expect(t.cols.covers(1, 24));
     try testing.expect(t.rows.covers(1, 12));
     try testing.expect(t.ops.covers(0, 7));
@@ -979,7 +1001,8 @@ test "the resize round trip's cases draw every size and several steps" {
 
 test "the picture property's cases draw every size and every picture operation" {
     var t: Tally = .{};
-    try checked(imageRoundTrip, .{}, &t);
+    const cases = checked(imageRoundTrip, .{}, &t);
+    try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
     try testing.expect(t.cols.covers(2, 24));
     try testing.expect(t.rows.covers(2, 12));
     try testing.expect(t.picture_ops.covers(0, 6));

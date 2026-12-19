@@ -15,9 +15,15 @@
     {
       "name": "conformance",
       "step": "conformance",
-      "os": ["ubuntu-latest", "macos-latest"],
+      "os": [
+        "ubuntu-latest",
+        "macos-latest"
+      ],
       "setup": false,
-      "tiers": ["ci", "nightly"]
+      "tiers": [
+        "ci",
+        "nightly"
+      ]
     }
   ]
 }
