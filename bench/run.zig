@@ -18,6 +18,7 @@
 //! and runs each once there, reading no clock: `zig build test` runs it so.
 
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const bench = @import("shakedown").bench;
 const corpus = @import("corpus.zig");
 const terminal = @import("terminal.zig");
@@ -247,8 +248,8 @@ fn check(a: Allocator, io: Io, env: *const std.process.Environ.Map, program: []c
 }
 
 test "the workloads: 56 operations, 8 drawing-core workloads, each named once" {
-    try std.testing.expectEqual(@as(usize, 56), ops.workloads.len);
-    try std.testing.expectEqual(@as(usize, 8), draw.workloads.len);
+    try expect.equal(@as(usize, 56), ops.workloads.len);
+    try expect.equal(@as(usize, 8), draw.workloads.len);
     const all = draw.workloads ++ ops.workloads;
     @setEvalBranchQuota(20_000);
     inline for (all, 0..) |one, i| {
@@ -264,9 +265,9 @@ test "a staged workload's row takes one frame a sample and keeps its fixture, as
     inline for (all) |entry| {
         const row = harness.row(entry[1], WorkloadError, entry[0]);
         const staged = harness.sampled(entry[1]);
-        try std.testing.expectEqual(!staged, row.grow);
+        try expect.equal(!staged, row.grow);
         try std.testing.expect((row.stage != null) == staged and (row.settle != null) == staged);
-        try std.testing.expectEqual(bench.Lifetime.row, row.fixture.?.lifetime);
+        try expect.equal(bench.Lifetime.row, row.fixture.?.lifetime);
     }
     // The one staged workload is the one whose every frame restyles every cell.
     try std.testing.expectEqualStrings("style_heavy", draw.workloads[4][0]);

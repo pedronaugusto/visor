@@ -79,6 +79,7 @@ fn drawn(indexed: aperture.View, entries: []const [4]u8, registers: []u8) ?u8 {
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 /// A 3x2 RGBA image, a pixel a line.
 const sample = [_]u8{
@@ -99,20 +100,20 @@ test "a sixel picture keeps one register for the pixels it leaves out" {
     defer indexed.deinit();
     var registers: [6]u8 = undefined;
     const transparent = drawn(indexed.view(), indexed.palette.?, &registers).?;
-    try testing.expectEqual(transparent, registers[2]);
-    try testing.expectEqual(transparent, registers[5]);
+    try expect.equal(transparent, registers[2]);
+    try expect.equal(transparent, registers[5]);
     for ([_]usize{ 0, 1, 3, 4 }) |i| try testing.expect(registers[i] != transparent);
-    try testing.expectEqual(registers[0], registers[4]);
-    try testing.expectEqual([4]u8{ 255, 0, 0, 255 }, indexed.palette.?[registers[0]]);
+    try expect.equal(registers[0], registers[4]);
+    try expect.equal([4]u8{ 255, 0, 0, 255 }, indexed.palette.?[registers[0]]);
 
     var layers: visor.Layers = .init(testing.allocator);
     defer layers.deinit();
     const id: visor.ImageId = .fromRaw(7);
     try storeSixel(testing.allocator, &layers, id, sampleView(), .{});
     const stored = layers.image(id).?;
-    try testing.expectEqual(visor.Caps.Pictures.sixel, stored.protocol);
-    try testing.expectEqual(@as(u32, 3), stored.width.raw());
-    try testing.expectEqual(@as(u32, 2), stored.height.raw());
+    try expect.equal(visor.Caps.Pictures.sixel, stored.protocol);
+    try expect.equal(@as(u32, 3), stored.width.raw());
+    try expect.equal(@as(u32, 2), stored.height.raw());
 }
 
 test "an opaque picture has no undrawn register" {
@@ -121,7 +122,7 @@ test "an opaque picture has no undrawn register" {
     var indexed = try aperture.quantize(testing.allocator, view, .{});
     defer indexed.deinit();
     var registers: [2]u8 = undefined;
-    try testing.expectEqual(@as(?u8, null), drawn(indexed.view(), indexed.palette.?, &registers));
+    try expect.equal(@as(?u8, null), drawn(indexed.view(), indexed.palette.?, &registers));
 }
 
 test "an iTerm2 picture is a PNG of the image's pixels" {
@@ -130,13 +131,13 @@ test "an iTerm2 picture is a PNG of the image's pixels" {
     var reader: std.Io.Reader = .fixed(file);
     var back = try aperture.decode(testing.allocator, testing.io, &reader, .rgba8, .{});
     defer back.deinit();
-    try testing.expectEqualSlices(u8, &sample, back.pixels);
+    try expect.equalSlices(u8, &sample, back.pixels);
 
     var layers: visor.Layers = .init(testing.allocator);
     defer layers.deinit();
     const id: visor.ImageId = .fromRaw(9);
     try storeIterm(testing.allocator, &layers, id, sampleView(), 0);
-    try testing.expectEqual(visor.Caps.Pictures.iterm, layers.image(id).?.protocol);
+    try expect.equal(visor.Caps.Pictures.iterm, layers.image(id).?.protocol);
 }
 
 test "the layers release every allocation when storing a picture fails" {

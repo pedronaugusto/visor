@@ -2581,6 +2581,7 @@ const Frame = struct {
 };
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 /// A screen, a renderer and a writer, so a test can say what a frame writes.
 const Fixture = struct {
@@ -2636,7 +2637,7 @@ const Fixture = struct {
     fn expectBytes(f: *Fixture, want: []const u8) !void {
         const stats = try f.draw();
         try testing.expectEqualStrings(want, f.written());
-        try testing.expectEqual(want.len, stats.bytes);
+        try expect.equal(want.len, stats.bytes);
     }
 };
 
@@ -2818,7 +2819,7 @@ test "an interior blank run is one erase rather than a row of spaces" {
     try f.screen.fill(.{ .col = 4, .row = 0, .cols = 20, .rows = 1 }, .blank(.{}));
     const stats = try f.draw();
     try f.expectBytesAgain("\x1b[1;5H\x1b[20X");
-    try testing.expectEqual(@as(u32, 20), stats.erased);
+    try expect.equal(@as(u32, 20), stats.erased);
     try testing.expect(stats.bytes < 16);
 }
 
@@ -2840,7 +2841,7 @@ test "a failed frame is written in full when retried" {
     try f.screen.write(4, 1, "x", .{}, .none);
     var short: [1]u8 = undefined;
     var failing: Writer = .fixed(&short);
-    try testing.expectError(error.WriteFailed, f.renderer.draw(&failing, &f.screen, null, f.caps));
+    try expect.failure(error.WriteFailed, f.renderer.draw(&failing, &f.screen, null, f.caps));
 
     // Every row, the blank one erased: what part of the failed frame got
     // through is not known.
@@ -2898,15 +2899,15 @@ test "a second live renderer entry preserves cleanup and the keyboard stack" {
         const length = out.written().len;
         // Refuse both a replacement that would discard paste cleanup and
         // an identical entry that would push the keyboard stack again.
-        try testing.expectError(error.AlreadyEntered, r.enter(&out.writer, .{}, .alt, .{}));
-        try testing.expectError(error.AlreadyEntered, r.enter(&out.writer, .{ .in_band_resize = true }, mode, modes));
-        try testing.expectEqual(length, out.written().len);
-        try testing.expectEqualDeep(entered, r.entered());
+        try expect.failure(error.AlreadyEntered, r.enter(&out.writer, .{}, .alt, .{}));
+        try expect.failure(error.AlreadyEntered, r.enter(&out.writer, .{ .in_band_resize = true }, mode, modes));
+        try expect.equal(length, out.written().len);
+        try expect.equalDeep(entered, r.entered());
         try r.leave(&out.writer);
-        try testing.expectEqual(@as(usize, 1), std.mem.count(u8, out.written(), "\x1b[>1u"));
-        try testing.expectEqual(@as(usize, 1), std.mem.count(u8, out.written(), "\x1b[<u"));
-        try testing.expectEqual(@as(usize, 1), std.mem.count(u8, out.written(), "\x1b[?2004l"));
-        try testing.expectEqual(@as(usize, 1), std.mem.count(u8, out.written(), "\x1b[?2048l"));
+        try expect.equal(@as(usize, 1), std.mem.count(u8, out.written(), "\x1b[>1u"));
+        try expect.equal(@as(usize, 1), std.mem.count(u8, out.written(), "\x1b[<u"));
+        try expect.equal(@as(usize, 1), std.mem.count(u8, out.written(), "\x1b[?2004l"));
+        try expect.equal(@as(usize, 1), std.mem.count(u8, out.written(), "\x1b[?2048l"));
         try testing.expect(r.entered() == null);
         // Entry is available again only after cleanup finishes.
         try r.enter(&out.writer, .{}, mode, .{});
@@ -2928,14 +2929,14 @@ test "a second renderer entry refuses every partially written entry" {
         for (0..length) |prefix| {
             var bytes: [256]u8 = undefined;
             var blocked: Writer = .fixed(bytes[0..prefix]);
-            try testing.expectError(error.WriteFailed, r.enter(&blocked, .{}, mode, modes));
+            try expect.failure(error.WriteFailed, r.enter(&blocked, .{}, mode, modes));
             const entered = r.entered();
             var out: Writer.Allocating = .init(testing.allocator);
             defer out.deinit();
-            try testing.expectError(error.AlreadyEntered, r.enter(&out.writer, .{}, .alt, .{}));
-            try testing.expectError(error.AlreadyEntered, r.enter(&out.writer, .{}, mode, modes));
-            try testing.expectEqual(@as(usize, 0), out.written().len);
-            try testing.expectEqualDeep(entered, r.entered());
+            try expect.failure(error.AlreadyEntered, r.enter(&out.writer, .{}, .alt, .{}));
+            try expect.failure(error.AlreadyEntered, r.enter(&out.writer, .{}, mode, modes));
+            try expect.equal(@as(usize, 0), out.written().len);
+            try expect.equalDeep(entered, r.entered());
             try r.leave(&out.writer);
             try testing.expectEqualStrings(expected.written(), out.written());
             try testing.expect(r.entered() == null);
@@ -2998,7 +2999,7 @@ test "a mode never asked for is never written, either way" {
 test "modes changed mid-session write the difference, and leaving undoes what is on then" {
     var f: Fixture = try .init(testing.allocator, 4, 2);
     defer f.deinit();
-    try testing.expectError(error.NotEntered, f.renderer.setModes(&f.out.writer, .{ .paste = true }));
+    try expect.failure(error.NotEntered, f.renderer.setModes(&f.out.writer, .{ .paste = true }));
 
     try f.renderer.enter(&f.out.writer, .{}, .alt, .{ .mouse = .{ .motion = .press } });
 
@@ -3065,7 +3066,7 @@ test "leaving unwinds a partially written enter" {
 
     var short: [8]u8 = undefined;
     var failing: Writer = .fixed(&short);
-    try testing.expectError(error.WriteFailed, f.renderer.enter(&failing, .{}, .alt, .{}));
+    try expect.failure(error.WriteFailed, f.renderer.enter(&failing, .{}, .alt, .{}));
 
     f.out.clearRetainingCapacity();
     try f.renderer.leave(&f.out.writer);
@@ -3092,7 +3093,7 @@ test "a small frame is not bracketed and a large one is" {
     try testing.expect(stats.bytes > sync_gate);
     try testing.expect(std.mem.startsWith(u8, f.written(), "\x1b[?2026h"));
     try testing.expect(std.mem.endsWith(u8, f.written(), "\x1b[?2026l"));
-    try testing.expectEqual(f.written().len, stats.bytes);
+    try expect.equal(f.written().len, stats.bytes);
 }
 
 test "a terminal that does not want the bracket never gets it" {
@@ -3118,8 +3119,8 @@ test "cells changed in every other column are one run, not twenty" {
         if (i % 2 == 0) try f.screen.write(@intCast(i), 0, "y", .{}, .none);
     }
     const stats = try f.draw();
-    try testing.expectEqual(@as(u32, 1), stats.runs);
-    try testing.expectEqual(@as(u32, 1), stats.moves);
+    try expect.equal(@as(u32, 1), stats.runs);
+    try expect.equal(@as(u32, 1), stats.moves);
     try testing.expect(stats.bytes <= 48);
 }
 
@@ -3131,8 +3132,8 @@ test "a run of one glyph is the glyph and a repeat where the terminal has REP" {
     for (0..40) |i| try f.screen.write(@intCast(i), 0, "x", .{ .bold = true }, .none);
     const stats = try f.draw();
     try f.expectBytesAgain("\x1b[1mx\x1b[39b");
-    try testing.expectEqual(@as(u32, 40), stats.cells);
-    try testing.expectEqual(@as(u32, 39), stats.repeated);
+    try expect.equal(@as(u32, 40), stats.cells);
+    try expect.equal(@as(u32, 39), stats.repeated);
 }
 
 test "a terminal without REP is given every glyph" {
@@ -3182,7 +3183,7 @@ test "a repeated run that reaches the margin leaves the cursor untrusted" {
     f.caps.rep = true;
     for (0..10) |i| try f.screen.write(@intCast(i), 0, "x", .{}, .none);
     _ = try f.draw();
-    try testing.expectEqual(@as(?Point, null), f.renderer.own_cursor);
+    try expect.equal(@as(?Point, null), f.renderer.own_cursor);
     try f.screen.write(0, 1, "y", .{}, .none);
     try f.expectBytes("\x1b[2;1Hy");
 }
@@ -3201,8 +3202,8 @@ test "an expensive unchanged grapheme is moved over instead of bridged" {
     try f.screen.write(2, 0, "b", .{}, .none);
     const stats = try f.draw();
 
-    try testing.expectEqual(@as(u32, 2), stats.runs);
-    try testing.expectEqual(@as(u32, 2), stats.cells);
+    try expect.equal(@as(u32, 2), stats.runs);
+    try expect.equal(@as(u32, 2), stats.cells);
     try testing.expect(std.mem.find(u8, f.written(), long) == null);
 }
 
@@ -3216,7 +3217,7 @@ test "both ways of writing a row are priced in the bytes they really cost" {
 
     const priced = try f.renderer.price(.rgb, &f.screen, f.caps, 0, 9, 9, false);
     const stats = try f.draw();
-    try testing.expectEqual(priced, stats.bytes);
+    try expect.equal(priced, stats.bytes);
 }
 
 test "arithmetic style prices match every emitted transition" {
@@ -3236,7 +3237,7 @@ test "arithmetic style prices match every emitted transition" {
             var bytes: [128]u8 = undefined;
             var out: Writer = .fixed(&bytes);
             try morse.diffStyle(&out, from, to);
-            try testing.expectEqual(out.buffered().len, morse.cost.diffStyle(from, to));
+            try expect.equal(out.buffered().len, morse.cost.diffStyle(from, to));
         }
     }
 }
@@ -3268,15 +3269,15 @@ test "arithmetic row prices match emitted rows" {
             r.own_cursor = saved.cursor;
 
             const priced = try r.price(.rgb, &fixture.screen, fixture.caps, 0, 0, 39, whole);
-            try testing.expectEqual(emitted.fullCount(), priced);
+            try expect.equal(emitted.fullCount(), priced);
             if (whole) {
                 try testing.expect(r.paintTextFloor(.rgb, &fixture.screen, fixture.caps, 0) <= priced);
             } else {
                 try testing.expect(r.isolatedDiffCost(.rgb, &fixture.screen, fixture.caps, 0, 0, 39, std.math.maxInt(usize)).? >= priced);
             }
-            try testing.expectEqual(saved.style, r.style);
-            try testing.expectEqual(saved.link, r.link);
-            try testing.expectEqual(saved.cursor, r.own_cursor);
+            try expect.equal(saved.style, r.style);
+            try expect.equal(saved.link, r.link);
+            try expect.equal(saved.cursor, r.own_cursor);
         }
     };
 
@@ -3426,8 +3427,8 @@ test "a diff that is the paint without its erase is written for fewer bytes, and
             r.link = saved.link;
             r.own_cursor = saved.cursor;
         }
-        try testing.expectEqual(diff, lens[0]);
-        try testing.expectEqual(paint, lens[1]);
+        try expect.equal(diff, lens[0]);
+        try expect.equal(paint, lens[1]);
     }
     try testing.expect(hits > 300);
 }
@@ -3440,8 +3441,8 @@ test "a row with one cell changed is not written whole" {
     _ = try f.draw();
     try f.screen.write(20, 0, "y", .{}, .none);
     const stats = try f.draw();
-    try testing.expectEqual(@as(u32, 0), stats.repainted);
-    try testing.expectEqual(@as(u32, 1), stats.cells);
+    try expect.equal(@as(u32, 0), stats.repainted);
+    try expect.equal(@as(u32, 1), stats.cells);
 }
 
 test "restoring a cell leaves conservative damage but writes nothing" {
@@ -3453,7 +3454,7 @@ test "restoring a cell leaves conservative damage but writes nothing" {
     try testing.expect(f.screen.damage.any());
 
     const stats = try f.draw();
-    try testing.expectEqual(@as(usize, 0), stats.bytes);
+    try expect.equal(@as(usize, 0), stats.bytes);
     try testing.expect(!f.screen.damage.any());
 }
 
@@ -3468,7 +3469,7 @@ test "a cluster the two width models disagree about makes its row drift" {
     // trusted afterwards.
     try f.screen.write(0, 0, "\u{26a0}\u{fe0f}", .{}, .none);
     _ = try f.draw();
-    try testing.expectEqual(@as(?Point, null), f.renderer.own_cursor);
+    try expect.equal(@as(?Point, null), f.renderer.own_cursor);
     try testing.expect(f.renderer.drifted[0]);
     try testing.expect(!f.renderer.drifted[1]);
 }
@@ -3484,10 +3485,10 @@ test "a cluster the models disagree about is written with its width when the ter
     try f.screen.write(1, 0, "a", .{}, .none);
     const stats = try f.draw();
     try f.expectBytesAgain("\x1b]66;w=1;\u{26a0}\u{fe0f}\x1b\\a");
-    try testing.expectEqual(@as(u32, 1), stats.told);
+    try expect.equal(@as(u32, 1), stats.told);
     // The row was diffed, not repainted, and the cursor is still trusted.
-    try testing.expectEqual(@as(u32, 0), stats.repainted);
-    try testing.expectEqual(Point{ .col = 2, .row = 0 }, f.renderer.own_cursor.?);
+    try expect.equal(@as(u32, 0), stats.repainted);
+    try expect.equal(Point{ .col = 2, .row = 0 }, f.renderer.own_cursor.?);
     try testing.expect(!f.renderer.drifted[0]);
 }
 
@@ -3503,7 +3504,7 @@ test "told every width, the terminal is told everything but ASCII" {
     try f.screen.write(2, 0, "\u{4e2d}", .{}, .none);
     const stats = try f.draw();
     try f.expectBytesAgain("a\x1b]66;w=1;\u{e9}\x1b\\\x1b]66;w=2;\u{4e2d}\x1b\\\x1b[0K");
-    try testing.expectEqual(@as(u32, 2), stats.told);
+    try expect.equal(@as(u32, 2), stats.told);
 }
 
 test "a terminal that measures clusters is never told a width" {
@@ -3529,7 +3530,7 @@ test "a scaled grapheme is one sequence and its block is never written" {
     try f.expectBytesAgain(
         " \x1b[1m\x1b]66;s=2:w=2;\u{4e2d}\x1b\\\x1b[0ma\x1b[0K\x1b[1Eb\x1b[6Gc\x1b[0K",
     );
-    try testing.expectEqual(@as(u32, 1), stats.scaled);
+    try expect.equal(@as(u32, 1), stats.scaled);
     try f.expectBytes("");
     f.screen.damageAll();
     try f.expectBytes("");
@@ -3557,7 +3558,7 @@ test "a scaled grapheme on a terminal without the protocol is remembered as it w
     // A change elsewhere on the row does not bring the head with it.
     try f.screen.write(6, 0, "x", .{}, .none);
     const stats = try f.draw();
-    try testing.expectEqual(@as(u32, 1), stats.cells);
+    try expect.equal(@as(u32, 1), stats.cells);
     try f.expectBytesAgain("\x1b[7Gx");
 }
 
@@ -3594,8 +3595,8 @@ test "a change of width method repaints every row that ever drifted" {
 
     f.caps.width_method = .unicode;
     const stats = try f.draw();
-    try testing.expectEqual(@as(u32, 1), stats.rows);
-    try testing.expectEqual(@as(u32, 1), stats.repainted);
+    try expect.equal(@as(u32, 1), stats.rows);
+    try expect.equal(@as(u32, 1), stats.repainted);
 }
 
 test "cached row safety follows scrolled previous rows" {
@@ -3618,7 +3619,7 @@ test "a screen of the wrong size is refused rather than drawn" {
     var f: Fixture = try .init(testing.allocator, 4, 2);
     defer f.deinit();
     try f.screen.resize(.{ .cols = 5, .rows = 2 });
-    try testing.expectError(error.SizeMismatch, f.draw());
+    try expect.failure(error.SizeMismatch, f.draw());
 }
 
 const term_mod = @import("term.zig");
@@ -3660,8 +3661,8 @@ test "entering inline mode takes the rows at the cursor and leaves the prompt ab
     try f.renderer.enter(&f.out.writer, f.caps, .@"inline", .{});
     try testing.expectEqualStrings("\x1b[?2027h\x1b[0m\r\n\n\x1b[2A\x1b7\x1b[0J\x1b[?25l", f.written());
     try t.feed(f.written());
-    try testing.expectEqual(@as(u16, 2), t.position().row);
-    try testing.expectEqual(@as(u16, 2), t.savedCursor().?.row);
+    try expect.equal(@as(u16, 2), t.position().row);
+    try expect.equal(@as(u16, 2), t.savedCursor().?.row);
 
     try f.screen.write(0, 0, "a", .{}, .none);
     try f.screen.write(4, 2, "b", .{ .bold = true }, .none);
@@ -3690,7 +3691,7 @@ test "an inline screen at the bottom of the terminal scrolls it to make room" {
     try t.feed(f.written());
     // Two lines scrolled off; the third is the row above the screen.
     try expectRowText(&t, 0, "line 2");
-    try testing.expectEqual(@as(u16, 1), t.savedCursor().?.row);
+    try expect.equal(@as(u16, 1), t.savedCursor().?.row);
 
     try f.screen.write(0, 2, "x", .{}, .none);
     _ = try f.draw();
@@ -3744,7 +3745,7 @@ test "growing an inline screen takes more rows and keeps what was above" {
     try testing.expect(std.mem.startsWith(u8, f.written(), "\x1b]8;;\x1b\\\x1b[0m\x1b8\n\n\n\x1b[3A\x1b7\x1b[0J"));
     try t.feed(f.written());
     try expectRowText(&t, 0, "line 1");
-    try testing.expectEqual(@as(u16, 1), t.savedCursor().?.row);
+    try expect.equal(@as(u16, 1), t.savedCursor().?.row);
     try expectRowText(&t, 1, "a");
     try expectRowText(&t, 2, "b");
     try expectRowText(&t, 3, "");
@@ -3821,7 +3822,7 @@ test "shrinking an inline screen gives its rows back blank" {
     try expectRowText(&t, 2, "x");
     try expectRowText(&t, 3, "");
     try expectRowText(&t, 4, "");
-    try testing.expectEqual(@as(u16, 1), t.savedCursor().?.row);
+    try expect.equal(@as(u16, 1), t.savedCursor().?.row);
     try f.expectBytes("");
 }
 
@@ -3863,7 +3864,7 @@ test "inline mode never writes a scrolling region" {
     _ = try f.draw();
     f.screen.scroll(.fromSize(f.screen.dimensions()), 1);
     const stats = try f.draw();
-    try testing.expectEqual(@as(u32, 0), stats.scrolled);
+    try expect.equal(@as(u32, 0), stats.scrolled);
     try testing.expect(std.mem.find(u8, f.written(), "r") == null);
     try testing.expect(std.mem.find(u8, f.written(), "S") == null);
 }
@@ -3884,8 +3885,8 @@ test "leaving inline mode puts the cursor below the screen and keeps the frame" 
     try f.renderer.leave(&f.out.writer);
     try testing.expectEqualStrings("\x1b[?2026l\x1b[0m\x1b[?25h\x1b[?2027l\x1b8\x1b[2B\n\r", f.written());
     try t.feed(f.written());
-    try testing.expectEqual(@as(u16, 4), t.position().row);
-    try testing.expectEqual(@as(u16, 0), t.position().col);
+    try expect.equal(@as(u16, 4), t.position().row);
+    try expect.equal(@as(u16, 0), t.position().col);
     try expectRowText(&t, 3, "x");
     try testing.expect(t.screen().cursor.visible);
 
@@ -3904,7 +3905,7 @@ test "leaving inline mode puts the cursor below the screen and keeps the frame" 
     g.out.clearRetainingCapacity();
     try g.renderer.leave(&g.out.writer);
     try u.feed(g.written());
-    try testing.expectEqual(@as(u16, 2), u.position().row);
+    try expect.equal(@as(u16, 2), u.position().row);
     try expectRowText(&u, 1, "y");
     try expectRowText(&u, 2, "");
 }
@@ -3963,15 +3964,15 @@ test "rows printed above an inline screen sit where it was, and it moves down un
     // taken under them, and the screen drawn on blank rows: only the cells
     // that are not blank, and no erase of a row already blank.
     try testing.expectEqualStrings("\x1b8\x1b[0Jdone one\r\ndone two\r\n\n\x1b[1A\x1b7\x1b[0Jv\x1b[1B\x1b[4Gw", f.written());
-    try testing.expectEqual(f.written().len, stats.bytes);
-    try testing.expectEqual(@as(u32, 2), stats.printed);
+    try expect.equal(f.written().len, stats.bytes);
+    try expect.equal(@as(u32, 2), stats.printed);
     try t.feed(f.written());
     try expectRowShown(&t, 0, "line 0");
     try expectRowShown(&t, 1, "done one");
     try expectRowShown(&t, 2, "done two");
     try expectRowShown(&t, 3, "v");
     try expectRowShown(&t, 4, "   w");
-    try testing.expectEqual(@as(u16, 3), t.savedCursor().?.row);
+    try expect.equal(@as(u16, 3), t.savedCursor().?.row);
     // The screen is where the renderer thinks it is: nothing to draw, and a
     // change lands on the right row.
     try f.expectBytes("");
@@ -3984,7 +3985,7 @@ test "rows printed above an inline screen sit where it was, and it moves down un
     f.out.clearRetainingCapacity();
     try f.renderer.leave(&f.out.writer);
     try t.feed(f.written());
-    try testing.expectEqual(@as(u16, 5), t.position().row);
+    try expect.equal(@as(u16, 5), t.position().row);
 }
 
 test "rows printed at the bottom of the terminal scroll it, and the screen stays at the bottom" {
@@ -4009,7 +4010,7 @@ test "rows printed at the bottom of the terminal scroll it, and the screen stays
     try expectRowShown(&t, 1, "p4");
     try expectRowShown(&t, 2, "");
     try expectRowShown(&t, 3, "s");
-    try testing.expectEqual(@as(u16, 2), t.savedCursor().?.row);
+    try expect.equal(@as(u16, 2), t.savedCursor().?.row);
     try f.expectBytes("");
 
     // Printing again, one row: it goes up with the rest.
@@ -4071,17 +4072,17 @@ test "printing above takes the rows a resized screen needs, and is refused outsi
     defer narrow.deinit();
 
     // Before entering, and on the alternate screen, there is no above.
-    try testing.expectError(error.NotInline, f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null, f.caps));
+    try expect.failure(error.NotInline, f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null, f.caps));
     f.out.clearRetainingCapacity();
     try f.renderer.enter(&f.out.writer, f.caps, .alt, .{});
-    try testing.expectError(error.NotInline, f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null, f.caps));
+    try expect.failure(error.NotInline, f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null, f.caps));
     try f.renderer.leave(&f.out.writer);
 
     f.out.clearRetainingCapacity();
     try f.renderer.enter(&f.out.writer, f.caps, .@"inline", .{});
     try t.feed(f.written());
     f.out.clearRetainingCapacity();
-    try testing.expectError(error.SizeMismatch, f.renderer.printAbove(&f.out.writer, &narrow, &f.screen, null, f.caps));
+    try expect.failure(error.SizeMismatch, f.renderer.printAbove(&f.out.writer, &narrow, &f.screen, null, f.caps));
     try testing.expectEqualStrings("", f.written());
 
     // The screen grows by two rows in the same frame as the print.
@@ -4092,7 +4093,7 @@ test "printing above takes the rows a resized screen needs, and is refused outsi
     try t.feed(f.written());
     try expectRowShown(&t, 1, "log");
     try expectRowShown(&t, 4, "b");
-    try testing.expectEqual(@as(u16, 2), t.savedCursor().?.row);
+    try expect.equal(@as(u16, 2), t.savedCursor().?.row);
     try f.expectBytes("");
 
     // No rows to print is a frame like any other.
@@ -4100,7 +4101,7 @@ test "printing above takes the rows a resized screen needs, and is refused outsi
     defer empty.deinit();
     f.out.clearRetainingCapacity();
     const stats = try f.renderer.printAbove(&f.out.writer, &empty, &f.screen, null, f.caps);
-    try testing.expectEqual(@as(usize, 0), stats.bytes);
+    try expect.equal(@as(usize, 0), stats.bytes);
 }
 
 /// The inline print, any rows on any screen at any place in the terminal,
@@ -4155,7 +4156,7 @@ fn printAboveHolds(gpa: Allocator, src: *Source) !void {
         }
         f.out.clearRetainingCapacity();
         const stats = try f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null, f.caps);
-        try testing.expectEqual(f.written().len, stats.bytes);
+        try expect.equal(f.written().len, stats.bytes);
         try t.feed(f.written());
 
         // The screen's rows are at the bottom of what was written, and match.
@@ -4166,7 +4167,7 @@ fn printAboveHolds(gpa: Allocator, src: *Source) !void {
                 const want = f.screen.readCell(@intCast(col), @intCast(row)).?;
                 const got = t.screen().readCell(@intCast(col), @intCast(origin + row)).?;
                 try testing.expectEqualStrings(f.screen.textAt(@intCast(col), @intCast(row)), t.screen().textAt(@intCast(col), @intCast(origin + row)));
-                try testing.expectEqual(want.style.bold, got.style.bold);
+                try expect.equal(want.style.bold, got.style.bold);
             }
         }
         // The printed rows are the rows just above it, the latest last.
@@ -4252,11 +4253,11 @@ test "a cell a clustering terminal would join to the one beside it goes out with
         try f.screen.write(textmod.graphemeWidth(pair[0], .unicode), 0, pair[1], .{}, .none);
         const stats = try f.draw();
         const bytes = f.written();
-        try testing.expectEqual(bytes.len, stats.bytes);
+        try expect.equal(bytes.len, stats.bytes);
         var want: [32]u8 = undefined;
         const around = try std.mem.print(&want, "\x1b[?2027l{s}\x1b[?2027h", .{pair[1]});
         try testing.expect(std.mem.find(u8, bytes, around) != null);
-        try testing.expectEqual(@as(usize, 1), std.mem.count(u8, bytes, "2027l"));
+        try expect.equal(@as(usize, 1), std.mem.count(u8, bytes, "2027l"));
     }
     // Apart already: a letter and a skin tone, a regional indicator and a
     // letter, two letters. Nothing is switched.
@@ -4280,7 +4281,7 @@ test "a cell a clustering terminal would join to the one beside it goes out with
     marks.caps.rep = true;
     for (0..12) |col| try marks.screen.write(@intCast(col), 0, "\u{903}", .{}, .none);
     _ = try marks.draw();
-    try testing.expectEqual(@as(usize, 0), std.mem.count(u8, marks.written(), "b"));
+    try expect.equal(@as(usize, 0), std.mem.count(u8, marks.written(), "b"));
     // Measured by codepoint the terminal joins nothing of the kind.
     var narrow: Fixture = try .init(testing.allocator, 6, 1);
     defer narrow.deinit();
@@ -4299,11 +4300,11 @@ test "a base and its marks in the only column go out with cluster measuring off 
     try f.screen.write(0, 1, "a", .{}, .none);
     const stats = try f.draw();
     const bytes = f.written();
-    try testing.expectEqual(bytes.len, stats.bytes);
+    try expect.equal(bytes.len, stats.bytes);
     try testing.expect(std.mem.find(u8, bytes, "\x1b[?2027le\u{301}\x1b[?2027h") != null);
     // Only there: a plain letter, and the same cluster where there is room
     // for the cursor to move past it, go out as they are.
-    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, bytes, "2027l"));
+    try expect.equal(@as(usize, 1), std.mem.count(u8, bytes, "2027l"));
     var wide: Fixture = try .init(testing.allocator, 3, 1);
     defer wide.deinit();
     try wide.screen.write(2, 0, "e\u{301}", .{}, .none);
@@ -4339,10 +4340,10 @@ test "a cluster that would join the cell on its left, and is more than marks, re
         try f.screen.write(textmod.graphemeWidth(pair[0], .unicode), 0, pair[1], .{}, .none);
         try f.screen.write(6, 0, "z", .{}, .none);
         const stats = try f.draw();
-        try testing.expectEqual(f.written().len, stats.bytes);
+        try expect.equal(f.written().len, stats.bytes);
         try t.feed(f.written());
         try term_mod.expectScreensEqual(&f.screen, t.screen());
-        try testing.expectEqual(@as(u32, 1), stats.rejoined);
+        try expect.equal(@as(u32, 1), stats.rejoined);
         // and drawn again unchanged, nothing
         try f.expectBytes("");
     }
@@ -4369,20 +4370,20 @@ test "changing caps keeps the screen, and re-entering repaints every row and pic
     f.out.clearRetainingCapacity();
     try layers.declare(picture);
     const changed = try f.renderer.draw(&f.out.writer, &f.screen, &layers, c);
-    try testing.expectEqual(@as(u32, 3), changed.rows);
+    try expect.equal(@as(u32, 3), changed.rows);
     try testing.expect(changed.cells >= 14);
-    try testing.expectEqual(@as(u32, 1), changed.placements);
+    try expect.equal(@as(u32, 1), changed.placements);
     try f.renderer.leave(&f.out.writer);
     try f.renderer.enter(&f.out.writer, c, .alt, .{});
     f.out.clearRetainingCapacity();
     try layers.declare(picture);
     const entered = try f.renderer.draw(&f.out.writer, &f.screen, &layers, c);
-    try testing.expectEqual(@as(u32, 3), entered.rows);
+    try expect.equal(@as(u32, 3), entered.rows);
     try testing.expect(entered.cells >= 14);
-    try testing.expectEqual(@as(u32, 1), entered.placements);
+    try expect.equal(@as(u32, 1), entered.placements);
     f.out.clearRetainingCapacity();
     try f.renderer.setCaps(&f.out.writer, c);
-    try testing.expectEqual(@as(usize, 0), f.out.written().len);
+    try expect.equal(@as(usize, 0), f.out.written().len);
     try testing.expect(!f.renderer.repaint_all);
 }
 
@@ -4420,14 +4421,14 @@ test "pool compaction repaints reused text and link identities, including throug
             try f.screen.resize(.{ .cols = 9, .rows = 1 });
             try f.screen.resize(f.renderer.dimensions());
         } else try f.screen.compactPool();
-        try testing.expectEqual(previous.text.offset(), f.screen.own_cells[0].text.offset());
-        try testing.expectEqual(previous.link.index(), f.screen.own_cells[0].link.index());
+        try expect.equal(previous.text.offset(), f.screen.own_cells[0].text.offset());
+        try expect.equal(previous.link.index(), f.screen.own_cells[0].link.index());
         try testing.expect(!previous.eql(f.screen.readCell(0, 0).?));
         const stats = try f.draw();
-        try testing.expectEqual(@as(u32, 1), stats.repainted);
+        try expect.equal(@as(u32, 1), stats.repainted);
         try testing.expect(std.mem.find(u8, f.written(), new) != null);
         try testing.expect(std.mem.find(u8, f.written(), "https://new.invalid") != null);
-        try testing.expectEqual(@as(usize, 0), (try f.draw()).bytes);
+        try expect.equal(@as(usize, 0), (try f.draw()).bytes);
     }
 }
 
@@ -4445,8 +4446,8 @@ test "a renderer keeps pool identities apart across screens and a reused screen 
         const new_link = try next.link("https://new.invalid", "");
         const new = "b\u{301}\u{302}\u{303}";
         try next.write(0, 0, new, .{}, new_link);
-        try testing.expectEqual(f.renderer.prev[0].text.offset(), next.own_cells[0].text.offset());
-        try testing.expectEqual(f.renderer.prev[0].link.index(), next.own_cells[0].link.index());
+        try expect.equal(f.renderer.prev[0].text.offset(), next.own_cells[0].text.offset());
+        try expect.equal(f.renderer.prev[0].link.index(), next.own_cells[0].link.index());
         try testing.expect(!f.screen.readCell(0, 0).?.eql(next.readCell(0, 0).?));
         // Damage belongs to the grid's writes; it says nothing about which
         // grid the terminal was previously shown.
@@ -4459,7 +4460,7 @@ test "a renderer keeps pool identities apart across screens and a reused screen 
             break :screen &f.screen;
         } else &next;
         const stats = try f.renderer.draw(&f.out.writer, screen, null, f.caps);
-        try testing.expectEqual(@as(u32, 1), stats.repainted);
+        try expect.equal(@as(u32, 1), stats.repainted);
         try testing.expect(std.mem.find(u8, f.written(), new) != null);
         try testing.expect(std.mem.find(u8, f.written(), "https://new.invalid") != null);
     }
@@ -4514,7 +4515,7 @@ test "leaving remembers each mode until its disabling command succeeds" {
         try f.renderer.enter(&f.out.writer, .{}, .alt, modes);
         var bytes: [128]u8 = undefined;
         var blocked: Writer = .fixed(bytes[0..prefix]);
-        try testing.expectError(error.WriteFailed, f.renderer.setModes(&blocked, .{}));
+        try expect.failure(error.WriteFailed, f.renderer.setModes(&blocked, .{}));
         f.out.clearRetainingCapacity();
         try f.renderer.leave(&f.out.writer);
         for (disabled) |sequence| {
@@ -4535,7 +4536,7 @@ test "leaving remembers capabilities until their disabling commands succeed" {
         try f.renderer.enter(&f.out.writer, .{ .in_band_resize = true, .width_method = .unicode }, .alt, .{});
         var bytes: [16]u8 = undefined;
         var blocked: Writer = .fixed(bytes[0..prefix]);
-        try testing.expectError(error.WriteFailed, f.renderer.setCaps(&blocked, .{ .width_method = .wcwidth }));
+        try expect.failure(error.WriteFailed, f.renderer.setCaps(&blocked, .{ .width_method = .wcwidth }));
         f.out.clearRetainingCapacity();
         try f.renderer.leave(&f.out.writer);
         for ([_][]const u8{ "\x1b[?2048l", "\x1b[?2027l" }) |sequence| {
@@ -4555,12 +4556,12 @@ test "retrying a partial leave does not pop the keyboard stack twice" {
         try f.renderer.enter(&f.out.writer, .{}, .alt, .{ .keyboard = .{ .disambiguate_escape_codes = true } });
         var bytes: [128]u8 = undefined;
         var blocked: Writer = .fixed(bytes[0..prefix]);
-        try testing.expectError(error.WriteFailed, f.renderer.leave(&blocked));
+        try expect.failure(error.WriteFailed, f.renderer.leave(&blocked));
         f.out.clearRetainingCapacity();
         try f.renderer.leave(&f.out.writer);
         const accepted = std.mem.count(u8, blocked.buffered(), "\x1b[<u");
         const cleanup = std.mem.count(u8, f.written(), "\x1b[<u");
-        try testing.expectEqual(@as(usize, 1), accepted + cleanup);
+        try expect.equal(@as(usize, 1), accepted + cleanup);
     }
 }
 
@@ -4588,14 +4589,14 @@ test "retrying capability changes writes modes the first attempt did not accept"
     try r.enter(&enter_out, .{}, .alt, .{});
     var refused: Writer = .fixed(&.{});
     const caps: Caps = .{ .in_band_resize = true, .width_method = .unicode };
-    try testing.expectError(error.WriteFailed, r.setCaps(&refused, caps));
+    try expect.failure(error.WriteFailed, r.setCaps(&refused, caps));
     var accepted: [128]u8 = undefined;
     var retry: Writer = .fixed(&accepted);
     try r.setCaps(&retry, caps);
     try testing.expectEqualStrings("\x1b[?2048h\x1b[?2027h", retry.buffered());
     retry.end = 0;
     try r.setCaps(&retry, caps);
-    try testing.expectEqual(@as(usize, 0), retry.buffered().len);
+    try expect.equal(@as(usize, 0), retry.buffered().len);
 }
 
 test "retrying input modes resumes after an accepted keyboard push" {
@@ -4607,7 +4608,7 @@ test "retrying input modes resumes after an accepted keyboard push" {
     const modes: Modes = .{ .keyboard = .{ .disambiguate_escape_codes = true }, .focus = true, .paste = true };
     var partial: [5]u8 = undefined;
     var first: Writer = .fixed(&partial);
-    try testing.expectError(error.WriteFailed, r.setModes(&first, modes));
+    try expect.failure(error.WriteFailed, r.setModes(&first, modes));
     try testing.expectEqualStrings("\x1b[>1u", first.buffered());
     var accepted: [128]u8 = undefined;
     var retry: Writer = .fixed(&accepted);
@@ -4615,7 +4616,7 @@ test "retrying input modes resumes after an accepted keyboard push" {
     try testing.expectEqualStrings("\x1b[?1004h\x1b[?2004h", retry.buffered());
     retry.end = 0;
     try r.setModes(&retry, modes);
-    try testing.expectEqual(@as(usize, 0), retry.buffered().len);
+    try expect.equal(@as(usize, 0), retry.buffered().len);
 }
 
 test "retrying capabilities resumes after an accepted resize mode and can cancel uncertainty" {
@@ -4627,13 +4628,13 @@ test "retrying capabilities resumes after an accepted resize mode and can cancel
     const caps: Caps = .{ .in_band_resize = true, .width_method = .unicode };
     var prefix: [8]u8 = undefined;
     var first: Writer = .fixed(&prefix);
-    try testing.expectError(error.WriteFailed, r.setCaps(&first, caps));
+    try expect.failure(error.WriteFailed, r.setCaps(&first, caps));
     try testing.expectEqualStrings("\x1b[?2048h", first.buffered());
     out.end = 0;
     try r.setCaps(&out, caps);
     try testing.expectEqualStrings("\x1b[?2027h", out.buffered());
     var refused: Writer = .fixed(&.{});
-    try testing.expectError(error.WriteFailed, r.setCaps(&refused, .{}));
+    try expect.failure(error.WriteFailed, r.setCaps(&refused, .{}));
     out.end = 0;
     try r.setCaps(&out, caps);
     try testing.expectEqualStrings("\x1b[?2048h", out.buffered());
@@ -4647,13 +4648,13 @@ test "retrying input modes can cancel an uncertain change without repeating a po
     try r.enter(&out, .{}, .alt, .{});
     var prefix: [5]u8 = undefined;
     var first: Writer = .fixed(&prefix);
-    try testing.expectError(error.WriteFailed, r.setModes(&first, .{ .keyboard = .{ .disambiguate_escape_codes = true }, .focus = true, .paste = true }));
+    try expect.failure(error.WriteFailed, r.setModes(&first, .{ .keyboard = .{ .disambiguate_escape_codes = true }, .focus = true, .paste = true }));
     out.end = 0;
     try r.setModes(&out, .{});
     try testing.expectEqualStrings("\x1b[<u\x1b[?1004l", out.buffered());
     out.end = 0;
     try r.setModes(&out, .{});
-    try testing.expectEqual(@as(usize, 0), out.buffered().len);
+    try expect.equal(@as(usize, 0), out.buffered().len);
 }
 
 test "picture frames keep cursor work and forced text rows" {
@@ -4670,24 +4671,24 @@ test "picture frames keep cursor work and forced text rows" {
     f.out.clearRetainingCapacity();
     try layers.declare(picture);
     const still = try f.renderer.draw(&f.out.writer, &f.screen, &layers, caps);
-    try testing.expectEqual(@as(usize, 0), still.bytes);
-    try testing.expectEqual(@as(u32, 0), still.rows);
+    try expect.equal(@as(usize, 0), still.bytes);
+    try expect.equal(@as(u32, 0), still.rows);
     f.screen.cursor = .{ .col = 3, .row = 2, .visible = true };
     try layers.declare(picture);
     const cursor = try f.renderer.draw(&f.out.writer, &f.screen, &layers, caps);
-    try testing.expectEqual(@as(u32, 0), cursor.rows);
+    try expect.equal(@as(u32, 0), cursor.rows);
     try testing.expect(std.mem.find(u8, f.out.written(), "\x1b[3;4H") != null);
     f.out.clearRetainingCapacity();
     f.renderer.repaintRow(1);
     try layers.declare(picture);
     const forced = try f.renderer.draw(&f.out.writer, &f.screen, &layers, caps);
-    try testing.expectEqual(@as(u32, 1), forced.repainted);
+    try expect.equal(@as(u32, 1), forced.repainted);
     try testing.expect(std.mem.find(u8, f.out.written(), "text") != null);
     f.out.clearRetainingCapacity();
     for ("new", 0..) |_, col| try f.screen.write(@intCast(col), 1, "new"[col..][0..1], .{}, .none);
     try layers.declare(picture);
     const changed = try f.renderer.draw(&f.out.writer, &f.screen, &layers, caps);
-    try testing.expectEqual(@as(u32, 1), changed.rows);
+    try expect.equal(@as(u32, 1), changed.rows);
     try testing.expect(std.mem.find(u8, f.out.written(), "new") != null);
 }
 
@@ -4720,8 +4721,8 @@ test "style cache retains recurring RGB transitions across frames" {
             try morse.diffStyle(&out, from, to);
             const cached = cache.get(from, to);
             try testing.expect(cached != null);
-            try testing.expectEqualSlices(u8, out.buffered(), cached.?);
-            try testing.expectEqual(out.buffered().len, cache.getCost(from, to).?);
+            try expect.equalSlices(u8, out.buffered(), cached.?);
+            try expect.equal(out.buffered().len, cache.getCost(from, to).?);
         }
     }
 }
@@ -4746,19 +4747,19 @@ test "style cache collisions never substitute a different transition" {
         var out: Writer = .fixed(&bytes);
         try morse.diffStyle(&out, from, to);
         const sequence = out.buffered();
-        if (cache.get(from, to)) |hit| try testing.expectEqualSlices(u8, sequence, hit);
-        if (cache.getCost(from, to)) |hit| try testing.expectEqual(sequence.len, hit);
+        if (cache.get(from, to)) |hit| try expect.equalSlices(u8, sequence, hit);
+        if (cache.getCost(from, to)) |hit| try expect.equal(sequence.len, hit);
         cache.putCost(from, to, morse.cost.diffStyle(from, to));
-        try testing.expectEqual(sequence.len, cache.getCost(from, to).?);
+        try expect.equal(sequence.len, cache.getCost(from, to).?);
         try testing.expect(cache.get(from, to) == null);
         cache.put(from, to, sequence);
-        try testing.expectEqualSlices(u8, sequence, cache.get(from, to).?);
-        try testing.expectEqual(sequence.len, cache.getCost(from, to).?);
+        try expect.equalSlices(u8, sequence, cache.get(from, to).?);
+        try expect.equal(sequence.len, cache.getCost(from, to).?);
         if (cache.get(to, from)) |hit| {
             var reverse_bytes: [128]u8 = undefined;
             var reverse: Writer = .fixed(&reverse_bytes);
             try morse.diffStyle(&reverse, to, from);
-            try testing.expectEqualSlices(u8, reverse.buffered(), hit);
+            try expect.equalSlices(u8, reverse.buffered(), hit);
         }
     }
 }
@@ -4770,5 +4771,5 @@ test "a renderer is small enough to return and hold by value" {
     defer r.deinit();
     const cache = r.style_sequences;
     try r.resize(.{ .cols = 6, .rows = 3 });
-    try testing.expectEqual(cache, r.style_sequences);
+    try expect.equal(cache, r.style_sequences);
 }

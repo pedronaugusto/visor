@@ -731,6 +731,7 @@ pub const TextInput = struct {
 };
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const Harness = @import("../testing/widget_harness.zig").Harness;
 const Spread = @import("spread").Spread;
 const shakedown = @import("shakedown");
@@ -749,7 +750,7 @@ test "rows break at newlines and before a word that would cross the width" {
     const text = "fix the bay filter\nthen the header of the crew bay please";
     const all = try allRows(text, 16);
     defer testing.allocator.free(all);
-    try testing.expectEqual(@as(usize, 5), all.len);
+    try expect.equal(@as(usize, 5), all.len);
     try testing.expectEqualStrings("fix the bay ", text[all[0].from..all[0].to]);
     try testing.expectEqualStrings("filter", text[all[1].from..all[1].to]);
     try testing.expect(all[1].hard);
@@ -759,16 +760,16 @@ test "rows break at newlines and before a word that would cross the width" {
     // Every byte belongs to one row, in order.
     var seen: usize = 0;
     for (all) |r| {
-        try testing.expectEqual(seen, r.from);
+        try expect.equal(seen, r.from);
         seen = if (r.hard) r.to + 1 else r.to;
     }
-    try testing.expectEqual(text.len, seen);
+    try expect.equal(text.len, seen);
 
     // An empty text is one empty row; a word wider than the row is cut.
-    try testing.expectEqual(@as(usize, 1), TextInput.rowCount("", 10, .unicode));
+    try expect.equal(@as(usize, 1), TextInput.rowCount("", 10, .unicode));
     const cut = try allRows("abcdefghijkl", 5);
     defer testing.allocator.free(cut);
-    try testing.expectEqual(@as(usize, 3), cut.len);
+    try expect.equal(@as(usize, 3), cut.len);
     try testing.expectEqualStrings("fghij", "abcdefghijkl"[cut[1].from..cut[1].to]);
 }
 
@@ -780,53 +781,53 @@ test "a wide cluster is two columns, and never splits or stalls a row" {
     try testing.expectEqualStrings("\u{4e2d}", text[two[1].from..two[1].to]);
     // A row one column wide still takes the wide cluster rather than
     // looping on an empty row.
-    try testing.expectEqual(@as(usize, 6), TextInput.rowCount(text, 1, .unicode));
+    try expect.equal(@as(usize, 6), TextInput.rowCount(text, 1, .unicode));
     // A family emoji is one cluster of two columns, not five codepoints.
     const family = "\u{1f469}\u{200d}\u{1f469}\u{200d}\u{1f467}";
-    try testing.expectEqual(TextInput.Place{ .row = 0, .col = 2 }, TextInput.place(family, 10, .unicode, family.len));
-    try testing.expectEqual(@as(usize, 0), TextInput.prev(family, family.len));
-    try testing.expectEqual(family.len, TextInput.next(family, 0));
+    try expect.equal(TextInput.Place{ .row = 0, .col = 2 }, TextInput.place(family, 10, .unicode, family.len));
+    try expect.equal(@as(usize, 0), TextInput.prev(family, family.len));
+    try expect.equal(family.len, TextInput.next(family, 0));
 }
 
 test "the cursor has a row and a column, and a column has a byte" {
     const text = "one two three\nfour";
     // "one two " · "three" (hard) · "four"
-    try testing.expectEqual(@as(usize, 3), TextInput.rowCount(text, 8, .unicode));
-    try testing.expectEqual(TextInput.Place{ .row = 0, .col = 4 }, TextInput.place(text, 8, .unicode, 4));
+    try expect.equal(@as(usize, 3), TextInput.rowCount(text, 8, .unicode));
+    try expect.equal(TextInput.Place{ .row = 0, .col = 4 }, TextInput.place(text, 8, .unicode, 4));
     // At the soft break the cursor stands at the next row's start.
-    try testing.expectEqual(TextInput.Place{ .row = 1, .col = 0 }, TextInput.place(text, 8, .unicode, 8));
+    try expect.equal(TextInput.Place{ .row = 1, .col = 0 }, TextInput.place(text, 8, .unicode, 8));
     // At a hard break's newline it stands at the end of its row.
-    try testing.expectEqual(TextInput.Place{ .row = 1, .col = 5 }, TextInput.place(text, 8, .unicode, 13));
-    try testing.expectEqual(TextInput.Place{ .row = 2, .col = 4 }, TextInput.place(text, 8, .unicode, text.len));
-    try testing.expectEqual(@as(usize, 4), TextInput.at(text, 8, .unicode, 0, 4));
-    try testing.expectEqual(@as(usize, 13), TextInput.at(text, 8, .unicode, 1, 9));
-    try testing.expectEqual(@as(usize, 14), TextInput.at(text, 8, .unicode, 2, 0));
-    try testing.expectEqual(@as(usize, 18), TextInput.at(text, 8, .unicode, 9, 9));
+    try expect.equal(TextInput.Place{ .row = 1, .col = 5 }, TextInput.place(text, 8, .unicode, 13));
+    try expect.equal(TextInput.Place{ .row = 2, .col = 4 }, TextInput.place(text, 8, .unicode, text.len));
+    try expect.equal(@as(usize, 4), TextInput.at(text, 8, .unicode, 0, 4));
+    try expect.equal(@as(usize, 13), TextInput.at(text, 8, .unicode, 1, 9));
+    try expect.equal(@as(usize, 14), TextInput.at(text, 8, .unicode, 2, 0));
+    try expect.equal(@as(usize, 18), TextInput.at(text, 8, .unicode, 9, 9));
     // Steps, words, lines.
-    try testing.expectEqual(@as(usize, 3), TextInput.prev(text, 4));
-    try testing.expectEqual(@as(usize, 5), TextInput.next(text, 4));
-    try testing.expectEqual(@as(usize, 4), TextInput.wordStart(text, 7));
-    try testing.expectEqual(@as(usize, 4), TextInput.wordStart(text, 8));
-    try testing.expectEqual(@as(usize, 14), TextInput.lineStart(text, 16));
-    try testing.expectEqual(@as(usize, 13), TextInput.lineEnd(text, 3));
+    try expect.equal(@as(usize, 3), TextInput.prev(text, 4));
+    try expect.equal(@as(usize, 5), TextInput.next(text, 4));
+    try expect.equal(@as(usize, 4), TextInput.wordStart(text, 7));
+    try expect.equal(@as(usize, 4), TextInput.wordStart(text, 8));
+    try expect.equal(@as(usize, 14), TextInput.lineStart(text, 16));
+    try expect.equal(@as(usize, 13), TextInput.lineEnd(text, 3));
     // A step back over a newline lands on it, and at the start stays.
-    try testing.expectEqual(@as(usize, 13), TextInput.prev(text, 14));
-    try testing.expectEqual(@as(usize, 0), TextInput.prev(text, 0));
-    try testing.expectEqual(text.len, TextInput.next(text, text.len));
+    try expect.equal(@as(usize, 13), TextInput.prev(text, 14));
+    try expect.equal(@as(usize, 0), TextInput.prev(text, 0));
+    try expect.equal(text.len, TextInput.next(text, text.len));
 }
 
 test "a combining mark moves with the letter it sits on" {
     const text = "e\u{301}x";
-    try testing.expectEqual(@as(usize, 3), TextInput.next(text, 0));
-    try testing.expectEqual(@as(usize, 0), TextInput.prev(text, 3));
-    try testing.expectEqual(TextInput.Place{ .row = 0, .col = 1 }, TextInput.place(text, 10, .unicode, 3));
+    try expect.equal(@as(usize, 3), TextInput.next(text, 0));
+    try expect.equal(@as(usize, 0), TextInput.prev(text, 3));
+    try expect.equal(TextInput.Place{ .row = 0, .col = 1 }, TextInput.place(text, 10, .unicode, 3));
 }
 
 test "a cluster that takes no columns is still a place the cursor can be" {
     const text = "a\tb";
     const p = TextInput.place(text, 8, .unicode, 1);
-    try testing.expectEqual(@as(usize, 1), TextInput.at(text, 8, .unicode, p.row, p.col));
-    try testing.expectEqual(@as(usize, 0), TextInput.at("\t", 8, .unicode, 0, 0));
+    try expect.equal(@as(usize, 1), TextInput.at(text, 8, .unicode, p.row, p.col));
+    try expect.equal(@as(usize, 0), TextInput.at("\t", 8, .unicode, 0, 0));
 }
 
 test "a row too narrow for its one wide cluster keeps the clusters that take no room" {
@@ -835,13 +836,13 @@ test "a row too narrow for its one wide cluster keeps the clusters that take no 
     const text = "\n\t\u{1f469}\u{200d}\u{1f680}";
     const all = try allRows(text, 1);
     defer testing.allocator.free(all);
-    try testing.expectEqual(@as(usize, 2), all.len);
+    try expect.equal(@as(usize, 2), all.len);
     try testing.expectEqualStrings(text[1..], text[all[1].from..all[1].to]);
 }
 
 test "a malformed byte is one cell and still has a row" {
-    try testing.expectEqual(@as(usize, 1), TextInput.rowCount(&.{0xff}, 1, .unicode));
-    try testing.expectEqual(TextInput.Place{ .row = 0, .col = 1 }, TextInput.place(&.{ 0xff, 'a' }, 10, .unicode, 1));
+    try expect.equal(@as(usize, 1), TextInput.rowCount(&.{0xff}, 1, .unicode));
+    try expect.equal(TextInput.Place{ .row = 0, .col = 1 }, TextInput.place(&.{ 0xff, 'a' }, 10, .unicode, 1));
 }
 
 test "the input draws the rows around the cursor and puts the cursor there" {
@@ -852,20 +853,20 @@ test "the input draws the rows around the cursor and puts the cursor there" {
     try (TextInput{ .text = text, .cursor = text.len }).draw(h.window(), &state);
     // "one two " · "three " · "four": the last two, with the cursor after
     // "four".
-    try testing.expectEqual(@as(usize, 1), state.first);
+    try expect.equal(@as(usize, 1), state.first);
     try h.expectFrame(
         \\three
         \\four
         \\
     );
     try testing.expect(h.screen.cursor.visible);
-    try testing.expectEqual(@as(u16, 4), h.screen.cursor.col);
-    try testing.expectEqual(@as(u16, 1), h.screen.cursor.row);
+    try expect.equal(@as(u16, 4), h.screen.cursor.col);
+    try expect.equal(@as(u16, 1), h.screen.cursor.row);
 
     // Home: the view follows the cursor back up.
     h.window().clear();
     try (TextInput{ .text = text, .cursor = 0 }).draw(h.window(), &state);
-    try testing.expectEqual(@as(usize, 0), state.first);
+    try expect.equal(@as(usize, 0), state.first);
     try h.expectFrame(
         \\one two
         \\three
@@ -877,15 +878,15 @@ test "a carriage return and newline end a row together" {
     const text = "ab\r\ncd";
     const all = try allRows(text, 10);
     defer testing.allocator.free(all);
-    try testing.expectEqual(@as(usize, 2), all.len);
+    try expect.equal(@as(usize, 2), all.len);
     try testing.expectEqualStrings("ab", text[all[0].from..all[0].to]);
     try testing.expect(all[0].hard);
     try testing.expectEqualStrings("cd", text[all[1].from..all[1].to]);
-    try testing.expectEqual(@as(usize, 2), TextInput.lineEnd(text, 0));
-    try testing.expectEqual(@as(usize, 2), TextInput.prev(text, 4));
-    try testing.expectEqual(@as(usize, 4), TextInput.next(text, 2));
+    try expect.equal(@as(usize, 2), TextInput.lineEnd(text, 0));
+    try expect.equal(@as(usize, 2), TextInput.prev(text, 4));
+    try expect.equal(@as(usize, 4), TextInput.next(text, 2));
     // A cursor left between the two is on the first row's end.
-    try testing.expectEqual(TextInput.Place{ .row = 0, .col = 2 }, TextInput.place(text, 10, .unicode, 3));
+    try expect.equal(TextInput.Place{ .row = 0, .col = 2 }, TextInput.place(text, 10, .unicode, 3));
 }
 
 /// Pieces of typed and pasted text: words, spaces, newlines both ways, wide
@@ -933,7 +934,7 @@ fn layoutHolds(gpa: std.mem.Allocator, src: *Source, tally: ?*Tally) !void {
     var count: usize = 0;
     var it = TextInput.rows(t, cols, method);
     while (it.next()) |r| : (count += 1) {
-        try testing.expectEqual(owned, r.from);
+        try expect.equal(owned, r.from);
         try testing.expect(r.from <= r.to);
         // No row is wider than the width unless one cluster alone is: a row
         // over the width holds one cluster that takes columns, and any that
@@ -944,14 +945,14 @@ fn layoutHolds(gpa: std.mem.Allocator, src: *Source, tally: ?*Tally) !void {
             while (g.next()) |cluster| {
                 if (visor.graphemeWidth(cluster, method) != 0) wide += 1;
             }
-            try testing.expectEqual(@as(usize, 1), wide);
+            try expect.equal(@as(usize, 1), wide);
         }
         owned = it.own_at;
-        if (!r.hard) try testing.expectEqual(r.to, it.own_at);
+        if (!r.hard) try expect.equal(r.to, it.own_at);
     }
     try testing.expect(it.done);
-    try testing.expectEqual(t.len, owned);
-    try testing.expectEqual(count, TextInput.rowCount(t, cols, method));
+    try expect.equal(t.len, owned);
+    try expect.equal(count, TextInput.rowCount(t, cols, method));
 
     // Every cluster boundary has a place, and the place leads back to it.
     var boundaries: visor.Graphemes = .init(t);
@@ -961,12 +962,12 @@ fn layoutHolds(gpa: std.mem.Allocator, src: *Source, tally: ?*Tally) !void {
         try testing.expect(p.row < count);
         const back = TextInput.at(t, cols, method, p.row, p.col);
         try testing.expect(back <= c);
-        try testing.expectEqual(@as(u16, 0), visor.width(t[back..c], method));
+        try expect.equal(@as(u16, 0), visor.width(t[back..c], method));
         const n = TextInput.next(t, c);
         if (c < t.len) {
             try testing.expect(n > c);
-            try testing.expectEqual(c, TextInput.prev(t, n));
-        } else try testing.expectEqual(c, n);
+            try expect.equal(c, TextInput.prev(t, n));
+        } else try expect.equal(c, n);
         const found = boundaries.next() orelse break;
         c += found.len;
     }
@@ -1009,7 +1010,7 @@ test "a word starts on a cluster, not inside one a space began" {
     // A combining mark on a space makes one cluster of the two; the word
     // after it starts after the whole cluster.
     const text = "x \u{301}y";
-    try testing.expectEqual(@as(usize, 4), TextInput.wordStart(text, text.len));
+    try expect.equal(@as(usize, 4), TextInput.wordStart(text, text.len));
 }
 
 const Edited = TextInput.Buffer;
@@ -1021,17 +1022,17 @@ fn typed(b: *Edited, text: []const u8) !void {
 
 test "a word forward ends after the word, past the spaces before it" {
     const text = "one  two\nthree";
-    try testing.expectEqual(@as(usize, 3), TextInput.wordEnd(text, 0));
-    try testing.expectEqual(@as(usize, 8), TextInput.wordEnd(text, 3));
-    try testing.expectEqual(@as(usize, 14), TextInput.wordEnd(text, 8));
-    try testing.expectEqual(text.len, TextInput.wordEnd(text, text.len));
+    try expect.equal(@as(usize, 3), TextInput.wordEnd(text, 0));
+    try expect.equal(@as(usize, 8), TextInput.wordEnd(text, 3));
+    try expect.equal(@as(usize, 14), TextInput.wordEnd(text, 8));
+    try expect.equal(text.len, TextInput.wordEnd(text, text.len));
     // Back across a line break to the word before it.
-    try testing.expectEqual(@as(usize, 5), TextInput.wordStart(text, 9));
-    try testing.expectEqual(@as(usize, 0), TextInput.wordStart("  \n ", 4));
+    try expect.equal(@as(usize, 5), TextInput.wordStart(text, 9));
+    try expect.equal(@as(usize, 0), TextInput.wordStart("  \n ", 4));
     // A wide cluster and a family are words of one cluster each.
     const wide = "\u{4e2d} \u{1f469}\u{200d}\u{1f469}\u{200d}\u{1f467}";
-    try testing.expectEqual(@as(usize, 3), TextInput.wordEnd(wide, 0));
-    try testing.expectEqual(@as(usize, 4), TextInput.wordStart(wide, wide.len));
+    try expect.equal(@as(usize, 3), TextInput.wordEnd(wide, 0));
+    try expect.equal(@as(usize, 4), TextInput.wordStart(wide, wide.len));
 }
 
 test "typing, moving and deleting by the motions a program maps its keys to" {
@@ -1041,10 +1042,10 @@ test "typing, moving and deleting by the motions a program maps its keys to" {
     try testing.expectEqualStrings("hello wide \u{4e2d}\u{6587} world", b.text());
 
     b.move(.word_left, false);
-    try testing.expectEqual(@as(usize, 18), b.cursor());
+    try expect.equal(@as(usize, 18), b.cursor());
     b.move(.left, false);
     b.move(.left, false);
-    try testing.expectEqual(@as(usize, 14), b.cursor());
+    try expect.equal(@as(usize, 14), b.cursor());
     try b.delete(.left);
     try testing.expectEqualStrings("hello wide \u{6587} world", b.text());
     try b.delete(.word_left);
@@ -1062,7 +1063,7 @@ test "typing, moving and deleting by the motions a program maps its keys to" {
     // A mark typed after a letter joins its cluster; a backspace takes both.
     try typed(&b, "e");
     try b.insert("\u{301}");
-    try testing.expectEqual(@as(usize, 3), b.cursor());
+    try expect.equal(@as(usize, 3), b.cursor());
     try b.delete(.left);
     try testing.expectEqualStrings("", b.text());
 }
@@ -1074,32 +1075,32 @@ test "a selection is extended by moves, replaced by typing and deleted whole" {
     b.move(.word_right, true);
     b.move(.word_right, true);
     try testing.expectEqualStrings("one two", b.selectedText());
-    try testing.expectEqual(TextInput.Range{ .start = 0, .end = 7 }, b.selection().?);
+    try expect.equal(TextInput.Range{ .start = 0, .end = 7 }, b.selection().?);
     try b.insert("1");
     try testing.expectEqualStrings("1 three", b.text());
-    try testing.expectEqual(@as(?TextInput.Range, null), b.selection());
+    try expect.equal(@as(?TextInput.Range, null), b.selection());
 
     // Back over a selection's start, a step left lands on that start.
     b.move(.end, false);
     b.move(.word_left, true);
     try testing.expectEqualStrings("three", b.selectedText());
     b.move(.left, false);
-    try testing.expectEqual(@as(usize, 2), b.cursor());
-    try testing.expectEqual(@as(?TextInput.Range, null), b.selection());
+    try expect.equal(@as(usize, 2), b.cursor());
+    try expect.equal(@as(?TextInput.Range, null), b.selection());
 
     b.selectAll();
     try b.delete(.left);
     try testing.expectEqualStrings("", b.text());
     try testing.expect(try b.undo());
     try testing.expectEqualStrings("1 three", b.text());
-    try testing.expectEqual(TextInput.Range{ .start = 0, .end = 7 }, b.selection().?);
+    try expect.equal(TextInput.Range{ .start = 0, .end = 7 }, b.selection().?);
 
     // A click inside a cluster lands at its start.
     try b.reset("e\u{301}x");
     b.moveTo(2, false);
-    try testing.expectEqual(@as(usize, 0), b.cursor());
+    try expect.equal(@as(usize, 0), b.cursor());
     b.moveTo(99, false);
-    try testing.expectEqual(@as(usize, 4), b.cursor());
+    try expect.equal(@as(usize, 4), b.cursor());
     b.selectNone();
     try testing.expect(!b.canUndo());
 }
@@ -1114,7 +1115,7 @@ test "undo goes back a word of typing at a time, and redo forward again" {
     try testing.expectEqualStrings("fix ", b.text());
     try testing.expect(try b.redo());
     try testing.expectEqualStrings("fix the ", b.text());
-    try testing.expectEqual(@as(usize, 8), b.cursor());
+    try expect.equal(@as(usize, 8), b.cursor());
 
     // A run of backspaces is one edit, and so is a run of deletes forward.
     try typed(&b, "bay");
@@ -1131,7 +1132,7 @@ test "undo goes back a word of typing at a time, and redo forward again" {
     try testing.expectEqualStrings("x the bay", b.text());
     try testing.expect(try b.undo());
     try testing.expectEqualStrings("fix the bay", b.text());
-    try testing.expectEqual(@as(usize, 0), b.cursor());
+    try expect.equal(@as(usize, 0), b.cursor());
 
     // A new edit drops what was undone.
     try testing.expect(try b.undo());
@@ -1178,18 +1179,18 @@ test "up and down a row keep to the column the first move started at" {
     defer b.deinit();
     b.moveTo(7, false); // "a long |first", column 7
     b.moveRows(1, 40, .unicode, false);
-    try testing.expectEqual(@as(usize, 20), b.cursor()); // end of "ab"
+    try expect.equal(@as(usize, 20), b.cursor()); // end of "ab"
     b.moveRows(1, 40, .unicode, false);
-    try testing.expectEqual(@as(usize, 28), b.cursor()); // "the thi|rd", column 7
+    try expect.equal(@as(usize, 28), b.cursor()); // "the thi|rd", column 7
     b.moveRows(5, 40, .unicode, false);
-    try testing.expectEqual(@as(usize, 28), b.cursor());
+    try expect.equal(@as(usize, 28), b.cursor());
     b.moveRows(-9, 40, .unicode, true);
-    try testing.expectEqual(@as(usize, 7), b.cursor());
+    try expect.equal(@as(usize, 7), b.cursor());
     try testing.expectEqualStrings("first line\nab\nthe thi", b.selectedText());
     // Wrapped rows count as rows: "a long " · "first " · "line".
     b.moveTo(0, false);
     b.moveRows(1, 7, .unicode, false);
-    try testing.expectEqual(@as(usize, 7), b.cursor());
+    try expect.equal(@as(usize, 7), b.cursor());
 }
 
 test "the input draws its selection in the selected style" {
@@ -1211,7 +1212,7 @@ test "the input draws its selection in the selected style" {
     try testing.expect(h.styleAt(6, 0).reverse);
     try testing.expect(h.styleAt(7, 0).reverse);
     try testing.expect(!h.styleAt(0, 1).reverse);
-    try testing.expectEqual(@as(u16, 4), h.screen.cursor.col);
+    try expect.equal(@as(u16, 4), h.screen.cursor.col);
 }
 
 /// Tests only. Every allocation-failure check runs over it: each growth is then an
@@ -1246,7 +1247,7 @@ test "a failed edit leaves the text, the cursor and the history as they were" {
     defer testing.allocator.free(before);
     if (b.insert("a much longer insertion than any capacity held")) |_| {} else |_| {
         try testing.expectEqualStrings(before, b.text());
-        try testing.expectEqual(@as(usize, 4), b.cursor());
+        try expect.equal(@as(usize, 4), b.cursor());
         try testing.expect(try b.undo());
         try testing.expectEqualStrings("abc", b.text());
     }

@@ -193,6 +193,7 @@ pub const Table = struct {
 };
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const Harness = @import("../testing/widget_harness.zig").Harness;
 
 const rows = [_]Table.Row{
@@ -245,7 +246,7 @@ test "the selection scrolls under a header that does not move" {
         .marker = "> ",
         .selected_style = .{ .bold = true },
     }).draw(h.window(), &state);
-    try testing.expectEqual(@as(usize, 1), state.offset);
+    try expect.equal(@as(usize, 1), state.offset);
     try h.expectFrame(
         \\  name   n
         \\  two    22
@@ -325,18 +326,18 @@ test "what is shown under the header and how many are not, for a head that says 
     // Six rows of window: the header and five rows, the selection at the
     // bottom once it passes them.
     var state: Table.State = .{ .selected = 9 };
-    try testing.expectEqual(Table.Visible{ .first = 5, .count = 5, .hidden = 7 }, t.visible(6, &state));
+    try expect.equal(Table.Visible{ .first = 5, .count = 5, .hidden = 7 }, t.visible(6, &state));
     var fresh: Table.State = .{ .selected = 2 };
-    try testing.expectEqual(Table.Visible{ .first = 0, .count = 5, .hidden = 7 }, t.visible(6, &fresh));
+    try expect.equal(Table.Visible{ .first = 0, .count = 5, .hidden = 7 }, t.visible(6, &fresh));
     // Without a header every row of the window is a row of the table.
     const bare: Table = .{ .rows = &many, .widths = &.{.{ .fill = 1 }} };
     var top: Table.State = .{};
-    try testing.expectEqual(Table.Visible{ .first = 0, .count = 6, .hidden = 6 }, bare.visible(6, &top));
+    try expect.equal(Table.Visible{ .first = 0, .count = 6, .hidden = 6 }, bare.visible(6, &top));
     // A window with room for the header alone shows no rows.
     var none: Table.State = .{};
-    try testing.expectEqual(Table.Visible{ .first = 0, .count = 0, .hidden = 12 }, t.visible(1, &none));
+    try expect.equal(Table.Visible{ .first = 0, .count = 0, .hidden = 12 }, t.visible(1, &none));
     var empty: Table.State = .{};
-    try testing.expectEqual(Table.Visible{ .first = 0, .count = 0, .hidden = 0 }, (Table{ .rows = &.{}, .widths = &.{.{ .fill = 1 }} }).visible(5, &empty));
+    try expect.equal(Table.Visible{ .first = 0, .count = 0, .hidden = 0 }, (Table{ .rows = &.{}, .widths = &.{.{ .fill = 1 }} }).visible(5, &empty));
 }
 
 test "what visible says is what draw draws" {
@@ -358,7 +359,7 @@ test "what visible says is what draw draws" {
             var drawn: Table.State = .{ .selected = chosen };
             try t.draw(h.window(), &drawn);
             _ = try h.frame();
-            try testing.expectEqual(asked, drawn);
+            try expect.equal(asked, drawn);
             for (0..shown.count) |k| {
                 try testing.expectEqualStrings(names[shown.first + k], h.term.screen().textAt(0, @intCast(k + 1)));
             }
@@ -432,9 +433,9 @@ test "navigation and scrolling clamp state at the usize edge" {
     var state: Table.State = .{ .selected = std.math.maxInt(usize), .offset = std.math.maxInt(usize) };
     const table: Table = .{ .rows = &.{}, .widths = &.{} };
     table.scrollIntoView(2, &state);
-    try testing.expectEqual(@as(usize, 0), state.offset);
+    try expect.equal(@as(usize, 0), state.offset);
     state.next(3);
-    try testing.expectEqual(@as(?usize, 2), state.selected);
+    try expect.equal(@as(?usize, 2), state.selected);
 }
 
 test "previous navigation clamps a table selection after its rows shrink" {
@@ -442,10 +443,10 @@ test "previous navigation clamps a table selection after its rows shrink" {
         var state: Table.State = .{ .selected = selected, .offset = 7 };
         state.previous(3);
         const expected: usize = if (selected) |i| @min(i -| 1, 2) else 2;
-        try testing.expectEqual(@as(?usize, expected), state.selected);
+        try expect.equal(@as(?usize, expected), state.selected);
         state.previous(0);
-        try testing.expectEqual(@as(?usize, null), state.selected);
-        try testing.expectEqual(@as(usize, 0), state.offset);
+        try expect.equal(@as(?usize, null), state.selected);
+        try expect.equal(@as(usize, 0), state.offset);
     }
 }
 
@@ -455,10 +456,10 @@ test "a table with no body viewport still returns a bounded visible range" {
         const table: Table = .{ .rows = &rows, .widths = &.{.{ .fill = 1 }}, .header = rows[0] };
         const shown = table.visible(height, &state);
         try testing.expect(shown.first <= rows.len);
-        try testing.expectEqual(@as(usize, 0), shown.count);
-        try testing.expectEqual(rows.len, shown.hidden);
+        try expect.equal(@as(usize, 0), shown.count);
+        try expect.equal(rows.len, shown.hidden);
         const empty: Table = .{ .rows = &.{}, .widths = table.widths, .header = table.header };
-        try testing.expectEqual(@as(usize, 0), empty.visible(height, &state).first);
-        try testing.expectEqual(@as(usize, 0), state.offset);
+        try expect.equal(@as(usize, 0), empty.visible(height, &state).first);
+        try expect.equal(@as(usize, 0), state.offset);
     }
 }

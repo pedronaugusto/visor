@@ -9,6 +9,7 @@ const Style = cellmod.Style;
 const Screen = @import("screen.zig").Screen;
 const Renderer = @import("render.zig").Renderer;
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const made = @import("screen.zig").test_access.made;
 test "managed screens and renderers use their captured allocator through every operation" {
     var no_resize: NoResize = .init(testing.allocator);
@@ -42,14 +43,14 @@ test "the grid and renderer store compact cells while exported handles stay chec
     const read: *const fn (*const Screen, u16, u16) ?Cell = &Screen.readCell;
     const exported = read(&s, 0, 0).?;
     const borrowed_row = s.rowAt(0);
-    try testing.expectEqual(@as(usize, 3), borrowed_row.len());
+    try expect.equal(@as(usize, 3), borrowed_row.len());
     try testing.expect(exported.eql(borrowed_row.get(0).?));
     try testing.expect(borrowed_row.get(3) == null);
     try testing.expectEqualStrings(glyph, try s.textOf(&exported));
     try s.compactPool();
-    try testing.expectError(error.InvalidHandle, s.writeOwnedCell(0, 0, exported));
+    try expect.failure(error.InvalidHandle, s.writeOwnedCell(0, 0, exported));
     const stale_row_cell = borrowed_row.get(0).?;
-    try testing.expectError(error.InvalidHandle, s.writeOwnedCell(0, 0, stale_row_cell));
+    try expect.failure(error.InvalidHandle, s.writeOwnedCell(0, 0, stale_row_cell));
     const current = s.readCell(0, 0).?;
     try testing.expectEqualStrings(glyph, try s.textOf(&current));
     try testing.expectEqualStrings("https://checked.invalid", s.target(current.link).?.uri);
@@ -62,8 +63,8 @@ test "raw pools and renderer storage stay behind the checked boundary" {
     const link = try s.link("https://checked.invalid", "");
     try s.writeOwnedCell(0, 0, .{ .text = text, .link = link });
     const exported = s.readCell(0, 0).?;
-    try testing.expectEqual(s.pool_generation, exported.text.generation());
-    try testing.expectEqual(s.pool_generation, exported.link.generation());
+    try expect.equal(s.pool_generation, exported.text.generation());
+    try expect.equal(s.pool_generation, exported.link.generation());
 }
 
 test "screen and renderer geometry and allocation metadata have one owner" {
@@ -73,7 +74,7 @@ test "screen and renderer geometry and allocation metadata have one owner" {
     defer renderer.deinit();
     try screen.resize(.{ .cols = 7, .rows = 3 });
     try renderer.resize(screen.dimensions());
-    try testing.expectEqual(screen.dimensions(), renderer.dimensions());
+    try expect.equal(screen.dimensions(), renderer.dimensions());
 }
 
 fn expectDiffAgreement(a: *const Screen, b: *const Screen) !void {
@@ -89,11 +90,11 @@ fn expectDiffAgreement(a: *const Screen, b: *const Screen) !void {
             const same = if (ac != null and bc != null) ac.?.eql(bc.?) else false;
             if (same) continue;
             equal = false;
-            try testing.expectEqual(x, columns.next().?);
-            try testing.expectEqual(Point{ .col = @intCast(x), .row = @intCast(y) }, changes.next().?);
+            try expect.equal(x, columns.next().?);
+            try expect.equal(Point{ .col = @intCast(x), .row = @intCast(y) }, changes.next().?);
         }
         try testing.expect(columns.next() == null);
-        try testing.expectEqual(equal, ar.eql(br));
+        try expect.equal(equal, ar.eql(br));
     }
     try testing.expect(changes.next() == null);
     try testing.expect(changes.next() == null);
@@ -115,12 +116,12 @@ test "screen diff compares compact cells with checked pool identities" {
     try b.write(2, 1, "z", .{}, try b.link("https://same.invalid", ""));
     try testing.expect(!a.rowAt(1).eql(b.rowAt(1)));
     const foreign = a.readCell(0, 1).?;
-    try testing.expectError(error.InvalidHandle, b.writeOwnedCell(0, 1, foreign));
-    try testing.expectError(error.InvalidHandle, b.writeOwnedCell(2, 1, a.readCell(2, 1).?));
+    try expect.failure(error.InvalidHandle, b.writeOwnedCell(0, 1, foreign));
+    try expect.failure(error.InvalidHandle, b.writeOwnedCell(2, 1, a.readCell(2, 1).?));
     try expectDiffAgreement(&a, &b);
     try expectDiffAgreement(&a, &a);
     try a.compactPool();
-    try testing.expectError(error.InvalidHandle, a.writeOwnedCell(0, 1, foreign));
+    try expect.failure(error.InvalidHandle, a.writeOwnedCell(0, 1, foreign));
     try expectDiffAgreement(&a, &b);
     try expectDiffAgreement(&a, &a);
     try a.resize(.{ .cols = 8, .rows = 3 });

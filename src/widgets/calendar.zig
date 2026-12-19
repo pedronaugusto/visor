@@ -224,6 +224,7 @@ pub const Calendar = struct {
 };
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const Harness = @import("../testing/widget_harness.zig").Harness;
 
 test "weekday calculation covers the extreme i32 years" {
@@ -233,7 +234,7 @@ test "weekday calculation covers the extreme i32 years" {
     };
     for (cases) |date| {
         const equivalent = try Date.init(@intCast(2000 + @mod(@as(i64, date.year()), 400)), date.month(), date.day());
-        try testing.expectEqual(weekdayOf(equivalent), weekdayOf(date));
+        try expect.equal(weekdayOf(equivalent), weekdayOf(date));
     }
 }
 
@@ -286,30 +287,30 @@ test "today and the chosen days are drawn in their own styles" {
     // the fifth is the sixth.
     _ = try h.frame();
     try testing.expect(h.styleAt(10, 0).reverse);
-    try testing.expectEqual(visor.Underline.single, h.styleAt(16, 0).underline);
+    try expect.equal(visor.Underline.single, h.styleAt(16, 0).underline);
     try testing.expect(!h.styleAt(4, 0).reverse);
 }
 
 test "the days of the week are the ones the calendar really has" {
-    try testing.expectEqual(Weekday.thursday, weekdayOf((try Date.init(1970, 1, 1))));
-    try testing.expectEqual(Weekday.saturday, weekdayOf((try Date.init(2000, 1, 1))));
-    try testing.expectEqual(Weekday.tuesday, weekdayOf((try Date.init(2026, 9, 1))));
-    try testing.expectEqual(Weekday.monday, weekdayOf((try Date.init(1900, 1, 1))));
+    try expect.equal(Weekday.thursday, weekdayOf((try Date.init(1970, 1, 1))));
+    try expect.equal(Weekday.saturday, weekdayOf((try Date.init(2000, 1, 1))));
+    try expect.equal(Weekday.tuesday, weekdayOf((try Date.init(2026, 9, 1))));
+    try expect.equal(Weekday.monday, weekdayOf((try Date.init(1900, 1, 1))));
 }
 
 test "February knows about leap years" {
-    try testing.expectEqual(@as(u8, 29), daysInMonth(2024, 2));
-    try testing.expectEqual(@as(u8, 28), daysInMonth(2025, 2));
-    try testing.expectEqual(@as(u8, 29), daysInMonth(2000, 2));
-    try testing.expectEqual(@as(u8, 28), daysInMonth(1900, 2));
+    try expect.equal(@as(u8, 29), daysInMonth(2024, 2));
+    try expect.equal(@as(u8, 28), daysInMonth(2025, 2));
+    try expect.equal(@as(u8, 29), daysInMonth(2000, 2));
+    try expect.equal(@as(u8, 28), daysInMonth(1900, 2));
     try testing.expect(!isLeapYear(1900));
     try testing.expect(isLeapYear(2000));
 }
 
 test "a month knows how many rows it needs" {
-    try testing.expectEqual(@as(u16, 7), (Calendar{ .year = 2026, .month = 9 }).rowsNeeded());
+    try expect.equal(@as(u16, 7), (Calendar{ .year = 2026, .month = 9 }).rowsNeeded());
     // August 2026 starts on a Saturday, so it runs into a sixth week.
-    try testing.expectEqual(@as(u16, 8), (Calendar{ .year = 2026, .month = 8 }).rowsNeeded());
+    try expect.equal(@as(u16, 8), (Calendar{ .year = 2026, .month = 8 }).rowsNeeded());
 }
 
 test "every day of every month is drawn once and only once" {
@@ -336,31 +337,31 @@ test "every day of every month is drawn once and only once" {
             }
             var day: u8 = 1;
             while (day <= daysInMonth(2026, month)) : (day += 1) {
-                try testing.expectEqual(@as(u8, 1), seen[day]);
+                try expect.equal(@as(u8, 1), seen[day]);
             }
             var beyond: u8 = daysInMonth(2026, month) + 1;
             while (beyond < seen.len) : (beyond += 1) {
-                try testing.expectEqual(@as(u8, 0), seen[beyond]);
+                try expect.equal(@as(u8, 0), seen[beyond]);
             }
         }
     }
 }
 
 test "dates check the month and the day before calendar arithmetic" {
-    for ([_]u8{ 0, 13, 255 }) |month| try testing.expectError(error.InvalidDate, Date.init(2026, month, 1));
-    for ([_]u8{ 0, 29, 255 }) |day| try testing.expectError(error.InvalidDate, Date.init(2026, 2, day));
-    try testing.expectError(error.InvalidDate, Date.init(1900, 2, 29));
+    for ([_]u8{ 0, 13, 255 }) |month| try expect.failure(error.InvalidDate, Date.init(2026, month, 1));
+    for ([_]u8{ 0, 29, 255 }) |day| try expect.failure(error.InvalidDate, Date.init(2026, 2, day));
+    try expect.failure(error.InvalidDate, Date.init(1900, 2, 29));
     const leap = try Date.init(2000, 2, 29);
-    try testing.expectEqual(@as(i32, 2000), leap.year());
-    try testing.expectEqual(@as(u8, 2), leap.month());
-    try testing.expectEqual(@as(u8, 29), leap.day());
-    try testing.expectEqual(Weekday.tuesday, weekdayOf(leap));
+    try expect.equal(@as(i32, 2000), leap.year());
+    try expect.equal(@as(u8, 2), leap.month());
+    try expect.equal(@as(u8, 29), leap.day());
+    try expect.equal(Weekday.tuesday, weekdayOf(leap));
     for ([_]i32{ std.math.minInt(i32), -400, 0, std.math.maxInt(i32) }) |year| {
         for (1..13) |month| {
             const last = daysInMonth(year, @intCast(month));
             const date = try Date.init(year, @intCast(month), last);
             try testing.expect(date.eql(try Date.init(year, @intCast(month), last)));
-            try testing.expectError(error.InvalidDate, Date.init(year, @intCast(month), last + 1));
+            try expect.failure(error.InvalidDate, Date.init(year, @intCast(month), last + 1));
             _ = weekdayOf(date);
         }
     }
@@ -369,7 +370,7 @@ test "dates check the month and the day before calendar arithmetic" {
 test "an invalid calendar month occupies no rows and draws nothing" {
     for ([_]u8{ 0, 13, 255 }) |month| {
         const calendar: Calendar = .{ .year = 2026, .month = month };
-        try testing.expectEqual(@as(u16, 0), calendar.rowsNeeded());
+        try expect.equal(@as(u16, 0), calendar.rowsNeeded());
         var h: Harness = try .init(testing.allocator, Calendar.columns, 8);
         defer h.deinit();
         try calendar.draw(h.window());

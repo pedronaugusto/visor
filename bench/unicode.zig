@@ -3,6 +3,7 @@
 //! visor's own width rule, which is what the checks hold visor to.
 
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const aegis = @import("aegis");
 const xenoglyph = @import("xenoglyph");
 
@@ -67,10 +68,10 @@ test "properties the corpus relies on" {
     try std.testing.expect(mark(0x301) and mark(0x20e3) and mark(0xfe0f) and !mark(0x200d));
     try std.testing.expect(format(0x200d) and !format('a'));
     try std.testing.expect(word('r') and word('7') and word(0x6f22) and !word(0x2502) and !word(' '));
-    try std.testing.expectEqual(@as(usize, 4), columns("\u{6f22}\u{5b57}"));
-    try std.testing.expectEqual(@as(usize, 1), columns("e\u{301}"));
+    try expect.equal(@as(usize, 4), columns("\u{6f22}\u{5b57}"));
+    try expect.equal(@as(usize, 1), columns("e\u{301}"));
     // A ZWJ family: four wide people and three joiners, by this rule.
-    try std.testing.expectEqual(@as(usize, 11), columns("\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}"));
+    try expect.equal(@as(usize, 11), columns("\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}"));
 }
 
 /// The codepoint a whole UTF-8 sequence of one to four bytes spells.

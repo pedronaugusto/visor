@@ -471,6 +471,7 @@ fn place(value: f64, bounds: [2]f64, marks: u32) ?u32 {
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const Harness = @import("../testing/widget_harness.zig").Harness;
 
 test "a braille cell gathers every dot that lands in it" {
@@ -547,7 +548,7 @@ test "a place outside the plane draws nothing" {
     try p.point(-1, 0.5, .{});
     try p.point(0.5, 9, .{});
     try h.expectFrame("\n");
-    try testing.expectEqual(@as(?@TypeOf(p.locate(0, 0).?), null), p.locate(2, 2));
+    try expect.equal(@as(?@TypeOf(p.locate(0, 0).?), null), p.locate(2, 2));
 }
 
 test "a line with one end off the plane still draws the part that is on it" {
@@ -581,12 +582,12 @@ test "a very long line is clipped before every visible mark is rasterized" {
 }
 
 test "the marks a cell holds are the marker's own" {
-    try testing.expectEqual(@as(u8, 2), Marker.braille.across());
-    try testing.expectEqual(@as(u8, 4), Marker.braille.down());
-    try testing.expectEqual(@as(u8, 1), Marker.block.across());
-    try testing.expectEqual(@as(u8, 2), Marker.half_block.down());
-    try testing.expectEqual(@as(u8, 2), Marker.sextant.across());
-    try testing.expectEqual(@as(u8, 3), Marker.sextant.down());
+    try expect.equal(@as(u8, 2), Marker.braille.across());
+    try expect.equal(@as(u8, 4), Marker.braille.down());
+    try expect.equal(@as(u8, 1), Marker.block.across());
+    try expect.equal(@as(u8, 2), Marker.half_block.down());
+    try expect.equal(@as(u8, 2), Marker.sextant.across());
+    try expect.equal(@as(u8, 3), Marker.sextant.down());
 }
 
 test "a sextant cell gathers every mark that lands in it" {
@@ -643,9 +644,9 @@ test "canvas coordinates reject nonfinite values and retain finite extremes" {
     }
     const extreme = std.math.floatMax(f64);
     const wide = (Canvas{ .marker = .block, .x_bounds = .{ -extreme, extreme }, .y_bounds = .{ -extreme, extreme } }).painter(h.window());
-    try testing.expectEqual(@as(u32, 0), wide.locate(-extreme, 0).?.x);
-    try testing.expectEqual(@as(u32, 2), wide.locate(0, 0).?.x);
-    try testing.expectEqual(@as(u32, 3), wide.locate(extreme, 0).?.x);
+    try expect.equal(@as(u32, 0), wide.locate(-extreme, 0).?.x);
+    try expect.equal(@as(u32, 2), wide.locate(0, 0).?.x);
+    try expect.equal(@as(u32, 3), wide.locate(extreme, 0).?.x);
     try wide.line(-extreme, 0, extreme, 0, .{});
     try h.expectFrame("████\n\n");
 }

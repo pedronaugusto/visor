@@ -91,17 +91,18 @@ pub const Rect = struct {
 };
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "a size knows how many cells it holds" {
-    try testing.expectEqual(@as(usize, 4800), (Size{ .cols = 120, .rows = 40 }).area());
+    try expect.equal(@as(usize, 4800), (Size{ .cols = 120, .rows = 40 }).area());
     try testing.expect((Size{ .cols = 0, .rows = 40 }).isEmpty());
     try testing.expect(!(Size{ .cols = 1, .rows = 1 }).isEmpty());
 }
 
 test "a rectangle's edges are one past its last cell" {
     const r: Rect = .{ .col = 3, .row = 4, .cols = 5, .rows = 6 };
-    try testing.expectEqual(@as(u32, 8), r.right());
-    try testing.expectEqual(@as(u32, 10), r.bottom());
+    try expect.equal(@as(u32, 8), r.right());
+    try expect.equal(@as(u32, 10), r.bottom());
     try testing.expect(r.contains(.{ .col = 3, .row = 4 }));
     try testing.expect(r.contains(.{ .col = 7, .row = 9 }));
     try testing.expect(!r.contains(.{ .col = 8, .row = 9 }));
@@ -111,7 +112,7 @@ test "a rectangle's edges are one past its last cell" {
 test "two rectangles that overlap intersect in the overlap" {
     const a: Rect = .{ .col = 0, .row = 0, .cols = 10, .rows = 10 };
     const b: Rect = .{ .col = 5, .row = 5, .cols = 10, .rows = 10 };
-    try testing.expectEqual(Rect{ .col = 5, .row = 5, .cols = 5, .rows = 5 }, a.intersect(b));
+    try expect.equal(Rect{ .col = 5, .row = 5, .cols = 5, .rows = 5 }, a.intersect(b));
 }
 
 test "two rectangles that miss each other intersect in nothing" {
@@ -124,8 +125,8 @@ test "two rectangles that miss each other intersect in nothing" {
 test "a rectangle at the far edge of the grid does not overflow" {
     const max = std.math.maxInt(u16);
     const r: Rect = .{ .col = max - 1, .row = max - 1, .cols = 4, .rows = 4 };
-    try testing.expectEqual(@as(u32, max + 3), r.right());
+    try expect.equal(@as(u32, max + 3), r.right());
     const clipped = r.intersect(.fromSize(.{ .cols = max, .rows = max }));
-    try testing.expectEqual(@as(u16, 1), clipped.cols);
-    try testing.expectEqual(@as(u16, 1), clipped.rows);
+    try expect.equal(@as(u16, 1), clipped.cols);
+    try expect.equal(@as(u16, 1), clipped.rows);
 }

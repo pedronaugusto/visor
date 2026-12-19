@@ -27,6 +27,7 @@
 //! the files above and nothing above builds on them.
 
 const std = @import("std");
+const expect = @import("shakedown").expect;
 
 const cell_mod = @import("cell.zig");
 const caps_mod = @import("caps.zig");
@@ -288,7 +289,7 @@ test "transmission options have one public name" {
     var out = std.Io.Writer.Allocating.init(std.testing.allocator);
     defer out.deinit();
     _ = try layers.transmit(&out.writer, .fromRaw(1), &.{ 0, 0, 0, 255 }, how);
-    try std.testing.expectEqual(@as(usize, 1), layers.images().len);
+    try expect.equal(@as(usize, 1), layers.images().len);
 }
 
 test "each type a public field holds is named from visor's root" {

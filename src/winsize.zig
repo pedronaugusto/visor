@@ -156,6 +156,7 @@ fn clamp16(v: u32) u16 {
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "a cell the terminal reported is the cell, whatever the area says" {
     var ws: Winsize = .{
@@ -165,28 +166,28 @@ test "a cell the terminal reported is the cell, whatever the area says" {
     };
     const derived = ws.cellSize().?;
     try testing.expect(!derived.reported);
-    try testing.expectEqual(@as(f32, 9.2), derived.width);
+    try expect.equal(@as(f32, 9.2), derived.width);
 
     try testing.expect(ws.update(answer("\x1b[6;20;9t")));
     const reported = ws.cellSize().?;
     try testing.expect(reported.reported);
-    try testing.expectEqual(@as(f32, 9), reported.width);
-    try testing.expectEqual(@as(f32, 20), reported.height);
+    try expect.equal(@as(f32, 9), reported.width);
+    try expect.equal(@as(f32, 20), reported.height);
 }
 
 test "nothing known is nothing, not a division by zero" {
-    try testing.expectEqual(@as(?CellSize, null), (Winsize{}).cellSize());
+    try expect.equal(@as(?CellSize, null), (Winsize{}).cellSize());
     const no_grid: Winsize = .{ .area = .{ .width = 800, .height = 600 } };
-    try testing.expectEqual(@as(?CellSize, null), no_grid.cellSize());
+    try expect.equal(@as(?CellSize, null), no_grid.cellSize());
     const no_area: Winsize = .{ .cells = .{ .cols = 80, .rows = 24 } };
-    try testing.expectEqual(@as(?CellSize, null), no_area.cellSize());
+    try expect.equal(@as(?CellSize, null), no_area.cellSize());
 }
 
 test "a resize carries its pixels, and forgets a reported cell" {
     var ws: Winsize = .{ .cells = .{ .cols = 80, .rows = 24 }, .cell = .{ .width = 9, .height = 20 } };
     try testing.expect(ws.update(.{ .resize = .{ .rows = 30, .cols = 100, .ypixels = 600, .xpixels = 900 } }));
-    try testing.expectEqual(Size{ .cols = 100, .rows = 30 }, ws.cells);
-    try testing.expectEqual(Pixels{ .width = 900, .height = 600 }, ws.area);
+    try expect.equal(Size{ .cols = 100, .rows = 30 }, ws.cells);
+    try expect.equal(Pixels{ .width = 900, .height = 600 }, ws.area);
     try testing.expect(!ws.cell.known());
     try testing.expect(!ws.cellSize().?.reported);
 }
@@ -204,9 +205,9 @@ test "a resize to the same size changes nothing and keeps the cell" {
 test "the size answers fold in, and anything else is ignored" {
     var ws: Winsize = .{};
     try testing.expect(ws.update(answer("\x1b[8;24;80t")));
-    try testing.expectEqual(Size{ .cols = 80, .rows = 24 }, ws.cells);
+    try expect.equal(Size{ .cols = 80, .rows = 24 }, ws.cells);
     try testing.expect(ws.update(answer("\x1b[4;480;720t")));
-    try testing.expectEqual(Pixels{ .width = 720, .height = 480 }, ws.area);
+    try expect.equal(Pixels{ .width = 720, .height = 480 }, ws.area);
     try testing.expect(!ws.update(answer("\x1b[4;480;720t")));
     try testing.expect(!ws.update(answer("\x1b[?62c")));
     try testing.expect(!ws.update(.{ .key = .{ .key = .escape } }));
@@ -222,13 +223,13 @@ test "Winsize.locate keeps a pixel mouse fraction and uses fractional cell sizes
     const ws: Winsize = .{ .cells = .{ .cols = 100, .rows = 40 }, .cell = .{ .width = 10, .height = 20 } };
     const mouse: morse.MouseEvent = .{ .button = .left, .x = 36, .y = 51, .press = true, .pixels = true };
     const at = ws.locate(mouse).?;
-    try testing.expectEqual(@as(u32, 3), at.col);
-    try testing.expectEqual(@as(u32, 2), at.row);
-    try testing.expectEqual(@as(f32, 0.5), at.x);
-    try testing.expectEqual(@as(f32, 0.5), at.y);
+    try expect.equal(@as(u32, 3), at.col);
+    try expect.equal(@as(u32, 2), at.row);
+    try expect.equal(@as(f32, 0.5), at.x);
+    try expect.equal(@as(f32, 0.5), at.y);
     const fractional: Winsize = .{ .cells = .{ .cols = 100, .rows = 40 }, .area = .{ .width = 920, .height = 840 } };
     const fraction = fractional.locate(mouse).?;
-    try testing.expectEqual(@as(u32, 3), fraction.col);
+    try expect.equal(@as(u32, 3), fraction.col);
     try testing.expectApproxEqAbs(@as(f32, 35.0 / 9.2 - 3.0), fraction.x, 0.00001);
     try testing.expectApproxEqAbs(@as(f32, 50.0 / 21.0 - 2.0), fraction.y, 0.00001);
     try testing.expect((Winsize{}).locate(mouse) == null);
@@ -236,17 +237,17 @@ test "Winsize.locate keeps a pixel mouse fraction and uses fractional cell sizes
 
 test "Winsize.locate centers cell reports, handles zero and bounds far-away pixels" {
     var mouse: morse.MouseEvent = .{ .button = .none, .x = 1, .y = 3, .press = false };
-    try testing.expectEqual(MouseLocation{ .col = 0, .row = 2, .x = 0.5, .y = 0.5 }, (Winsize{}).locate(mouse).?);
+    try expect.equal(MouseLocation{ .col = 0, .row = 2, .x = 0.5, .y = 0.5 }, (Winsize{}).locate(mouse).?);
     const ws: Winsize = .{ .cell = .{ .width = 10, .height = 20 } };
     mouse.x = 0;
     mouse.y = 0;
     mouse.pixels = true;
-    try testing.expectEqual(MouseLocation{ .col = 0, .row = 0, .x = 0, .y = 0 }, ws.locate(mouse).?);
+    try expect.equal(MouseLocation{ .col = 0, .row = 0, .x = 0, .y = 0 }, ws.locate(mouse).?);
     const tiny: Winsize = .{ .cells = .{ .cols = 65535, .rows = 65535 }, .area = .{ .width = 1, .height = 1 } };
     mouse.x = std.math.maxInt(u32);
     mouse.y = std.math.maxInt(u32);
     const far = tiny.locate(mouse).?;
-    try testing.expectEqual(std.math.maxInt(u32), far.col);
+    try expect.equal(std.math.maxInt(u32), far.col);
     try testing.expect(far.x >= 0 and far.x < 1 and far.y >= 0 and far.y < 1);
 }
 
@@ -264,6 +265,6 @@ test "window size replies invalidate cell pixels only when geometry changes" {
         try testing.expect(!ws.cell.known());
         ws.cell = .{ .width = 10, .height = 21 };
         try testing.expect(!ws.update(answer(reply)));
-        try testing.expectEqual(Pixels{ .width = 10, .height = 21 }, ws.cell);
+        try expect.equal(Pixels{ .width = 10, .height = 21 }, ws.cell);
     }
 }

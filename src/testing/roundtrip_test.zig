@@ -66,6 +66,7 @@ const Source = shakedown.Source;
 
 const Allocator = std.mem.Allocator;
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 /// The graphemes the generator draws from: ASCII, a combining pair, a wide
 /// one, a cluster too long to live in a cell, and the one the two width
@@ -171,7 +172,7 @@ const Harness = struct {
     fn frame(h: *Harness, t: *Term) !Renderer.Stats {
         h.out.clearRetainingCapacity();
         const stats = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps);
-        try testing.expectEqual(h.out.written().len, stats.bytes);
+        try expect.equal(h.out.written().len, stats.bytes);
         try t.feed(h.out.written());
         try term.expectScreensEqual(&h.screen, t.screen());
         return stats;
@@ -209,7 +210,7 @@ fn checkGrid(s: *const Screen) !void {
                     if (dr == 0 and dc == 0) continue;
                     const t = s.own_cells[s.index(@intCast(col + dc), @intCast(r + dr))];
                     try testing.expect(t.isTail());
-                    try testing.expectEqual(c.shape.scale, t.shape.scale);
+                    try expect.equal(c.shape.scale, t.shape.scale);
                 }
             }
             col += span;
@@ -360,12 +361,12 @@ fn roundTrip(gpa: Allocator, src: *Source, method: textmod.Method, tally: ?*Tall
         _ = try h.frame(&t);
 
         // Drawn again with nothing changed: not one byte.
-        try testing.expectEqual(@as(usize, 0), (try h.frame(&t)).bytes);
+        try expect.equal(@as(usize, 0), (try h.frame(&t)).bytes);
 
         // And again with every row claimed to have changed, which is the
         // stronger statement: the previous frame is what the terminal holds.
         h.screen.damageAll();
-        try testing.expectEqual(@as(usize, 0), (try h.frame(&t)).bytes);
+        try expect.equal(@as(usize, 0), (try h.frame(&t)).bytes);
     }
     if (tally) |tl| tl.frames.add(frames);
 
@@ -373,7 +374,7 @@ fn roundTrip(gpa: Allocator, src: *Source, method: textmod.Method, tally: ?*Tall
     corrupt(&h.renderer, src);
     h.renderer.repaint();
     _ = try h.frame(&t);
-    try testing.expectEqual(@as(usize, 0), (try h.frame(&t)).bytes);
+    try expect.equal(@as(usize, 0), (try h.frame(&t)).bytes);
 
     // And a terminal given one full repaint of the final screen holds the
     // same thing as the terminal that was given every frame.
@@ -476,9 +477,9 @@ fn roundTripResize(gpa: Allocator, src: *Source, method: textmod.Method, tally: 
         if (step + 1 == steps or gen.intRange(src, u8, 0, 3) != 0) {
             try scribble(&h, src);
             _ = try h.frame(&t);
-            try testing.expectEqual(@as(usize, 0), (try h.frame(&t)).bytes);
+            try expect.equal(@as(usize, 0), (try h.frame(&t)).bytes);
             h.screen.damageAll();
-            try testing.expectEqual(@as(usize, 0), (try h.frame(&t)).bytes);
+            try expect.equal(@as(usize, 0), (try h.frame(&t)).bytes);
         }
     }
 }
@@ -612,15 +613,15 @@ fn roundTripInline(gpa: Allocator, src: *Source, method: textmod.Method, tally: 
 
         h.out.clearRetainingCapacity();
         const stats = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps);
-        try testing.expectEqual(h.out.written().len, stats.bytes);
-        try testing.expectEqual(@as(u32, 0), stats.scrolled);
+        try expect.equal(h.out.written().len, stats.bytes);
+        try expect.equal(@as(u32, 0), stats.scrolled);
         try t.feed(h.out.written());
         try expectRegionEqual(&h.screen, &t);
 
         h.out.clearRetainingCapacity();
-        try testing.expectEqual(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps)).bytes);
+        try expect.equal(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps)).bytes);
         h.screen.damageAll();
-        try testing.expectEqual(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps)).bytes);
+        try expect.equal(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps)).bytes);
     }
 
     if (tally) |tl| tl.frames.add(frames);
@@ -633,15 +634,15 @@ fn roundTripInline(gpa: Allocator, src: *Source, method: textmod.Method, tally: 
     try t.feed(h.out.written());
     try expectRegionEqual(&h.screen, &t);
     h.out.clearRetainingCapacity();
-    try testing.expectEqual(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps)).bytes);
+    try expect.equal(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps)).bytes);
 
     // And the way out leaves the frame and puts the cursor below it.
     const origin = t.savedCursor().?.row;
     h.out.clearRetainingCapacity();
     try h.renderer.leave(&h.out.writer);
     try t.feed(h.out.written());
-    try testing.expectEqual(@as(u16, 0), t.position().col);
-    try testing.expectEqual(@min(origin + size.rows, @as(u16, terminal_rows) - 1), t.position().row);
+    try expect.equal(@as(u16, 0), t.position().col);
+    try expect.equal(@min(origin + size.rows, @as(u16, terminal_rows) - 1), t.position().row);
 }
 
 test "the round trip holds for an inline screen measuring by codepoint" {
@@ -723,11 +724,11 @@ fn imageRoundTrip(gpa: Allocator, src: *Source, tally: ?*Tally) !void {
     run.showing.clearRetainingCapacity();
     h.out.clearRetainingCapacity();
     const down = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps);
-    try testing.expectEqual(if (h.caps.kitty_graphics) remaining else 0, std.mem.count(u8, h.out.written(), "a=d"));
-    try testing.expectEqual(@as(u32, @intCast(if (h.caps.kitty_graphics) remaining else 0)), down.placements);
+    try expect.equal(if (h.caps.kitty_graphics) remaining else 0, std.mem.count(u8, h.out.written(), "a=d"));
+    try expect.equal(@as(u32, @intCast(if (h.caps.kitty_graphics) remaining else 0)), down.placements);
     h.out.clearRetainingCapacity();
-    try testing.expectEqual(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps)).bytes);
-    try testing.expectEqual(@as(usize, 0), h.layers.count());
+    try expect.equal(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps)).bytes);
+    try expect.equal(@as(usize, 0), h.layers.count());
 }
 
 /// One run of pictures: what the program shows, what it wrote outside a
@@ -875,7 +876,7 @@ const PictureRun = struct {
         h.out.clearRetainingCapacity();
         const stats = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps);
         const bytes = h.out.written();
-        try testing.expectEqual(bytes.len, stats.bytes);
+        try expect.equal(bytes.len, stats.bytes);
 
         // The text pass is finished before the first graphics command.
         const first = std.mem.find(u8, bytes, "\x1b_G") orelse bytes.len;
@@ -888,10 +889,10 @@ const PictureRun = struct {
         // Every graphics command is counted, and none is written for a
         // terminal without the protocol.
         const commands = std.mem.count(u8, bytes, "\x1b_G");
-        try testing.expectEqual(commands, stats.placements);
-        if (!h.caps.kitty_graphics) try testing.expectEqual(@as(usize, 0), commands);
+        try expect.equal(commands, stats.placements);
+        if (!h.caps.kitty_graphics) try expect.equal(@as(usize, 0), commands);
         run.expected_commands += commands;
-        try testing.expectEqual(run.expected_commands, run.whole.graphics().len);
+        try expect.equal(run.expected_commands, run.whole.graphics().len);
 
         // A deletion names one placement, keeps the bytes, and happens only
         // for a picture that left -- not for one whose image was sent again
@@ -904,10 +905,10 @@ const PictureRun = struct {
             } else left += 1;
         }
         const deletions = std.mem.count(u8, bytes, "a=d");
-        try testing.expectEqual(if (h.caps.kitty_graphics) left else 0, deletions);
-        try testing.expectEqual(@as(usize, 0), std.mem.count(u8, bytes, "d=a"));
-        try testing.expectEqual(@as(usize, 0), std.mem.count(u8, bytes, "d=A"));
-        try testing.expectEqual(@as(usize, 0), std.mem.count(u8, bytes, "d=N"));
+        try expect.equal(if (h.caps.kitty_graphics) left else 0, deletions);
+        try expect.equal(@as(usize, 0), std.mem.count(u8, bytes, "d=a"));
+        try expect.equal(@as(usize, 0), std.mem.count(u8, bytes, "d=A"));
+        try expect.equal(@as(usize, 0), std.mem.count(u8, bytes, "d=N"));
     }
 
     /// Declared again unchanged, the frame writes nothing at all, damaged
@@ -916,11 +917,11 @@ const PictureRun = struct {
         const h = run.h;
         for (run.showing.items) |p| try h.layers.declare(p.asLayer());
         h.out.clearRetainingCapacity();
-        try testing.expectEqual(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps)).bytes);
+        try expect.equal(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps)).bytes);
         for (run.showing.items) |p| try h.layers.declare(p.asLayer());
         h.screen.damageAll();
         h.out.clearRetainingCapacity();
-        try testing.expectEqual(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps)).bytes);
+        try expect.equal(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps)).bytes);
     }
 };
 
@@ -1080,7 +1081,7 @@ test "a frame the damage map named but nothing changed in writes nothing at all"
 
     for (0..3) |_| {
         h.screen.damageAll();
-        try testing.expectEqual(@as(usize, 0), (try h.frame(&t)).bytes);
+        try expect.equal(@as(usize, 0), (try h.frame(&t)).bytes);
     }
 
     // And the same on a terminal with no OSC 8, where a link is not a
@@ -1098,7 +1099,7 @@ test "a frame the damage map named but nothing changed in writes nothing at all"
     h.screen.damageAll();
     h.out.clearRetainingCapacity();
     const after = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps);
-    try testing.expectEqual(@as(usize, 0), after.bytes);
+    try expect.equal(@as(usize, 0), after.bytes);
 }
 
 /// A test's clock reading, in milliseconds.

@@ -22,6 +22,7 @@ const Screen = @import("../screen.zig").Screen;
 
 const Allocator = std.mem.Allocator;
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 /// A screen and a renderer of a size, with a writer that counts.
 const Bench = struct {
@@ -144,7 +145,7 @@ test "a full repaint at 120x40 stays inside its budget" {
     try b.paint(0);
     const stats = try b.draw();
     try expectUnder("repaint 120x40", stats, budget.repaint_120x40);
-    try testing.expectEqual(@as(u32, 40), stats.rows);
+    try expect.equal(@as(u32, 40), stats.rows);
 }
 
 test "a full repaint at 200x60 stays inside its budget" {
@@ -164,8 +165,8 @@ test "a frame in which one cell changed writes fewer than sixty-four bytes" {
     try b.screen.write(60, 20, "!", .{ .bold = true }, .none);
     const stats = try b.draw();
     try expectUnder("one cell", stats, budget.one_cell);
-    try testing.expectEqual(@as(u32, 1), stats.rows);
-    try testing.expectEqual(@as(u32, 1), stats.cells);
+    try expect.equal(@as(u32, 1), stats.rows);
+    try expect.equal(@as(u32, 1), stats.cells);
 }
 
 test "a frame in which nothing changed writes nothing at all" {
@@ -174,12 +175,12 @@ test "a frame in which nothing changed writes nothing at all" {
     try b.paint(0);
     _ = try b.draw();
     const stats = try b.draw();
-    try testing.expectEqual(@as(usize, 0), stats.bytes);
+    try expect.equal(@as(usize, 0), stats.bytes);
 
     // And with every row claimed to have changed, which is the stronger
     // statement.
     b.screen.damageAll();
-    try testing.expectEqual(@as(usize, 0), (try b.draw()).bytes);
+    try expect.equal(@as(usize, 0), (try b.draw()).bytes);
 }
 
 test "a frame in which one row scrolled is a scroll, not a repaint" {
@@ -194,7 +195,7 @@ test "a frame in which one row scrolled is a scroll, not a repaint" {
     // sequence and nothing else.
     const stats = try b.draw();
     try expectUnder("scroll one row", stats, budget.scroll_one_row);
-    try testing.expectEqual(@as(u32, 40), stats.scrolled);
+    try expect.equal(@as(u32, 40), stats.scrolled);
 }
 
 test "a frame that changed every style stays inside its budget" {
@@ -233,7 +234,7 @@ test "a frame with a wide grapheme every third cell stays inside its budget" {
     const stats = try b.draw();
     try expectUnder("wide 120x40", stats, budget.wide_120x40);
     // Every row holds a wide grapheme, so every row is written whole.
-    try testing.expectEqual(@as(u32, 40), stats.repainted);
+    try expect.equal(@as(u32, 40), stats.repainted);
 }
 
 test "a frame of panels stays inside its budget and REP is what keeps it there" {
@@ -273,8 +274,8 @@ test "the draw path allocates nothing at all" {
     b.screen.clear();
     b.renderer.repaint();
     _ = try b.draw();
-    try testing.expectEqual(allocations, failing.allocations);
-    try testing.expectEqual(resizes, failing.resize_index);
+    try expect.equal(allocations, failing.allocations);
+    try expect.equal(resizes, failing.resize_index);
     try testing.expect(!failing.has_induced_failure);
 }
 

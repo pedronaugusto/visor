@@ -417,6 +417,7 @@ pub fn offset(outer: u16, inner: u16, how: Align) u16 {
 }
 
 const std_testing = std.testing;
+const expect = @import("shakedown").expect;
 const Spread = @import("spread").Spread;
 const shakedown = @import("shakedown");
 const aegis = @import("../dependencies.zig").aegis;
@@ -434,9 +435,9 @@ test "fixed parts take what they asked for and a fill takes the rest" {
         .{ .fill = 1 },
         .{ .fixed = 2 },
     })).splitFixed(3, grid(10, 4));
-    try std_testing.expectEqual(visor.Rect{ .col = 0, .row = 0, .cols = 3, .rows = 4 }, parts[0]);
-    try std_testing.expectEqual(visor.Rect{ .col = 3, .row = 0, .cols = 5, .rows = 4 }, parts[1]);
-    try std_testing.expectEqual(visor.Rect{ .col = 8, .row = 0, .cols = 2, .rows = 4 }, parts[2]);
+    try expect.equal(visor.Rect{ .col = 0, .row = 0, .cols = 3, .rows = 4 }, parts[0]);
+    try expect.equal(visor.Rect{ .col = 3, .row = 0, .cols = 5, .rows = 4 }, parts[1]);
+    try expect.equal(visor.Rect{ .col = 8, .row = 0, .cols = 2, .rows = 4 }, parts[2]);
 }
 
 test "a split clips at the u16 coordinate edge" {
@@ -446,13 +447,13 @@ test "a split clips at the u16 coordinate edge" {
         .cols = 4,
         .rows = 1,
     });
-    try std_testing.expectEqual(visor.Rect{
+    try expect.equal(visor.Rect{
         .col = std.math.maxInt(u16) - 1,
         .row = 0,
         .cols = 2,
         .rows = 1,
     }, parts[0]);
-    try std_testing.expectEqual(visor.Rect{
+    try expect.equal(visor.Rect{
         .col = std.math.maxInt(u16),
         .row = 0,
         .cols = 0,
@@ -465,9 +466,9 @@ test "two fills share what is left in proportion to their weights" {
         .{ .fill = 1 },
         .{ .fill = 3 },
     })).splitFixed(2, grid(6, 12));
-    try std_testing.expectEqual(@as(u16, 3), parts[0].rows);
-    try std_testing.expectEqual(@as(u16, 9), parts[1].rows);
-    try std_testing.expectEqual(@as(u16, 3), parts[1].row);
+    try expect.equal(@as(u16, 3), parts[0].rows);
+    try expect.equal(@as(u16, 9), parts[1].rows);
+    try expect.equal(@as(u16, 3), parts[1].row);
 }
 
 test "a percentage is of the whole axis, before anything is shared" {
@@ -475,8 +476,8 @@ test "a percentage is of the whole axis, before anything is shared" {
         .{ .percent = 25 },
         .{ .fill = 1 },
     })).splitFixed(2, grid(20, 1));
-    try std_testing.expectEqual(@as(u16, 5), parts[0].cols);
-    try std_testing.expectEqual(@as(u16, 15), parts[1].cols);
+    try expect.equal(@as(u16, 5), parts[0].cols);
+    try expect.equal(@as(u16, 15), parts[1].cols);
 }
 
 test "a floor is taken first and then shares what is left" {
@@ -484,8 +485,8 @@ test "a floor is taken first and then shares what is left" {
         .{ .min = 4 },
         .{ .fill = 1 },
     })).splitFixed(2, grid(10, 1));
-    try std_testing.expectEqual(@as(u16, 7), parts[0].cols);
-    try std_testing.expectEqual(@as(u16, 3), parts[1].cols);
+    try expect.equal(@as(u16, 7), parts[0].cols);
+    try expect.equal(@as(u16, 3), parts[1].cols);
 }
 
 test "a ceiling shares what is left and stops at its own number" {
@@ -493,8 +494,8 @@ test "a ceiling shares what is left and stops at its own number" {
         .{ .max = 3 },
         .{ .fill = 1 },
     })).splitFixed(2, grid(10, 1));
-    try std_testing.expectEqual(@as(u16, 3), parts[0].cols);
-    try std_testing.expectEqual(@as(u16, 7), parts[1].cols);
+    try expect.equal(@as(u16, 3), parts[0].cols);
+    try expect.equal(@as(u16, 7), parts[1].cols);
 }
 
 test "spacing is taken out of the axis before the parts are sized" {
@@ -503,10 +504,10 @@ test "spacing is taken out of the axis before the parts are sized" {
         .constraints = &.{ .{ .fill = 1 }, .{ .fill = 1 } },
         .spacing = 2,
     }).splitFixed(2, grid(12, 1));
-    try std_testing.expectEqual(@as(u16, 5), parts[0].cols);
-    try std_testing.expectEqual(@as(u16, 0), parts[0].col);
-    try std_testing.expectEqual(@as(u16, 5), parts[1].cols);
-    try std_testing.expectEqual(@as(u16, 7), parts[1].col);
+    try expect.equal(@as(u16, 5), parts[0].cols);
+    try expect.equal(@as(u16, 0), parts[0].col);
+    try expect.equal(@as(u16, 5), parts[1].cols);
+    try expect.equal(@as(u16, 7), parts[1].col);
 }
 
 test "a split that asks for more than there is loses it from the last part" {
@@ -515,9 +516,9 @@ test "a split that asks for more than there is loses it from the last part" {
         .{ .fixed = 6 },
         .{ .fixed = 6 },
     })).splitFixed(3, grid(8, 1));
-    try std_testing.expectEqual(@as(u16, 6), parts[0].cols);
-    try std_testing.expectEqual(@as(u16, 2), parts[1].cols);
-    try std_testing.expectEqual(@as(u16, 0), parts[2].cols);
+    try expect.equal(@as(u16, 6), parts[0].cols);
+    try expect.equal(@as(u16, 2), parts[1].cols);
+    try expect.equal(@as(u16, 0), parts[2].cols);
 }
 
 test "the cells that will not divide go to the earlier parts" {
@@ -526,9 +527,9 @@ test "the cells that will not divide go to the earlier parts" {
         .{ .fill = 1 },
         .{ .fill = 1 },
     })).splitFixed(3, grid(1, 8));
-    try std_testing.expectEqual(@as(u16, 3), parts[0].rows);
-    try std_testing.expectEqual(@as(u16, 3), parts[1].rows);
-    try std_testing.expectEqual(@as(u16, 2), parts[2].rows);
+    try expect.equal(@as(u16, 3), parts[0].rows);
+    try expect.equal(@as(u16, 3), parts[1].rows);
+    try expect.equal(@as(u16, 2), parts[2].rows);
 }
 
 test "a margin comes off every side before the split" {
@@ -537,7 +538,7 @@ test "a margin comes off every side before the split" {
         .constraints = &.{.{ .fill = 1 }},
         .margin = .all(1),
     }).splitFixed(1, grid(10, 6));
-    try std_testing.expectEqual(visor.Rect{ .col = 1, .row = 1, .cols = 8, .rows = 4 }, parts[0]);
+    try expect.equal(visor.Rect{ .col = 1, .row = 1, .cols = 8, .rows = 4 }, parts[0]);
 }
 
 test "splits nest, because a part is a rectangle like any other" {
@@ -549,14 +550,14 @@ test "splits nest, because a part is a rectangle like any other" {
         .{ .percent = 50 },
         .{ .fill = 1 },
     })).splitFixed(2, rows[1]);
-    try std_testing.expectEqual(visor.Rect{ .col = 0, .row = 1, .cols = 10, .rows = 9 }, columns[0]);
-    try std_testing.expectEqual(visor.Rect{ .col = 10, .row = 1, .cols = 10, .rows = 9 }, columns[1]);
+    try expect.equal(visor.Rect{ .col = 0, .row = 1, .cols = 10, .rows = 9 }, columns[0]);
+    try expect.equal(visor.Rect{ .col = 10, .row = 1, .cols = 10, .rows = 9 }, columns[1]);
 }
 
 test "padding never gives back more than it was given" {
     const r = (Padding.all(9)).apply(grid(4, 4));
     try std_testing.expect(r.isEmpty());
-    try std_testing.expectEqual(
+    try expect.equal(
         visor.Rect{ .col = 2, .row = 0, .cols = 6, .rows = 4 },
         (Padding.horizontal(2)).apply(grid(10, 4)),
     );
@@ -564,8 +565,8 @@ test "padding never gives back more than it was given" {
 
 test "a rectangle is placed where the alignment says" {
     const r = place(grid(10, 4), .{ .cols = 4, .rows = 2 }, .center, .right);
-    try std_testing.expectEqual(visor.Rect{ .col = 3, .row = 2, .cols = 4, .rows = 2 }, r);
-    try std_testing.expectEqual(@as(u16, 0), offset(10, 20, .right));
+    try expect.equal(visor.Rect{ .col = 3, .row = 2, .cols = 4, .rows = 2 }, r);
+    try expect.equal(@as(u16, 0), offset(10, 20, .right));
 }
 
 /// What the split property drew over its cases, for the test that proves
@@ -682,20 +683,20 @@ test "spacing that does not fit leaves no part outside the area" {
 
 test "as many columns as fit, each at least so wide, with the spacing between" {
     // 24 wide with 3 between: 51 holds two, 78 three, 23 none.
-    try std_testing.expectEqual(@as(u16, 2), Layout.fitCount(51, 24, 3));
-    try std_testing.expectEqual(@as(u16, 2), Layout.fitCount(77, 24, 3));
-    try std_testing.expectEqual(@as(u16, 3), Layout.fitCount(78, 24, 3));
-    try std_testing.expectEqual(@as(u16, 0), Layout.fitCount(23, 24, 3));
-    try std_testing.expectEqual(@as(u16, 7), Layout.fitCount(7, 0, 0));
+    try expect.equal(@as(u16, 2), Layout.fitCount(51, 24, 3));
+    try expect.equal(@as(u16, 2), Layout.fitCount(77, 24, 3));
+    try expect.equal(@as(u16, 3), Layout.fitCount(78, 24, 3));
+    try expect.equal(@as(u16, 0), Layout.fitCount(23, 24, 3));
+    try expect.equal(@as(u16, 7), Layout.fitCount(7, 0, 0));
 }
 
 test "repeated parts are one size, the spacing between them, the rest left at the end" {
     var out: [3]visor.Rect = undefined;
     const parts = Layout.repeat(.horizontal, .{ .col = 2, .row = 1, .cols = 80, .rows = 5 }, 3, &out);
     // (80 - 6) / 3 = 24, two cells over.
-    try std_testing.expectEqual(visor.Rect{ .col = 2, .row = 1, .cols = 24, .rows = 5 }, parts[0]);
-    try std_testing.expectEqual(visor.Rect{ .col = 29, .row = 1, .cols = 24, .rows = 5 }, parts[1]);
-    try std_testing.expectEqual(visor.Rect{ .col = 56, .row = 1, .cols = 24, .rows = 5 }, parts[2]);
+    try expect.equal(visor.Rect{ .col = 2, .row = 1, .cols = 24, .rows = 5 }, parts[0]);
+    try expect.equal(visor.Rect{ .col = 29, .row = 1, .cols = 24, .rows = 5 }, parts[1]);
+    try expect.equal(visor.Rect{ .col = 56, .row = 1, .cols = 24, .rows = 5 }, parts[2]);
 
     // Whatever the area, the count and the spacing, every part is inside
     // the area, the same size as the others, and after the one before.
@@ -708,7 +709,7 @@ test "repeated parts are one size, the spacing between them, the rest left at th
                 const got = Layout.repeat(.horizontal, area, @intCast(spacing), many[0..n]);
                 var edge: u32 = area.col;
                 for (got) |r| {
-                    try std_testing.expectEqual(got[0].cols, r.cols);
+                    try expect.equal(got[0].cols, r.cols);
                     if (r.cols == 0) continue;
                     try std_testing.expect(r.col >= edge and r.right() <= area.right());
                     edge = r.right() + @as(u32, @intCast(spacing));
@@ -718,14 +719,14 @@ test "repeated parts are one size, the spacing between them, the rest left at th
     }
     // And down, the same.
     const rows = Layout.repeat(.vertical, .{ .rows = 7, .cols = 4 }, 1, out[0..2]);
-    try std_testing.expectEqual(visor.Rect{ .row = 4, .cols = 4, .rows = 3 }, rows[1]);
+    try expect.equal(visor.Rect{ .row = 4, .cols = 4, .rows = 3 }, rows[1]);
 }
 
 test "placing and repeating rectangles clip at the u16 coordinate edge" {
     const edge = std.math.maxInt(u16);
     const area: visor.Rect = .{ .col = edge - 2, .row = edge - 2, .cols = 20, .rows = 20 };
     const aligned = place(area, .{ .cols = 2, .rows = 2 }, .right, .right);
-    try std.testing.expectEqual(visor.Rect{ .col = edge - 1, .row = edge - 1, .cols = 2, .rows = 2 }, aligned);
+    try expect.equal(visor.Rect{ .col = edge - 1, .row = edge - 1, .cols = 2, .rows = 2 }, aligned);
     var out: [2]visor.Rect = undefined;
     _ = Layout.repeat(.horizontal, area, 1, &out);
     for (out) |r| {
@@ -740,7 +741,7 @@ test "placing and repeating rectangles clip at the u16 coordinate edge" {
         try std.testing.expect(r.rows <= 1);
     }
     const padded = Padding.all(1).apply(area);
-    try std.testing.expectEqual(visor.Rect{ .col = edge - 1, .row = edge - 1, .cols = 1, .rows = 1 }, padded);
+    try expect.equal(visor.Rect{ .col = edge - 1, .row = edge - 1, .cols = 1, .rows = 1 }, padded);
 }
 
 test "layout part counts stay wide until the available cells are divided" {
@@ -758,7 +759,7 @@ test "layout part counts stay wide until the available cells are divided" {
             try std.testing.expect(r.right() <= area.right());
             total += r.cols;
         }
-        try std.testing.expectEqual(@as(usize, 8), total);
+        try expect.equal(@as(usize, 8), total);
     }
     _ = Layout.repeat(.horizontal, area, std.math.maxInt(u16), out);
     for (out) |r| try std.testing.expect(r.isEmpty());

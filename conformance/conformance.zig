@@ -43,6 +43,7 @@ const widgets = visor.widgets;
 
 const Allocator = std.mem.Allocator;
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const log = std.log.scoped(.conformance);
 
 /// The graphemes the generator draws from: ASCII, a combining pair, a wide
@@ -481,7 +482,7 @@ const Harness = struct {
     fn render(h: *Harness) ![]const u8 {
         h.out.clearRetainingCapacity();
         const stats = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps);
-        try testing.expectEqual(h.out.written().len, stats.bytes);
+        try expect.equal(h.out.written().len, stats.bytes);
         return h.out.written();
     }
 
@@ -489,7 +490,7 @@ const Harness = struct {
     fn frame(h: *Harness, o: *Oracle) !visor.Renderer.Stats {
         h.out.clearRetainingCapacity();
         const stats = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps);
-        try testing.expectEqual(h.out.written().len, stats.bytes);
+        try expect.equal(h.out.written().len, stats.bytes);
         o.feed(h.out.written());
         try expectAgrees(&h.screen, o);
         return stats;
@@ -572,12 +573,12 @@ fn roundTrip(gpa: Allocator, src: *Source, method: visor.Method, tally: ?*Tally)
         _ = try h.frame(o);
 
         // Drawn again with nothing changed: not one byte.
-        try testing.expectEqual(@as(usize, 0), (try h.frame(o)).bytes);
+        try expect.equal(@as(usize, 0), (try h.frame(o)).bytes);
 
         // And again with every row claimed to have changed, which is the
         // stronger statement: the previous frame is what the terminal holds.
         h.screen.damageAll();
-        try testing.expectEqual(@as(usize, 0), (try h.frame(o)).bytes);
+        try expect.equal(@as(usize, 0), (try h.frame(o)).bytes);
     }
     if (tally) |t| t.frames.add(frames);
 
@@ -585,7 +586,7 @@ fn roundTrip(gpa: Allocator, src: *Source, method: visor.Method, tally: ?*Tally)
     corrupt(&h.renderer, src);
     h.renderer.repaint();
     _ = try h.frame(o);
-    try testing.expectEqual(@as(usize, 0), (try h.frame(o)).bytes);
+    try expect.equal(@as(usize, 0), (try h.frame(o)).bytes);
 
     // And a terminal given one full repaint of the final screen holds the
     // same thing as the terminal that was given every frame.
@@ -644,7 +645,7 @@ test "a mark on a terminal one column wide stays with its base" {
     try h.screen.write(0, 0, "e\u{301}", .{}, .none);
     try h.screen.write(0, 1, "a\u{301}\u{302}", .{ .bold = true }, .none);
     _ = try h.frame(o);
-    try testing.expectEqual(@as(usize, 0), (try h.frame(o)).bytes);
+    try expect.equal(@as(usize, 0), (try h.frame(o)).bytes);
 }
 
 test "cells the program drew apart stay apart on the second emulator, where it would join them" {
@@ -677,7 +678,7 @@ test "cells the program drew apart stay apart on the second emulator, where it w
         }
     }
     _ = try h.frame(o);
-    try testing.expectEqual(@as(usize, 0), (try h.frame(o)).bytes);
+    try expect.equal(@as(usize, 0), (try h.frame(o)).bytes);
     // And the right-hand cells drawn again on their own, their neighbours
     // unchanged on the terminal.
     try h.screen.write(2, 0, "\u{1f1e7}", .{ .bold = true }, .none);
@@ -701,7 +702,7 @@ test "measured by codepoint, a cluster of wide codepoints is in the cells the te
     _ = try h.frame(o);
     try testing.expectEqualStrings("\u{1f680}", h.screen.textAt(2, 0));
     try testing.expectEqualStrings("x", h.screen.textAt(4, 0));
-    try testing.expectEqual(@as(usize, 0), (try h.frame(o)).bytes);
+    try expect.equal(@as(usize, 0), (try h.frame(o)).bytes);
 }
 
 //=========================================================================
@@ -814,13 +815,13 @@ fn resizeTrip(gpa: Allocator, src: *Source, method: visor.Method) !void {
         if (drawn) {
             try scribble(&h, src);
             _ = try h.frame(o);
-            try testing.expectEqual(@as(usize, 0), (try h.frame(o)).bytes);
+            try expect.equal(@as(usize, 0), (try h.frame(o)).bytes);
         }
     }
     if (!drawn) {
         try scribble(&h, src);
         _ = try h.frame(o);
-        try testing.expectEqual(@as(usize, 0), (try h.frame(o)).bytes);
+        try expect.equal(@as(usize, 0), (try h.frame(o)).bytes);
     }
 }
 
@@ -931,7 +932,7 @@ fn expectLayersAgree(h: *const Harness, o: *const Oracle) !void {
             return error.PlacementMoved;
         }
     }
-    try testing.expectEqual(h.layers.placements().len, placementCount(o));
+    try expect.equal(h.layers.placements().len, placementCount(o));
 }
 
 /// A picture of `id`, four by four pixels, sent the way a program sends one.
@@ -988,7 +989,7 @@ fn layerResizeTrip(gpa: Allocator, src: *Source) !void {
         try expectLayersAgree(&h, o);
         // The same layers again: nothing to write.
         try layOut(&h, rects[0..pictures]);
-        try testing.expectEqual(@as(usize, 0), (try h.frame(o)).bytes);
+        try expect.equal(@as(usize, 0), (try h.frame(o)).bytes);
     }
 }
 
@@ -1059,7 +1060,7 @@ test "the probe finds what the second emulator has, reset modes included" {
     // reset -- and both are there to be used.
     try testing.expect(probe.capabilities().sync);
     try testing.expect(probe.capabilities().in_band_resize);
-    try testing.expectEqual(visor.Method.unicode, probe.capabilities().width_method);
+    try expect.equal(visor.Method.unicode, probe.capabilities().width_method);
     try testing.expect(probe.capabilities().kitty_keyboard);
 }
 
@@ -1083,14 +1084,14 @@ test "two links that differ only by their id are two links to the second emulato
     var buf: [64]u8 = undefined;
     try testing.expectEqualStrings("one", (try o.read(0, 0, &buf)).link.?.id.?);
     try testing.expectEqualStrings("two", (try o.read(1, 0, &buf)).link.?.id.?);
-    try testing.expectEqual(@as(?[]const u8, null), (try o.read(2, 0, &buf)).link.?.id);
-    try testing.expectEqual(@as(?Oracle.Hyperlink, null), (try o.read(3, 0, &buf)).link);
+    try expect.equal(@as(?[]const u8, null), (try o.read(2, 0, &buf)).link.?.id);
+    try expect.equal(@as(?Oracle.Hyperlink, null), (try o.read(3, 0, &buf)).link);
 
     // And a drawn link the terminal did not get is a disagreement, found
     // where it is. Asked quietly: `expectAgrees` would report it, and a
     // report fails the test that made it.
     try h.screen.write(3, 0, "d", .{}, one);
-    try testing.expectEqual(
+    try expect.equal(
         @as(?Disagreement, .{ .col = 3, .row = 0, .what = .link }),
         try firstDisagreement(&h.screen, o),
     );
@@ -1144,7 +1145,7 @@ test "a list of rows a person picks from reaches the second emulator as drawn" {
             .text_min = 0,
         }).draw(h.screen.window(), &state);
         _ = try h.frame(o);
-        try testing.expectEqual(@as(usize, 0), (try h.frame(o)).bytes);
+        try expect.equal(@as(usize, 0), (try h.frame(o)).bytes);
     }
 }
 
@@ -1229,7 +1230,7 @@ test "rows printed above an inline screen go up into the second emulator's scrol
             }
             out.clearRetainingCapacity();
             const stats = try renderer.printAbove(&out.writer, &lines, &screen, null, caps);
-            try testing.expectEqual(out.written().len, stats.bytes);
+            try expect.equal(out.written().len, stats.bytes);
             o.feed(out.written());
             // The screen reads back where the emulator now has it.
             try expectAgreesAt(&screen, o, o.term.screens.active.saved_cursor.?.y);
@@ -1263,7 +1264,7 @@ fn expectAgreesAt(s: *const visor.Screen, o: *const Oracle, top: u16) !void {
         for (0..s.dimensions().cols) |col| {
             const want = s.readCell(@intCast(col), @intCast(row)).?;
             const got = try o.read(@intCast(col), @intCast(top + row), &buf);
-            try testing.expectEqual(wideOf(want.shape.kind), got.wide);
+            try expect.equal(wideOf(want.shape.kind), got.wide);
             if (want.isTail()) continue;
             try testing.expectEqualStrings(s.textAt(@intCast(col), @intCast(row)), got.text);
             try testing.expect(styleAgrees(want.style, got.style));

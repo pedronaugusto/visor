@@ -1097,6 +1097,7 @@ const max_reach = 6;
 const max_span = 14;
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 fn made(cols: u16, rows: u16) !Screen {
     var s: Screen = try .init(testing.allocator, .{ .cols = cols, .rows = rows });
@@ -1135,7 +1136,7 @@ fn checkInvariants(s: *const Screen) !void {
                     if (dr == 0 and dc == 0) continue;
                     const t = s.own_cells[s.index(@intCast(col + dc), @intCast(r + dr))];
                     try testing.expect(t.isTail());
-                    try testing.expectEqual(c.shape.scale, t.shape.scale);
+                    try expect.equal(c.shape.scale, t.shape.scale);
                 }
             }
             col += span;
@@ -1147,7 +1148,7 @@ test "a fresh screen is blank and clean" {
     var s = try made(4, 2);
     defer s.deinit();
 
-    try testing.expectEqual(@as(usize, 8), s.own_cells.len);
+    try expect.equal(@as(usize, 8), s.own_cells.len);
     for (s.own_cells) |c| try testing.expect(c.eql(.blank(.{})));
     try testing.expect(!s.damage.any());
     try checkInvariants(&s);
@@ -1161,7 +1162,7 @@ test "a write outside the grid changes nothing" {
     try s.write(0, 9, "x", .{}, .none);
     try s.writeOwnedCell(4, 0, .blank(.{ .bold = true }));
     try testing.expect(!s.damage.any());
-    try testing.expectEqual(@as(?Cell, null), s.readCell(4, 0));
+    try expect.equal(@as(?Cell, null), s.readCell(4, 0));
 }
 
 test "writing the same cell twice damages once and not at all the second time" {
@@ -1169,7 +1170,7 @@ test "writing the same cell twice damages once and not at all the second time" {
     defer s.deinit();
 
     try s.write(1, 0, "a", .{}, .none);
-    try testing.expectEqual(@as(usize, 1), s.damage.count());
+    try expect.equal(@as(usize, 1), s.damage.count());
     s.damage.clear();
     try s.write(1, 0, "a", .{}, .none);
     try testing.expect(!s.damage.any());
@@ -1194,7 +1195,7 @@ test "a wide grapheme writes a head and a tail" {
     const head = s.readCell(1, 0).?;
     const tail = s.readCell(2, 0).?;
     try testing.expectEqualStrings("\u{4e2d}", s.textAt(1, 0));
-    try testing.expectEqual(Cell.Kind.wide, head.shape.kind);
+    try expect.equal(Cell.Kind.wide, head.shape.kind);
     try testing.expect(!head.isTail());
     try testing.expect(tail.isTail());
     try checkInvariants(&s);
@@ -1257,7 +1258,7 @@ test "measured by codepoint, a cluster of wide codepoints takes a cell each, as 
     // spacer, as any wide cell there is.
     try s.write(4, 0, "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}", .{}, .none);
     try testing.expectEqualStrings("\u{1f468}\u{200d}", s.textAt(4, 0));
-    try testing.expectEqual(Cell.Kind.spacer_head, s.readCell(6, 0).?.shape.kind);
+    try expect.equal(Cell.Kind.spacer_head, s.readCell(6, 0).?.shape.kind);
     try checkInvariants(&s);
     // And a cluster measured whole is one cell, and not one to draw at a
     // scale measured by codepoint.
@@ -1283,17 +1284,17 @@ test "a scaled grapheme is a head and a block of tails" {
 
     try testing.expect(try s.writeScaled(1, 1, "\u{4e2d}", .{ .bold = true }, .none, 2));
     const head = s.readCell(1, 1).?;
-    try testing.expectEqual(Cell.Kind.wide, head.shape.kind);
-    try testing.expectEqual(@as(u3, 2), head.shape.scale);
-    try testing.expectEqual(@as(u4, 4), head.width());
+    try expect.equal(Cell.Kind.wide, head.shape.kind);
+    try expect.equal(@as(u3, 2), head.shape.scale);
+    try expect.equal(@as(u4, 4), head.width());
     for (1..5) |col| {
         for (1..3) |row| {
             if (col == 1 and row == 1) continue;
             const tail = s.readCell(@intCast(col), @intCast(row)).?;
             try testing.expect(tail.isTail());
-            try testing.expectEqual(@as(u3, 2), tail.shape.scale);
+            try expect.equal(@as(u3, 2), tail.shape.scale);
             try testing.expect(tail.style.bold);
-            try testing.expectEqual(geom.Point{ .col = 1, .row = 1 }, s.headOf(@intCast(col), @intCast(row)).?);
+            try expect.equal(geom.Point{ .col = 1, .row = 1 }, s.headOf(@intCast(col), @intCast(row)).?);
         }
     }
     try testing.expect(s.readCell(5, 1).?.eql(.blank(.{})));
@@ -1348,7 +1349,7 @@ test "a block written over a wide grapheme and another block takes both" {
     // The second block still stands: the first did not reach it.
     try testing.expect(s.readCell(5, 2).?.isTail());
     try testing.expect(try s.writeScaled(3, 0, "c", .{}, .none, 2));
-    try testing.expectEqual(geom.Point{ .col = 3, .row = 0 }, s.headOf(4, 1).?);
+    try expect.equal(geom.Point{ .col = 3, .row = 0 }, s.headOf(4, 1).?);
     try testing.expectEqualStrings(" ", s.textAt(5, 1));
     try testing.expect(!s.readCell(5, 1).?.isTail());
     try testing.expect(!s.readCell(4, 2).?.isTail());
@@ -1386,9 +1387,9 @@ test "a scroll that moves a block's head into another block clears the moved one
     try checkInvariants(&s);
     // The block that did not move is whole.
     try testing.expectEqualStrings("a", s.textAt(3, 4));
-    try testing.expectEqual(@as(u3, 2), s.readCell(3, 4).?.shape.scale);
+    try expect.equal(@as(u3, 2), s.readCell(3, 4).?.shape.scale);
     for ([_]Point{ .{ .col = 4, .row = 4 }, .{ .col = 3, .row = 5 }, .{ .col = 4, .row = 5 } }) |at| {
-        try testing.expectEqual(Point{ .col = 3, .row = 4 }, s.headOf(at.col, at.row).?);
+        try expect.equal(Point{ .col = 3, .row = 4 }, s.headOf(at.col, at.row).?);
     }
     // And nothing is left of the one that did.
     for (s.own_cells) |c| try testing.expect(c.shape.scale != 3);
@@ -1447,8 +1448,8 @@ test "clear puts every cell back and damages only what it moved" {
     try s.write(2, 1, "x", .{}, .none);
     s.damage.clear();
     s.clear();
-    try testing.expectEqual(@as(usize, 1), s.damage.count());
-    try testing.expectEqual(damage_mod.Span{ .first = 2, .last = 2 }, s.damage.row(1).?);
+    try expect.equal(@as(usize, 1), s.damage.count());
+    try expect.equal(damage_mod.Span{ .first = 2, .last = 2 }, s.damage.row(1).?);
     for (s.own_cells) |c| try testing.expect(c.eql(.blank(.{})));
 }
 
@@ -1525,7 +1526,7 @@ test "a resize keeps what still fits and damages everything" {
     try testing.expectEqualStrings("a", s.textAt(0, 0));
     try testing.expectEqualStrings("b", s.textAt(3, 1));
     try testing.expect(s.readCell(5, 2).?.eql(.blank(.{})));
-    try testing.expectEqual(@as(usize, 3), s.damage.count());
+    try expect.equal(@as(usize, 3), s.damage.count());
     try checkInvariants(&s);
 }
 
@@ -1544,8 +1545,8 @@ test "a resize puts the cursor back inside" {
     defer s.deinit();
     s.cursor = .{ .col = 9, .row = 9, .visible = true };
     try s.resize(.{ .cols = 4, .rows = 3 });
-    try testing.expectEqual(@as(u16, 3), s.cursor.col);
-    try testing.expectEqual(@as(u16, 2), s.cursor.row);
+    try expect.equal(@as(u16, 3), s.cursor.col);
+    try expect.equal(@as(u16, 2), s.cursor.row);
 }
 
 test "a long grapheme is pooled and read back through the screen" {
@@ -1578,7 +1579,7 @@ test "a link is interned and reaches the cell" {
 
     const l = try s.link("https://ziglang.org", "id=1");
     try s.write(0, 0, "z", .{}, l);
-    try testing.expectEqual(l, s.readCell(0, 0).?.link);
+    try expect.equal(l, s.readCell(0, 0).?.link);
     try testing.expectEqualStrings("id=1", s.target(l).?.params);
     try checkInvariants(&s);
 }
@@ -1617,12 +1618,12 @@ test "compacting the pool keeps what is on screen and drops what is not" {
     const kept = "a\u{301}\u{302}\u{33f}";
     try testing.expectEqualStrings(kept, s.textAt(0, 0));
     try testing.expect(s.graphemes.len() > kept.len);
-    try testing.expectEqual(@as(usize, 64), s.links.count());
+    try expect.equal(@as(usize, 64), s.links.count());
 
     try s.compactPool();
     try testing.expectEqualStrings(kept, s.textAt(0, 0));
-    try testing.expectEqual(@as(usize, kept.len), s.graphemes.len());
-    try testing.expectEqual(@as(usize, 0), s.links.count());
+    try expect.equal(@as(usize, kept.len), s.graphemes.len());
+    try expect.equal(@as(usize, 0), s.links.count());
     try checkInvariants(&s);
 }
 
@@ -1634,10 +1635,10 @@ test "compacting keeps the links cells still point at" {
     _ = stale;
     const live = try s.link("https://ziglang.org", "id=1");
     try s.write(0, 0, "z", .{}, live);
-    try testing.expectEqual(@as(usize, 2), s.links.count());
+    try expect.equal(@as(usize, 2), s.links.count());
 
     try s.compactPool();
-    try testing.expectEqual(@as(usize, 1), s.links.count());
+    try expect.equal(@as(usize, 1), s.links.count());
     const now = s.readCell(0, 0).?.link;
     try testing.expectEqualStrings("https://ziglang.org", s.target(now).?.uri);
     try testing.expectEqualStrings("id=1", s.target(now).?.params);
@@ -1665,14 +1666,14 @@ test "Screen.link refuses controls in either field before interning and preserve
     for (0..128) |n| {
         if (n >= 32 and n != 127) continue;
         const bad = [_]u8{ 'a', @intCast(n), 'b' };
-        try testing.expectError(error.ControlInText, s.link(&bad, ""));
-        try testing.expectError(error.ControlInText, s.link("uri", &bad));
+        try expect.failure(error.ControlInText, s.link(&bad, ""));
+        try expect.failure(error.ControlInText, s.link("uri", &bad));
     }
     const target = s.target(first).?;
     try testing.expectEqualStrings("https://example.com/café", target.uri);
     try testing.expectEqualStrings("id=🐈", target.params);
     const second = try s.link("uri", "");
-    try testing.expectEqual(@backingInt(first) + 1, @backingInt(second));
+    try expect.equal(@backingInt(first) + 1, @backingInt(second));
 }
 
 test "owned text and targets survive drawing, compaction, resize and destruction" {
@@ -1739,8 +1740,8 @@ test "a failed resize leaves cells, pool identities, borrows and damage untouche
             const links = s.links.bytes.items;
             const generation = s.pool_generation;
             s.resize(.{ .cols = 8, .rows = 2 }) catch |err| {
-                try testing.expectEqual(generation, s.pool_generation);
-                try testing.expectEqual(Size{ .cols = 4, .rows = 1 }, s.dimensions());
+                try expect.equal(generation, s.pool_generation);
+                try expect.equal(Size{ .cols = 4, .rows = 1 }, s.dimensions());
                 try testing.expect(s.own_cells.ptr == cells.ptr);
                 try testing.expect(before.eql(s.own_cells[0]));
                 try testing.expect(s.graphemes.bytes.items.ptr == graphemes.ptr);
@@ -1763,7 +1764,7 @@ test "cell extents clip safely at the u16 coordinate edge" {
     // Measured by codepoint, a two-column part at the last column becomes
     // a spacer; stepping past it must not narrow an out-of-grid endpoint.
     try s.write(last, 0, "\u{1f680}", .{}, .none);
-    try testing.expectEqual(Cell.Kind.spacer_head, s.own_cells[last].shape.kind);
+    try expect.equal(Cell.Kind.spacer_head, s.own_cells[last].shape.kind);
 }
 
 test "retained handles cannot name foreign or compacted content" {
@@ -1795,30 +1796,30 @@ test "checked cell operations refuse stale and foreign handles before changing t
     _ = try b.link("https://new.invalid", "");
     const blank = b.own_cells[0];
     const link_only: Cell = .{ .link = retained.link };
-    try testing.expectError(error.InvalidHandle, b.writeOwnedCell(0, 0, link_only));
-    try testing.expectError(error.InvalidHandle, b.fill(.fromSize(b.dimensions()), link_only));
-    try testing.expectError(error.InvalidHandle, b.copyCell(&b, 0, 0, link_only));
-    try testing.expectError(error.InvalidHandle, b.textOf(&retained));
-    try testing.expectError(error.InvalidHandle, b.writeOwnedCell(0, 0, retained));
-    try testing.expectError(error.InvalidHandle, b.fill(.fromSize(b.dimensions()), retained));
-    try testing.expectError(error.InvalidHandle, b.write(0, 0, "x", .{}, retained.link));
-    try testing.expectError(error.InvalidHandle, b.writeScaled(0, 0, "x", .{}, retained.link, 2));
-    try testing.expectError(error.InvalidHandle, b.copyCell(&b, 0, 0, retained));
-    try testing.expectError(error.InvalidHandle, b.dupeTextOf(testing.allocator, &retained));
+    try expect.failure(error.InvalidHandle, b.writeOwnedCell(0, 0, link_only));
+    try expect.failure(error.InvalidHandle, b.fill(.fromSize(b.dimensions()), link_only));
+    try expect.failure(error.InvalidHandle, b.copyCell(&b, 0, 0, link_only));
+    try expect.failure(error.InvalidHandle, b.textOf(&retained));
+    try expect.failure(error.InvalidHandle, b.writeOwnedCell(0, 0, retained));
+    try expect.failure(error.InvalidHandle, b.fill(.fromSize(b.dimensions()), retained));
+    try expect.failure(error.InvalidHandle, b.write(0, 0, "x", .{}, retained.link));
+    try expect.failure(error.InvalidHandle, b.writeScaled(0, 0, "x", .{}, retained.link, 2));
+    try expect.failure(error.InvalidHandle, b.copyCell(&b, 0, 0, retained));
+    try expect.failure(error.InvalidHandle, b.dupeTextOf(testing.allocator, &retained));
     try testing.expect(blank.eql(b.own_cells[0]));
     try b.copyCell(&a, 0, 0, retained);
     try testing.expectEqualStrings("a\u{301}\u{302}\u{303}", b.textAt(0, 0));
     try testing.expectEqualStrings("https://old.invalid", b.target(b.readCell(0, 0).?.link).?.uri);
 
     try a.compactPool();
-    try testing.expectError(error.InvalidHandle, a.textOf(&retained));
-    try testing.expectError(error.InvalidHandle, a.writeOwnedCell(1, 0, retained));
-    try testing.expectError(error.InvalidHandle, b.copyCell(&a, 1, 0, retained));
+    try expect.failure(error.InvalidHandle, a.textOf(&retained));
+    try expect.failure(error.InvalidHandle, a.writeOwnedCell(1, 0, retained));
+    try expect.failure(error.InvalidHandle, b.copyCell(&a, 1, 0, retained));
     try testing.expect(a.target(retained.link) == null);
     try testing.expectEqualStrings("a\u{301}\u{302}\u{303}", a.textAt(0, 0));
     const after_compaction = a.readCell(0, 0).?;
     try a.resize(.{ .cols = 4, .rows = 1 });
-    try testing.expectError(error.InvalidHandle, a.textOf(&after_compaction));
+    try expect.failure(error.InvalidHandle, a.textOf(&after_compaction));
     try testing.expect(a.target(after_compaction.link) == null);
     try testing.expectEqualStrings("a\u{301}\u{302}\u{303}", a.textAt(0, 0));
     const portable: Cell = .{ .text = .inlined("x") };
@@ -1846,25 +1847,25 @@ test "cell imports reject malformed glyphs and shapes before changing the grid" 
         .{ .shape = .{ .kind = .spacer_head, .scale = 2 } },
     };
     for (bad) |cell| {
-        try testing.expectError(error.InvalidCell, s.cell(cell));
-        try testing.expectError(error.InvalidCell, s.writeOwnedCell(0, 0, cell));
-        try testing.expectError(error.InvalidCell, s.fill(.fromSize(s.dimensions()), cell));
-        try testing.expectError(error.InvalidCell, s.copyCell(&source, 0, 0, cell));
+        try expect.failure(error.InvalidCell, s.cell(cell));
+        try expect.failure(error.InvalidCell, s.writeOwnedCell(0, 0, cell));
+        try expect.failure(error.InvalidCell, s.fill(.fromSize(s.dimensions()), cell));
+        try expect.failure(error.InvalidCell, s.copyCell(&source, 0, 0, cell));
         try testing.expect(!s.damage.any());
         try testing.expectEqualStrings(" ", s.textAt(0, 0));
     }
     // Text is refused only when it is more than one cluster.
     for ([_][]const u8{ "ab", "a\u{85}", "\u{301}x" }) |bytes| {
-        try testing.expectError(error.InvalidCell, internal.printable(bytes, s.method));
-        try testing.expectError(error.InvalidCell, s.write(0, 0, bytes, .{}, .none));
-        try testing.expectError(error.InvalidCell, s.writeScaled(0, 0, bytes, .{}, .none, 2));
+        try expect.failure(error.InvalidCell, internal.printable(bytes, s.method));
+        try expect.failure(error.InvalidCell, s.write(0, 0, bytes, .{}, .none));
+        try expect.failure(error.InvalidCell, s.writeScaled(0, 0, bytes, .{}, .none, 2));
     }
     try testing.expect(!s.damage.any());
     const multi: Cell = .{ .text = try s.intern("pooled-multiple-clusters") };
-    try testing.expectError(error.InvalidCell, s.writeOwnedCell(0, 0, multi));
+    try expect.failure(error.InvalidCell, s.writeOwnedCell(0, 0, multi));
     var noncanonical: Cell = .{ .text = .inlined("x") };
     noncanonical.text.buf[5] = 1;
-    try testing.expectError(error.InvalidCell, s.writeOwnedCell(0, 0, noncanonical));
+    try expect.failure(error.InvalidCell, s.writeOwnedCell(0, 0, noncanonical));
     try s.writeOwnedCell(0, 0, .{ .text = .inlined("a\u{301}") });
     try s.writeOwnedCell(1, 0, .{ .text = .inlined("中"), .shape = .{ .kind = .wide } });
     try testing.expect(s.readCell(2, 0).?.isTail());
@@ -1874,15 +1875,15 @@ test "a terminal bridge keeps stated widths and still checks pool identities" {
     var s = try made(4, 1);
     defer s.deinit();
     const foreign: Cell = .{ .text = .inlined("x"), .shape = .{ .kind = .wide }, .link = try s.link("https://bridge.invalid", "") };
-    try testing.expectError(error.InvalidCell, s.cell(foreign));
+    try expect.failure(error.InvalidCell, s.cell(foreign));
     try s.writeOwnedCellUnchecked(0, 0, foreign);
-    try testing.expectEqual(@as(u4, 2), s.readCell(0, 0).?.width());
+    try expect.equal(@as(u4, 2), s.readCell(0, 0).?.width());
     try testing.expect(s.readCell(1, 0).?.isTail());
     var other = try made(4, 1);
     defer other.deinit();
-    try testing.expectError(error.InvalidHandle, other.writeOwnedCellUnchecked(0, 0, foreign));
+    try expect.failure(error.InvalidHandle, other.writeOwnedCellUnchecked(0, 0, foreign));
     try s.compactPool();
-    try testing.expectError(error.InvalidHandle, s.writeOwnedCellUnchecked(0, 0, foreign));
+    try expect.failure(error.InvalidHandle, s.writeOwnedCellUnchecked(0, 0, foreign));
 }
 
 test "copying a cell checks destination shape before allocating its pools" {
@@ -1892,9 +1893,9 @@ test "copying a cell checks destination shape before allocating its pools" {
     var dest = try Screen.init(testing.allocator, source.dimensions());
     defer dest.deinit();
     dest.damage.clear();
-    try testing.expectError(error.InvalidCell, dest.copyCell(&source, 0, 0, source.readCell(0, 0).?));
-    try testing.expectEqual(@as(usize, 0), dest.graphemes.len());
-    try testing.expectEqual(@as(usize, 0), dest.links.count());
+    try expect.failure(error.InvalidCell, dest.copyCell(&source, 0, 0, source.readCell(0, 0).?));
+    try expect.equal(@as(usize, 0), dest.graphemes.len());
+    try expect.equal(@as(usize, 0), dest.links.count());
     try testing.expect(!dest.damage.any());
 }
 
@@ -1905,16 +1906,16 @@ test "shrinking a screen sweeps text and links that no cell keeps" {
     const glyph = "a\u{301}\u{302}\u{303}";
     try s.write(1, 0, glyph, .{}, link);
     try s.resize(.{ .cols = 1, .rows = 1 });
-    try testing.expectEqual(@as(usize, 0), s.graphemes.len());
-    try testing.expectEqual(@as(usize, 0), s.links.count());
+    try expect.equal(@as(usize, 0), s.graphemes.len());
+    try expect.equal(@as(usize, 0), s.links.count());
 
     // A head can survive the rectangle but lose the room its block needs.
     try s.resize(.{ .cols = 2, .rows = 1 });
     const wide_link = try s.link("https://clipped.example", "");
     try s.write(0, 0, "界\u{301}\u{302}", .{}, wide_link);
     try s.resize(.{ .cols = 1, .rows = 1 });
-    try testing.expectEqual(@as(usize, 0), s.graphemes.len());
-    try testing.expectEqual(@as(usize, 0), s.links.count());
+    try expect.equal(@as(usize, 0), s.graphemes.len());
+    try expect.equal(@as(usize, 0), s.links.count());
     try testing.expectEqualStrings(" ", s.textAt(0, 0));
 }
 
@@ -1938,7 +1939,7 @@ test "screen fills keep whole glyph extents inside their rectangle" {
         try via_window.write(1, 3, "B", .{}, .none);
         try via_window.window().fill(rect, glyph);
         for (0..5) |row| for (0..8) |col| {
-            try testing.expectEqualDeep(via_window.readCell(@intCast(col), @intCast(row)), s.readCell(@intCast(col), @intCast(row)));
+            try expect.equalDeep(via_window.readCell(@intCast(col), @intCast(row)), s.readCell(@intCast(col), @intCast(row)));
         };
     }
 }
@@ -1953,16 +1954,16 @@ test "a cell's glyph is printable by the screen's own width method" {
     try s.writeOwnedCell(0, 0, c);
     try testing.expectEqualStrings("\u{1161}", s.textAt(0, 0));
     s.method = .unicode;
-    try testing.expectError(error.InvalidCell, s.writeOwnedCell(1, 0, c));
+    try expect.failure(error.InvalidCell, s.writeOwnedCell(1, 0, c));
     s.method = .wcwidth;
-    try testing.expectError(error.InvalidCell, s.writeOwnedCell(1, 0, c));
+    try expect.failure(error.InvalidCell, s.writeOwnedCell(1, 0, c));
     // A lone combining mark is a column only when the terminal was told
     // it: measured whole it joins the cell to its left.
     const mark: Cell = .{ .text = .inlined("\u{301}") };
     s.method = .explicit;
     try s.writeOwnedCell(1, 0, mark);
     s.method = .unicode;
-    try testing.expectError(error.InvalidCell, s.writeOwnedCell(1, 0, mark));
+    try expect.failure(error.InvalidCell, s.writeOwnedCell(1, 0, mark));
 }
 
 test "text a terminal draws nothing for is skipped, under every width method" {
@@ -1994,7 +1995,7 @@ test "text a terminal draws nothing for is skipped, under every width method" {
         for (0..40_000) |i| @memcpy(long[1 + 2 * i ..][0..2], "\u{301}");
         try s.write(3, 0, long, .{}, .none);
         try testing.expectEqualStrings("\u{fffd}", s.textAt(3, 0));
-        try testing.expectError(error.TooLong, s.intern(long));
+        try expect.failure(error.TooLong, s.intern(long));
         try checkInvariants(&s);
 
         // Printing measures what it draws: a control and a mark that takes
@@ -2016,9 +2017,9 @@ test "a link target or parameters too long for the table are refused by name" {
     const long = try testing.allocator.alloc(u8, 70_000);
     defer testing.allocator.free(long);
     @memset(long, 'x');
-    try testing.expectError(error.TooLong, s.link(long, ""));
-    try testing.expectError(error.TooLong, s.link("https://ziglang.org", long));
-    try testing.expectEqual(@as(usize, 0), s.links.count());
+    try expect.failure(error.TooLong, s.link(long, ""));
+    try expect.failure(error.TooLong, s.link("https://ziglang.org", long));
+    try expect.equal(@as(usize, 0), s.links.count());
 }
 
 test "filling with a wide or scaled cell lays whole blocks side by side" {
@@ -2046,7 +2047,7 @@ test "filling with a wide or scaled cell lays whole blocks side by side" {
         for ([_]u16{ 0, 2 }) |row| for ([_]u16{ 0, 2, 4 }) |col| {
             const head = s.readCell(col, row).?;
             try testing.expectEqualStrings("x", s.textAt(col, row));
-            try testing.expectEqual(@as(u3, 2), head.rows());
+            try expect.equal(@as(u3, 2), head.rows());
         };
         try checkInvariants(&s);
     }

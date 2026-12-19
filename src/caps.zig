@@ -385,10 +385,11 @@ pub const Caps = struct {
 };
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "the defaults are what is safe on the oldest terminal" {
     const c: Caps = .{};
-    try testing.expectEqual(textmod.Method.wcwidth, c.width_method);
+    try expect.equal(textmod.Method.wcwidth, c.width_method);
     inline for (.{
         c.truecolor,      c.no_color,       c.legacy_sgr,     c.sync,
         c.osc8,           c.kitty_keyboard, c.kitty_graphics, c.sgr_pixels,
@@ -425,7 +426,7 @@ test "a mode the terminal answers set or reset is one it has, and not recognised
         p.feed(answer(try std.mem.print(&buf[2], "\x1b[?2048;{s}$y", .{state})), ms(0));
         p.feed(answer(try std.mem.print(&buf[3], "\x1b[?1016;{s}$y", .{state})), ms(0));
         try testing.expect(p.caps.sync);
-        try testing.expectEqual(textmod.Method.unicode, p.caps.width_method);
+        try expect.equal(textmod.Method.unicode, p.caps.width_method);
         try testing.expect(p.caps.in_band_resize);
         try testing.expect(p.caps.sgr_pixels);
     }
@@ -438,7 +439,7 @@ test "a mode the terminal answers set or reset is one it has, and not recognised
         p.feed(answer(try std.mem.print(&buf[2], "\x1b[?2048;{s}$y", .{state})), ms(0));
         p.feed(answer(try std.mem.print(&buf[3], "\x1b[?1016;{s}$y", .{state})), ms(0));
         try testing.expect(!p.caps.sync);
-        try testing.expectEqual(textmod.Method.wcwidth, p.caps.width_method);
+        try expect.equal(textmod.Method.wcwidth, p.caps.width_method);
         try testing.expect(!p.caps.in_band_resize);
         try testing.expect(!p.caps.sgr_pixels);
     }
@@ -503,7 +504,7 @@ test "an unrecognised reply changes nothing" {
     p.feed(answer("nonsense"), ms(0));
     p.feed(answer("\x1b["), ms(0));
     p.feed(answer(""), ms(0));
-    try testing.expectEqual(before, p.caps);
+    try expect.equal(before, p.caps);
     try testing.expect(!p.settled(ms(1000), .fromMilliseconds(0)));
 }
 
@@ -518,38 +519,38 @@ test "a colour count is folded in, and picks the profile" {
     var p: Caps.Probe = .init(.{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
     p.feed(answer("\x1bP1+r436f=323536\x1b\\"), ms(0));
     try testing.expect(p.hasAnswered(.color_count));
-    try testing.expectEqual(@as(?std.Io.Timestamp, ms(0)), p.lastAnswer());
-    try testing.expectEqual(@as(?u32, 256), p.caps.colors);
-    try testing.expectEqual(morse.Color.Profile.palette, p.caps.colorProfile());
+    try expect.equal(@as(?std.Io.Timestamp, ms(0)), p.lastAnswer());
+    try expect.equal(@as(?u32, 256), p.caps.colors);
+    try expect.equal(morse.Color.Profile.palette, p.caps.colorProfile());
 }
 
 test "the colour profile, from what is known" {
     const Profile = morse.Color.Profile;
-    try testing.expectEqual(Profile.palette, (Caps{}).colorProfile());
-    try testing.expectEqual(Profile.rgb, (Caps{ .truecolor = true }).colorProfile());
-    try testing.expectEqual(Profile.rgb, (Caps{ .colors = 1 << 24 }).colorProfile());
-    try testing.expectEqual(Profile.palette, (Caps{ .colors = 256 }).colorProfile());
-    try testing.expectEqual(Profile.ansi, (Caps{ .colors = 88 }).colorProfile());
-    try testing.expectEqual(Profile.ansi, (Caps{ .colors = 8 }).colorProfile());
-    try testing.expectEqual(Profile.none, (Caps{ .colors = 2 }).colorProfile());
-    try testing.expectEqual(Profile.none, (Caps{ .truecolor = true, .no_color = true }).colorProfile());
+    try expect.equal(Profile.palette, (Caps{}).colorProfile());
+    try expect.equal(Profile.rgb, (Caps{ .truecolor = true }).colorProfile());
+    try expect.equal(Profile.rgb, (Caps{ .colors = 1 << 24 }).colorProfile());
+    try expect.equal(Profile.palette, (Caps{ .colors = 256 }).colorProfile());
+    try expect.equal(Profile.ansi, (Caps{ .colors = 88 }).colorProfile());
+    try expect.equal(Profile.ansi, (Caps{ .colors = 8 }).colorProfile());
+    try expect.equal(Profile.none, (Caps{ .colors = 2 }).colorProfile());
+    try expect.equal(Profile.none, (Caps{ .truecolor = true, .no_color = true }).colorProfile());
     // The caller's choice is the answer, whatever else is known.
-    try testing.expectEqual(Profile.palette, (Caps{ .truecolor = true, .color_profile = .palette }).colorProfile());
-    try testing.expectEqual(Profile.rgb, (Caps{ .no_color = true, .color_profile = .rgb }).colorProfile());
+    try expect.equal(Profile.palette, (Caps{ .truecolor = true, .color_profile = .palette }).colorProfile());
+    try expect.equal(Profile.rgb, (Caps{ .no_color = true, .color_profile = .rgb }).colorProfile());
 }
 
 test "COLORTERM and NO_COLOR say what they say and no more" {
     var c: Caps = .{};
     c.guessColor(null, null);
-    try testing.expectEqual(Caps{}, c);
+    try expect.equal(Caps{}, c);
     c.guessColor("256color", "");
-    try testing.expectEqual(Caps{}, c);
+    try expect.equal(Caps{}, c);
     c.guessColor("truecolor", null);
     try testing.expect(c.truecolor and !c.no_color);
     c = .{};
     c.guessColor("24bit", "1");
     try testing.expect(c.truecolor and c.no_color);
-    try testing.expectEqual(morse.Color.Profile.none, c.colorProfile());
+    try expect.equal(morse.Color.Profile.none, c.colorProfile());
 }
 
 test "a truecolor-specific capability enables truecolor" {
@@ -581,10 +582,10 @@ test "a probe ignores disabled questions without extending its quiet period" {
     p.feed(answer("\x1b[?2026;1$y"), ms(140));
     p.feed(answer("\x1b[?2027;1$y"), ms(145));
     try testing.expect(!p.caps.sync);
-    try testing.expectEqual(textmod.Method.wcwidth, p.caps.width_method);
+    try expect.equal(textmod.Method.wcwidth, p.caps.width_method);
     try testing.expect(!p.answered.contains(.sync_output));
     try testing.expect(!p.answered.contains(.unicode_core));
-    try testing.expectEqual(@as(?std.Io.Timestamp, ms(100)), p.last_answer);
+    try expect.equal(@as(?std.Io.Timestamp, ms(100)), p.last_answer);
     try testing.expect(p.settled(ms(150), .fromMilliseconds(50)));
 }
 
@@ -597,14 +598,14 @@ test "probe quiet time spans the signed clock range" {
 }
 
 test "the picture protocol is kitty, then iTerm2, then sixel, then cells, unless the caller chose" {
-    try testing.expectEqual(Caps.Pictures.cells, (Caps{}).pictures());
-    try testing.expectEqual(Caps.Pictures.sixel, (Caps{ .sixel = true }).pictures());
-    try testing.expectEqual(Caps.Pictures.iterm, (Caps{ .sixel = true, .iterm_images = true }).pictures());
-    try testing.expectEqual(Caps.Pictures.kitty, (Caps{ .sixel = true, .iterm_images = true, .kitty_graphics = true }).pictures());
+    try expect.equal(Caps.Pictures.cells, (Caps{}).pictures());
+    try expect.equal(Caps.Pictures.sixel, (Caps{ .sixel = true }).pictures());
+    try expect.equal(Caps.Pictures.iterm, (Caps{ .sixel = true, .iterm_images = true }).pictures());
+    try expect.equal(Caps.Pictures.kitty, (Caps{ .sixel = true, .iterm_images = true, .kitty_graphics = true }).pictures());
     // The caller's choice stands, even one the terminal never claimed.
-    try testing.expectEqual(Caps.Pictures.sixel, (Caps{ .kitty_graphics = true, .picture_protocol = .sixel }).pictures());
-    try testing.expectEqual(Caps.Pictures.cells, (Caps{ .kitty_graphics = true, .picture_protocol = .cells }).pictures());
-    try testing.expectEqual(Caps.Pictures.iterm, (Caps{ .picture_protocol = .iterm }).pictures());
+    try expect.equal(Caps.Pictures.sixel, (Caps{ .kitty_graphics = true, .picture_protocol = .sixel }).pictures());
+    try expect.equal(Caps.Pictures.cells, (Caps{ .kitty_graphics = true, .picture_protocol = .cells }).pictures());
+    try expect.equal(Caps.Pictures.iterm, (Caps{ .picture_protocol = .iterm }).pictures());
 }
 
 test "sixels are the device attributes' attribute 4, and their registers and size are XTSMGRAPHICS's" {
@@ -613,20 +614,20 @@ test "sixels are the device attributes' attribute 4, and their registers and siz
     try testing.expect(!p.caps.sixel);
     p.feed(answer("\x1b[?65;4;6;22c"), ms(0));
     try testing.expect(p.caps.sixel);
-    try testing.expectEqual(Caps.Pictures.sixel, p.caps.pictures());
+    try expect.equal(Caps.Pictures.sixel, p.caps.pictures());
 
-    try testing.expectEqual(@as(u16, 256), p.caps.sixel_registers);
+    try expect.equal(@as(u16, 256), p.caps.sixel_registers);
     p.feed(answer("\x1b[?1;0;16S"), ms(0));
-    try testing.expectEqual(@as(u16, 16), p.caps.sixel_registers);
+    try expect.equal(@as(u16, 16), p.caps.sixel_registers);
     // More than one image can define is as many as it can.
     p.feed(answer("\x1b[?1;0;1024S"), ms(0));
-    try testing.expectEqual(@as(u16, 256), p.caps.sixel_registers);
+    try expect.equal(@as(u16, 256), p.caps.sixel_registers);
     // A refusal says nothing about the number.
     p.feed(answer("\x1b[?1;3;0S"), ms(0));
-    try testing.expectEqual(@as(u16, 256), p.caps.sixel_registers);
+    try expect.equal(@as(u16, 256), p.caps.sixel_registers);
     p.feed(answer("\x1b[?2;0;1000;800S"), ms(0));
-    try testing.expectEqual(@as(u32, 1000), p.caps.sixel_max_width);
-    try testing.expectEqual(@as(u32, 800), p.caps.sixel_max_height);
+    try expect.equal(@as(u32, 1000), p.caps.sixel_max_width);
+    try expect.equal(@as(u32, 800), p.caps.sixel_max_height);
     try testing.expect(p.hasAnswered(.sixel_registers) and p.hasAnswered(.sixel_geometry));
 
     p.feed(answer("\x1b[?8452;2$y"), ms(0));
@@ -643,7 +644,7 @@ test "iTerm2's images are a terminal calling itself iTerm2, and nothing else" {
     try testing.expect(!p.caps.iterm_images);
     p.feed(answer("\x1bP>|iTerm2 3.5.4\x1b\\"), ms(0));
     try testing.expect(p.caps.iterm_images);
-    try testing.expectEqual(Caps.Pictures.iterm, p.caps.pictures());
+    try expect.equal(Caps.Pictures.iterm, p.caps.pictures());
 }
 
 test "TERM_PROGRAM is supplied by the caller and recognizes iTerm.app exactly" {
@@ -653,7 +654,7 @@ test "TERM_PROGRAM is supplied by the caller and recognizes iTerm.app exactly" {
     caps.termProgram("iTerm.app-extra");
     try testing.expect(!caps.iterm_images);
     caps.termProgram("iTerm.app");
-    try testing.expectEqual(Caps.Pictures.iterm, caps.pictures());
+    try expect.equal(Caps.Pictures.iterm, caps.pictures());
 }
 
 test "picture probe replies stay within the register bound under arbitrary input" {
@@ -668,7 +669,7 @@ test "picture probe replies stay within the register bound under arbitrary input
             try testing.expect(caps.sixel_registers >= 2 and caps.sixel_registers <= morse.sixel_palette_max);
             // The reply parser and question ownership stay with morse;
             // folding any unhandled input cannot make pictures available.
-            if (morse.Reply.parse(bytes) == null) try testing.expectEqual(Caps.Pictures.cells, caps.pictures());
+            if (morse.Reply.parse(bytes) == null) try expect.equal(Caps.Pictures.cells, caps.pictures());
         }
 
         fn body(_: void, case: *shakedown.Case) !void {
@@ -704,8 +705,8 @@ test "a colour count arriving after DA1 extends the quiet period" {
     p.feed(answer("\x1b[?62;4;22c"), ms(100));
     p.feed(answer("\x1bP1+r436f=3136\x1b\\"), ms(140));
     try testing.expect(p.hasAnswered(.color_count));
-    try testing.expectEqual(@as(?u32, 16), p.capabilities().colors);
-    try testing.expectEqual(morse.Color.Profile.ansi, p.capabilities().colorProfile());
+    try expect.equal(@as(?u32, 16), p.capabilities().colors);
+    try expect.equal(morse.Color.Profile.ansi, p.capabilities().colorProfile());
     try testing.expect(!p.settled(ms(150), .fromMilliseconds(50)));
     try testing.expect(p.settled(ms(190), .fromMilliseconds(50)));
 }
@@ -720,8 +721,8 @@ test "a refused or invalid colour count leaves the count unknown" {
         var p: Caps.Probe = .init(.{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
         p.feed(answer(bytes), ms(10));
         try testing.expect(p.hasAnswered(.color_count));
-        try testing.expectEqual(@as(?u32, null), p.capabilities().colors);
-        try testing.expectEqual(@as(?std.Io.Timestamp, ms(10)), p.lastAnswer());
+        try expect.equal(@as(?u32, null), p.capabilities().colors);
+        try expect.equal(@as(?std.Io.Timestamp, ms(10)), p.lastAnswer());
     }
 }
 
@@ -730,8 +731,8 @@ test "a disabled colour count changes neither caps nor quiet time" {
     p.feed(answer("\x1b[?62;4;22c"), ms(100));
     p.feed(answer("\x1bP1+r436f=3136\x1b\\"), ms(140));
     try testing.expect(!p.hasAnswered(.color_count));
-    try testing.expectEqual(@as(?u32, null), p.capabilities().colors);
-    try testing.expectEqual(@as(?std.Io.Timestamp, ms(100)), p.lastAnswer());
+    try expect.equal(@as(?u32, null), p.capabilities().colors);
+    try expect.equal(@as(?std.Io.Timestamp, ms(100)), p.lastAnswer());
     try testing.expect(p.settled(ms(150), .fromMilliseconds(50)));
 }
 

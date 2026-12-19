@@ -287,6 +287,7 @@ pub const Session = struct {
 };
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "a session coalesces sizes, resizes both grids, and asks for cell pixels again" {
     var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 8, .rows = 3 }, .cell = .{ .width = 9, .height = 20 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
@@ -295,20 +296,20 @@ test "a session coalesces sizes, resizes both grids, and asks for cell pixels ag
     defer out.deinit();
     try testing.expect(try s.handle(&out.writer, .{ .resize = .{ .cols = 10, .rows = 4 } }, ms(0)));
     try testing.expect(try s.handle(&out.writer, .{ .resize = .{ .cols = 12, .rows = 5 } }, ms(1)));
-    try testing.expectEqual(@as(u16, 8), s.own_screen.dimensions().cols);
-    try testing.expectEqual(@as(usize, 0), out.written().len);
+    try expect.equal(@as(u16, 8), s.own_screen.dimensions().cols);
+    try expect.equal(@as(usize, 0), out.written().len);
     try testing.expect(try s.resize(&out.writer));
-    try testing.expectEqual(s.ws.cells, s.own_screen.dimensions());
-    try testing.expectEqual(s.ws.cells, s.own_renderer.dimensions());
-    try testing.expectEqual(@as(u16, 12), s.ws.cells.cols);
+    try expect.equal(s.ws.cells, s.own_screen.dimensions());
+    try expect.equal(s.ws.cells, s.own_renderer.dimensions());
+    try expect.equal(@as(u16, 12), s.ws.cells.cols);
     try testing.expect(!s.ws.cell.known());
     try testing.expectEqualStrings("\x1b[16t", out.written());
     try testing.expect(!try s.resize(&out.writer));
     out.clearRetainingCapacity();
     try testing.expect(try s.handle(&out.writer, .{ .reply = morse.Reply.parse("\x1b[8;6;14t").? }, ms(2)));
     _ = try s.resize(&out.writer);
-    try testing.expectEqual(@as(u16, 14), s.own_screen.dimensions().cols);
-    try testing.expectEqual(s.own_screen.dimensions(), s.own_renderer.dimensions());
+    try expect.equal(@as(u16, 14), s.own_screen.dimensions().cols);
+    try expect.equal(s.own_screen.dimensions(), s.own_renderer.dimensions());
 }
 
 test "a session repaints an unchanged in-band size, including pictures" {
@@ -329,8 +330,8 @@ test "a session repaints an unchanged in-band size, including pictures" {
     try testing.expectEqualStrings("\x1b[16t", out.written());
     try s.own_layers.declare(layer);
     const drawn = try s.draw(&out.writer);
-    try testing.expectEqual(@as(u32, 3), drawn.rows);
-    try testing.expectEqual(@as(u32, 1), drawn.placements);
+    try expect.equal(@as(u32, 3), drawn.rows);
+    try expect.equal(@as(u32, 1), drawn.placements);
 }
 
 test "session modes keep pixel mouse parsing in step and caps change without re-entering" {
@@ -367,13 +368,13 @@ test "a second session entry preserves pixel mouse parsing" {
         const modes: render.Modes = .{ .mouse = .{ .motion = .drag, .encoding = .sgr_pixels }, .paste = true };
         if (partial) {
             var refused: Writer = .fixed(&.{});
-            try testing.expectError(error.WriteFailed, s.enter(&refused, &parser, .alt, modes));
+            try expect.failure(error.WriteFailed, s.enter(&refused, &parser, .alt, modes));
         } else try s.enter(&out.writer, &parser, .alt, modes);
         out.clearRetainingCapacity();
         const result = s.enter(&out.writer, &parser, .alt, .{});
         try testing.expect(parser.mouse_pixels);
-        try testing.expectError(error.AlreadyEntered, result);
-        try testing.expectEqual(@as(usize, 0), out.written().len);
+        try expect.failure(error.AlreadyEntered, result);
+        try expect.equal(@as(usize, 0), out.written().len);
         var events = parser.feed("\x1b[<0;36;51M");
         try testing.expect(events.next().?.mouse.pixels);
         try s.leave(&out.writer);
@@ -385,16 +386,16 @@ test "a second session entry preserves pixel mouse parsing" {
 test "the probe wait keeps DA1 quiet time and the overall deadline on caller time" {
     var probe: Caps.Probe = .init(.{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
     const wait = ProbeWait.init(ms(1000), .fromMilliseconds(500), .fromMilliseconds(50));
-    try testing.expectEqual(@as(?std.Io.Duration, .fromMilliseconds(500)), wait.remaining(&probe, ms(1000)));
+    try expect.equal(@as(?std.Io.Duration, .fromMilliseconds(500)), wait.remaining(&probe, ms(1000)));
     probe.feed(.{ .reply = morse.Reply.parse("\x1b[?62c").? }, ms(1010));
-    try testing.expectEqual(@as(?std.Io.Duration, .fromMilliseconds(40)), wait.remaining(&probe, ms(1020)));
+    try expect.equal(@as(?std.Io.Duration, .fromMilliseconds(40)), wait.remaining(&probe, ms(1020)));
     probe.feed(.{ .reply = morse.Reply.parse("\x1b[?2048;2$y").? }, ms(1040));
-    try testing.expectEqual(@as(?std.Io.Duration, .fromMilliseconds(40)), wait.remaining(&probe, ms(1050)));
-    try testing.expectEqual(@as(?std.Io.Duration, null), wait.remaining(&probe, ms(1090)));
+    try expect.equal(@as(?std.Io.Duration, .fromMilliseconds(40)), wait.remaining(&probe, ms(1050)));
+    try expect.equal(@as(?std.Io.Duration, null), wait.remaining(&probe, ms(1090)));
     probe.answered = .empty;
-    try testing.expectEqual(@as(?std.Io.Duration, null), wait.remaining(&probe, ms(1500)));
+    try expect.equal(@as(?std.Io.Duration, null), wait.remaining(&probe, ms(1500)));
     probe.answered = .full;
-    try testing.expectEqual(@as(?std.Io.Duration, null), wait.remaining(&probe, ms(1000)));
+    try expect.equal(@as(?std.Io.Duration, null), wait.remaining(&probe, ms(1000)));
 }
 
 /// Tests only. Every allocation-failure check runs over it: each growth is then an
@@ -420,19 +421,19 @@ test "a failed session resize keeps both grids and their borrowed content togeth
             const borrowed = s.own_screen.textAt(0, 0);
             const pending = s.own_pending;
             _ = s.resize(&sink.writer) catch |err| {
-                try testing.expectEqual(size, s.own_screen.dimensions());
-                try testing.expectEqual(size, s.own_renderer.dimensions());
-                try testing.expectEqual(size, s.ws.cells);
-                try testing.expectEqual(generation, s.own_screen.pool_generation);
+                try expect.equal(size, s.own_screen.dimensions());
+                try expect.equal(size, s.own_renderer.dimensions());
+                try expect.equal(size, s.ws.cells);
+                try expect.equal(generation, s.own_screen.pool_generation);
                 try testing.expect(s.own_screen.own_cells.ptr == cells.ptr);
                 try testing.expect(s.own_renderer.prev.ptr == prev.ptr);
                 try testing.expect(s.own_screen.textAt(0, 0).ptr == borrowed.ptr);
                 try testing.expectEqualStrings("a\u{301}\u{302}\u{303}", borrowed);
-                try testing.expectEqual(pending, s.own_pending);
+                try expect.equal(pending, s.own_pending);
                 return err;
             };
-            try testing.expectEqual(s.own_screen.dimensions(), s.own_renderer.dimensions());
-            try testing.expectEqual(s.ws.cells, s.own_screen.dimensions());
+            try expect.equal(s.own_screen.dimensions(), s.own_renderer.dimensions());
+            try expect.equal(s.ws.cells, s.own_screen.dimensions());
             try testing.expectEqualStrings("https://kept.invalid", s.own_screen.target(s.own_screen.readCell(0, 0).?.link).?.uri);
             _ = try s.draw(&sink.writer);
         }
@@ -442,8 +443,8 @@ test "a failed session resize keeps both grids and their borrowed content togeth
 test "session allocation and coordinated state stay behind their owner" {
     var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 3, .rows = 2 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
     defer s.deinit();
-    try testing.expectEqual(s.windowSize().cells, s.screen().dimensions());
-    try testing.expectEqual(s.screen().dimensions(), s.renderer().dimensions());
+    try expect.equal(s.windowSize().cells, s.screen().dimensions());
+    try expect.equal(s.screen().dimensions(), s.renderer().dimensions());
     var policy = s.capabilities();
     policy.osc8 = true;
     try testing.expect(!s.capabilities().osc8);
@@ -451,7 +452,7 @@ test "session allocation and coordinated state stay behind their owner" {
     var out: Writer = .fixed(&bytes);
     _ = try s.setCaps(&out, policy);
     try testing.expect(s.capabilities().osc8);
-    try testing.expectEqual(@as(usize, 0), s.layers().images().len);
+    try expect.equal(@as(usize, 0), s.layers().images().len);
     try s.probe().write(&out);
 }
 
@@ -463,7 +464,7 @@ test "a session retries learned capabilities after failed output" {
     try s.renderer().enter(&out, .{}, .alt, .{});
     var refused: Writer = .fixed(&.{});
     const answer: morse.Event = .{ .reply = .{ .mode = .{ .mode = morse.inBandResize.number, .state = .reset } } };
-    try testing.expectError(error.WriteFailed, s.handle(&refused, answer, ms(10)));
+    try expect.failure(error.WriteFailed, s.handle(&refused, answer, ms(10)));
     try testing.expect(s.probe().capabilities().in_band_resize);
     try testing.expect(!s.capabilities().in_band_resize);
     out.end = 0;
@@ -476,7 +477,7 @@ test "a session retries learned capabilities after failed output" {
     out.end = 0;
     try testing.expect(!try s.handle(&out, .{ .key = .{ .key = .escape } }, ms(12)));
     try testing.expect(s.capabilities().osc8);
-    try testing.expectEqual(@as(usize, 0), out.buffered().len);
+    try expect.equal(@as(usize, 0), out.buffered().len);
 }
 
 test "session housekeeping survives failed capability output" {
@@ -496,8 +497,8 @@ test "session housekeeping survives failed capability output" {
         _ = try s.layers().transmit(&out, .fromRaw(2), &.{ 0, 0, 0, 255 }, .{ .width = .fromRaw(1), .height = .fromRaw(1), .answer = true });
         var refused: Writer = .fixed(&.{});
         const answer: morse.Event = .{ .reply = .{ .mode = .{ .mode = morse.inBandResize.number, .state = .reset } } };
-        try testing.expectError(error.WriteFailed, s.handle(&refused, answer, ms(10)));
-        try testing.expectError(error.WriteFailed, s.handle(&refused, event, ms(11)));
+        try expect.failure(error.WriteFailed, s.handle(&refused, answer, ms(10)));
+        try expect.failure(error.WriteFailed, s.handle(&refused, event, ms(11)));
 
         // Output recovers on another event; the consumed input is not replayed.
         out.end = 0;
@@ -505,18 +506,18 @@ test "session housekeeping survives failed capability output" {
         _ = try s.resize(&out);
         switch (event) {
             .resize => {
-                try testing.expectEqual(@as(u16, 4), s.screen().dimensions().cols);
-                try testing.expectEqual(@as(u16, 3), s.renderer().dimensions().rows);
-                try testing.expectEqual(winsize.Pixels{ .width = 40, .height = 60 }, s.windowSize().area);
+                try expect.equal(@as(u16, 4), s.screen().dimensions().cols);
+                try expect.equal(@as(u16, 3), s.renderer().dimensions().rows);
+                try expect.equal(winsize.Pixels{ .width = 40, .height = 60 }, s.windowSize().area);
             },
             .reply => |reply| switch (reply) {
                 .window_size => |report| switch (report.what) {
-                    .text_area_cells => try testing.expectEqual(@as(u16, 4), s.screen().dimensions().cols),
-                    .text_area_pixels => try testing.expectEqual(winsize.Pixels{ .width = 40, .height = 60 }, s.windowSize().area),
-                    .cell_pixels => try testing.expectEqual(winsize.Pixels{ .width = 10, .height = 20 }, s.windowSize().cell),
+                    .text_area_cells => try expect.equal(@as(u16, 4), s.screen().dimensions().cols),
+                    .text_area_pixels => try expect.equal(winsize.Pixels{ .width = 40, .height = 60 }, s.windowSize().area),
+                    .cell_pixels => try expect.equal(winsize.Pixels{ .width = 10, .height = 20 }, s.windowSize().cell),
                     else => unreachable,
                 },
-                .graphics => try testing.expectEqual(layer_mod.Image.State.ready, s.layers().image(.fromRaw(2)).?.state()),
+                .graphics => try expect.equal(layer_mod.Image.State.ready, s.layers().image(.fromRaw(2)).?.state()),
                 else => unreachable,
             },
             else => unreachable,
@@ -532,14 +533,14 @@ test "session policy can cancel pending learned capabilities at the current valu
     try s.renderer().enter(&out, .{}, .alt, .{});
     var refused: Writer = .fixed(&.{});
     const answer: morse.Event = .{ .reply = .{ .mode = .{ .mode = morse.inBandResize.number, .state = .reset } } };
-    try testing.expectError(error.WriteFailed, s.handle(&refused, answer, ms(10)));
+    try expect.failure(error.WriteFailed, s.handle(&refused, answer, ms(10)));
     out.end = 0;
     try testing.expect(!try s.setCaps(&out, s.capabilities()));
     try testing.expectEqualStrings("\x1b[?2048l", out.buffered());
     out.end = 0;
     try testing.expect(!try s.handle(&out, .{ .key = .{ .key = .escape } }, ms(11)));
     try testing.expect(!s.renderer().entered().?.caps.in_band_resize);
-    try testing.expectEqual(@as(usize, 0), out.buffered().len);
+    try expect.equal(@as(usize, 0), out.buffered().len);
 }
 
 test "a late probe answer keeps the caller's capability overrides" {

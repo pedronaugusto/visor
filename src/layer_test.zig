@@ -16,6 +16,7 @@ const Replacement = @import("layer.zig").Replacement;
 const Layers = @import("layer.zig").Layers;
 const layer_access = @import("layer.zig").test_access;
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 const Screen = @import("screen.zig").Screen;
 const Renderer = @import("render.zig").Renderer;
@@ -86,7 +87,7 @@ test "a layer is placed by the id the program chose, with no round trip" {
         .rect = .{ .col = 2, .row = 1, .cols = 8, .rows = 4 },
     });
     const stats = try f.draw();
-    try testing.expectEqual(@as(u32, 1), stats.placements);
+    try expect.equal(@as(u32, 1), stats.placements);
     const bytes = f.written();
     try testing.expect(std.mem.find(u8, bytes, "i=13") != null);
     try testing.expect(std.mem.find(u8, bytes, "a=p") != null);
@@ -105,8 +106,8 @@ test "the same layer declared again writes nothing" {
     _ = try f.draw();
     try f.layers.declare(layer);
     const stats = try f.draw();
-    try testing.expectEqual(@as(u32, 0), stats.placements);
-    try testing.expectEqual(@as(usize, 0), stats.bytes);
+    try expect.equal(@as(u32, 0), stats.placements);
+    try expect.equal(@as(usize, 0), stats.bytes);
 }
 
 test "a layer that moved is replaced rather than deleted and placed again" {
@@ -123,7 +124,7 @@ test "a layer that moved is replaced rather than deleted and placed again" {
         .rect = .{ .col = 6, .row = 2, .cols = 4, .rows = 2 },
     });
     const stats = try f.draw();
-    try testing.expectEqual(@as(u32, 1), stats.placements);
+    try expect.equal(@as(u32, 1), stats.placements);
     try testing.expect(std.mem.find(u8, f.written(), "a=d") == null);
     try testing.expect(std.mem.find(u8, f.written(), "a=p") != null);
 }
@@ -139,7 +140,7 @@ test "a layer that left is deleted by name and its bytes are kept" {
     });
     _ = try f.draw();
     const stats = try f.draw();
-    try testing.expectEqual(@as(u32, 1), stats.placements);
+    try expect.equal(@as(u32, 1), stats.placements);
     const bytes = f.written();
     try testing.expect(std.mem.find(u8, bytes, "a=d") != null);
     // The narrow form: this image, this placement, lowercase so the pixels
@@ -167,7 +168,7 @@ test "after a resize every picture is placed again, and one that left is still d
     try f.renderer.resize(size);
     try f.layers.declare(stays);
     const stats = try f.draw();
-    try testing.expectEqual(@as(u32, 2), stats.placements);
+    try expect.equal(@as(u32, 2), stats.placements);
     const bytes = f.written();
     try testing.expect(std.mem.find(u8, bytes, "a=p") != null);
     try testing.expect(std.mem.find(u8, bytes, "i=1") != null);
@@ -176,7 +177,7 @@ test "after a resize every picture is placed again, and one that left is still d
 
     // And once placed, it is known where it is again.
     try f.layers.declare(stays);
-    try testing.expectEqual(@as(u32, 0), (try f.draw()).placements);
+    try expect.equal(@as(u32, 0), (try f.draw()).placements);
 }
 
 test "a picture swapped for another is placed before the old one goes" {
@@ -207,7 +208,7 @@ test "an image sent quietly is ready at once, compressed when that is smaller" {
     try testing.expect(std.mem.startsWith(u8, bytes, "\x1b_Gq=2,i=9,"));
     try testing.expect(std.mem.find(u8, bytes, "o=z") != null);
     try testing.expect(l.ready(.fromRaw(9), ms(0), .fromMilliseconds(250)));
-    try testing.expectEqual(Image.State.ready, l.image(.fromRaw(9)).?.state());
+    try expect.equal(Image.State.ready, l.image(.fromRaw(9)).?.state());
 
     // Noise does not deflate, and goes as it is.
     out.clearRetainingCapacity();
@@ -220,7 +221,7 @@ test "an image sent quietly is ready at once, compressed when that is smaller" {
         b.* = @truncate(x);
     }
     const raw = try l.transmit(&out.writer, .fromRaw(10), &noise, .{ .width = .fromRaw(8), .height = .fromRaw(8) });
-    try testing.expectEqual(noise.len, raw);
+    try expect.equal(noise.len, raw);
     try testing.expect(std.mem.find(u8, out.written(), "o=z") == null);
 }
 
@@ -256,7 +257,7 @@ test "the pixels decompress to what was sent, chunk after chunk" {
     var back: std.Io.Writer.Allocating = .init(testing.allocator);
     defer back.deinit();
     _ = try inflate.reader.streamRemaining(&back.writer);
-    try testing.expectEqualSlices(u8, &pixels, back.written());
+    try expect.equalSlices(u8, &pixels, back.written());
 }
 
 test "an image sent asking for an answer is ready on the word, or when the grace runs out" {
@@ -271,13 +272,13 @@ test "an image sent asking for an answer is ready on the word, or when the grace
     try testing.expect(!l.ready(.fromRaw(6), ms(1100), .fromMilliseconds(250)));
     l.ack(.{ .id = .fromRaw(6), .message = "OK" });
     try testing.expect(l.ready(.fromRaw(6), ms(1101), .fromMilliseconds(250)));
-    try testing.expectEqual(@as(?bool, true), l.answers);
+    try expect.equal(@as(?bool, true), l.answers);
 
     // A refusal: not ready, and the program sends again.
     _ = try l.transmit(&out.writer, .fromRaw(7), &px, .{ .width = .fromRaw(1), .height = .fromRaw(1), .answer = true, .now = ms(2000) });
     l.ack(.{ .id = .fromRaw(7), .message = "EBADPNG: bad data" });
     try testing.expect(!l.ready(.fromRaw(7), ms(5000), .fromMilliseconds(250)));
-    try testing.expectEqual(Image.State.failed, l.image(.fromRaw(7)).?.state());
+    try expect.equal(Image.State.failed, l.image(.fromRaw(7)).?.state());
 
     // An answer about an id never sent here -- a probe's -- changes nothing.
     l.ack(.{ .id = .fromRaw(31), .message = "OK" });
@@ -294,12 +295,12 @@ test "a terminal that never answers is given the grace once, and then not waited
     _ = try l.transmit(&out.writer, .fromRaw(2), &px, .{ .width = .fromRaw(1), .height = .fromRaw(1), .answer = true, .now = ms(1000) });
     try testing.expect(!l.ready(.fromRaw(2), ms(1249), .fromMilliseconds(250)));
     try testing.expect(l.ready(.fromRaw(2), ms(1250), .fromMilliseconds(250)));
-    try testing.expectEqual(@as(u32, 1), l.fallbacks);
-    try testing.expectEqual(@as(?bool, false), l.answers);
+    try expect.equal(@as(u32, 1), l.fallbacks);
+    try expect.equal(@as(?bool, false), l.answers);
 
     _ = try l.transmit(&out.writer, .fromRaw(3), &px, .{ .width = .fromRaw(1), .height = .fromRaw(1), .answer = true, .now = ms(2000) });
     try testing.expect(l.ready(.fromRaw(3), ms(2000), .fromMilliseconds(250)));
-    try testing.expectEqual(@as(u32, 1), l.fallbacks);
+    try expect.equal(@as(u32, 1), l.fallbacks);
 }
 
 test "sending to an id on screen places it again, and freeing takes it all away" {
@@ -313,15 +314,15 @@ test "sending to an id on screen places it again, and freeing takes it all away"
     _ = try f.layers.transmit(&sent.writer, .fromRaw(8), &px, .{ .width = .fromRaw(1), .height = .fromRaw(1) });
     try f.layers.declare(layer);
     _ = try f.draw();
-    try testing.expectEqual(@as(usize, 1), f.layers.count());
+    try expect.equal(@as(usize, 1), f.layers.count());
 
     // New pixels under the same id: the terminal took the placement down,
     // so the next frame puts it back though the layer did not move.
     _ = try f.layers.transmit(&sent.writer, .fromRaw(8), &px, .{ .width = .fromRaw(1), .height = .fromRaw(1) });
-    try testing.expectEqual(@as(usize, 1), f.layers.own_images.items.len);
+    try expect.equal(@as(usize, 1), f.layers.own_images.items.len);
     try f.layers.declare(layer);
     const again = try f.draw();
-    try testing.expectEqual(@as(u32, 1), again.placements);
+    try expect.equal(@as(u32, 1), again.placements);
     try testing.expect(std.mem.find(u8, f.written(), "a=p") != null);
 
     // Freed: the pixels and the placements, in one command the program
@@ -330,10 +331,10 @@ test "sending to an id on screen places it again, and freeing takes it all away"
     try f.layers.deleteImage(&sent.writer, .fromRaw(8));
     try testing.expectEqualStrings("\x1b_Ga=d,q=2,d=I,i=8\x1b\\", sent.written());
     try testing.expect(f.layers.image(.fromRaw(8)) == null);
-    try testing.expectEqual(@as(usize, 0), f.layers.count());
+    try expect.equal(@as(usize, 0), f.layers.count());
     const after = try f.draw();
-    try testing.expectEqual(@as(u32, 0), after.placements);
-    try testing.expectEqual(@as(usize, 0), after.bytes);
+    try expect.equal(@as(u32, 0), after.placements);
+    try expect.equal(@as(usize, 0), after.bytes);
 }
 
 test "a layer at its own size names no columns or rows" {
@@ -363,9 +364,9 @@ test "the images list is as long as the pictures alive" {
         const id: ImageId = .fromRaw(@intCast(2 + i % 4));
         _ = try l.transmit(&out.writer, id, &px, .{ .width = .fromRaw(1), .height = .fromRaw(1) });
     }
-    try testing.expectEqual(@as(usize, 4), l.own_images.items.len);
+    try expect.equal(@as(usize, 4), l.own_images.items.len);
     try l.deleteAll(&out.writer);
-    try testing.expectEqual(@as(usize, 0), l.own_images.items.len);
+    try expect.equal(@as(usize, 0), l.own_images.items.len);
 }
 
 test "layers are stacked in the order their tuples give" {
@@ -409,7 +410,7 @@ test "inserting a layer re-places unchanged layers at their new z positions" {
     try f.layers.declare(a);
     try f.layers.declare(b);
     const stats = try f.draw();
-    try testing.expectEqual(@as(u32, 3), stats.placements);
+    try expect.equal(@as(u32, 3), stats.placements);
 }
 
 test "a layer over the text gets a z at or above zero" {
@@ -435,7 +436,7 @@ test "a terminal with no graphics gets no graphics commands" {
         .rect = .{ .col = 0, .row = 0, .cols = 2, .rows = 2 },
     });
     const stats = try f.draw();
-    try testing.expectEqual(@as(u32, 0), stats.placements);
+    try expect.equal(@as(u32, 0), stats.placements);
     try testing.expect(std.mem.find(u8, f.written(), "\x1b_G") == null);
 }
 
@@ -463,7 +464,7 @@ test "the text pass never deletes a placement" {
     const stats = try f.draw();
 
     try testing.expect(stats.cells > 0);
-    try testing.expectEqual(@as(u32, 0), stats.placements);
+    try expect.equal(@as(u32, 0), stats.placements);
     try testing.expect(std.mem.find(u8, f.written(), "\x1b_G") == null);
     try testing.expect(std.mem.find(u8, f.written(), "a=d") == null);
 }
@@ -483,7 +484,7 @@ test "a link survives a frame in which a neighbouring cell changed" {
     _ = try f.draw();
     try testing.expect(std.mem.find(u8, f.written(), "\x1b]8;") == null);
     for (0..3) |col| {
-        try testing.expectEqual(l, f.screen.readCell(@intCast(col), 0).?.link);
+        try expect.equal(l, f.screen.readCell(@intCast(col), 0).?.link);
     }
 
     // And a link differing only in its parameters is a different link.
@@ -523,7 +524,7 @@ test "sending pictures again allocates nothing once the buffers have grown" {
     const grown = counting.allocations;
     try testing.expect(grown > 0);
     for (0..4) |_| _ = try layers.transmit(&sink.writer, .fromRaw(7), &pixels, .{ .width = .fromRaw(64), .height = .fromRaw(64) });
-    try testing.expectEqual(grown, counting.allocations);
+    try expect.equal(grown, counting.allocations);
 }
 
 test "a picture through shared memory: the name goes, the terminal's word settles the medium" {
@@ -541,7 +542,7 @@ test "a picture through shared memory: the name goes, the terminal's word settle
     try testing.expect(std.mem.find(u8, out.written(), "t=s") != null);
     try testing.expect(std.mem.find(u8, out.written(), "S=4") != null);
     const name = l.image(.fromRaw(5)).?.shm.?;
-    try testing.expectEqual(name.len, n);
+    try expect.equal(name.len, n);
     // on trial, the terminal is asked to answer even when the caller was not
     try testing.expect(!l.ready(.fromRaw(5), ms(0), .fromMilliseconds(1000)));
     l.ack(.{ .id = .fromRaw(5), .message = "OK" });
@@ -592,18 +593,18 @@ test "a picture written where it is sent from: shared memory's own bytes, nothin
     l.configureSharedMemory(true);
     defer l.deinit();
     const room = try l.prepare(.fromRaw(5), 4, .{ .width = .fromRaw(1), .height = .fromRaw(1) });
-    try testing.expectEqual(@as(usize, 4), room.len);
+    try expect.equal(@as(usize, 4), room.len);
     @memcpy(room, &[_]u8{ 9, 8, 7, 6 });
     // nothing reaches the terminal, and nothing is recorded, until it is sent
-    try testing.expectEqual(@as(usize, 0), out.written().len);
+    try expect.equal(@as(usize, 0), out.written().len);
     try testing.expect(l.image(.fromRaw(5)) == null);
-    try testing.expectError(error.Busy, l.prepare(.fromRaw(6), 4, .{}));
+    try expect.failure(error.Busy, l.prepare(.fromRaw(6), 4, .{}));
     const n = try l.transmitPrepared(&out.writer);
     try testing.expect(std.mem.find(u8, out.written(), "t=s") != null);
     try testing.expect(std.mem.find(u8, out.written(), "S=4") != null);
     const name = l.image(.fromRaw(5)).?.shm.?;
-    try testing.expectEqual(name.len, n);
-    try testing.expectEqual(@as(usize, 0), l.staged.items.len);
+    try expect.equal(name.len, n);
+    try expect.equal(@as(usize, 0), l.staged.items.len);
     // the terminal's word settles it, as for a picture copied in
     l.ack(.{ .id = .fromRaw(5), .message = "OK" });
     try testing.expect(l.shared_memory.?.state == .yes);
@@ -627,7 +628,7 @@ test "a picture written where it is sent from goes in the escape code as transmi
     for (0..2) |_| {
         prepared.clearRetainingCapacity();
         @memcpy(try b.prepare(.fromRaw(3), pixels.len, .{ .width = .fromRaw(32), .height = .fromRaw(32) }), &pixels);
-        try testing.expectEqual(sent, try b.transmitPrepared(&prepared.writer));
+        try expect.equal(sent, try b.transmitPrepared(&prepared.writer));
         try testing.expectEqualStrings(direct.written(), prepared.written());
     }
     try testing.expect(b.image(.fromRaw(3)).?.state() == .ready);
@@ -642,11 +643,11 @@ test "a prepared picture holds its id, and taken back leaves nothing" {
     _ = try l.prepare(.fromRaw(1), 8, .{ .width = .fromRaw(2), .height = .fromRaw(1) });
     const name = if (l.prepared.?.shared) |created| created.object.name else null;
     // the id is taken while it is prepared, though no image has it yet
-    try testing.expectEqual(ImageId.fromRaw(2), try ids.acquire(&l));
+    try expect.equal(ImageId.fromRaw(2), try ids.acquire(&l));
     l.discardPrepared();
     try testing.expect(l.prepared == null);
     try testing.expect(l.image(.fromRaw(1)) == null);
-    try testing.expectEqual(@as(usize, 0), l.shared_objects.items.len);
+    try expect.equal(@as(usize, 0), l.shared_objects.items.len);
     // its object was released: the name can be put again
     if (name) |n| {
         shm.release(n, try shm.put(n, "gone"));
@@ -667,7 +668,7 @@ test "a medium turned off while a picture was prepared sends it in the escape co
     @memcpy(try l.prepare(.fromRaw(4), 4, .{ .width = .fromRaw(1), .height = .fromRaw(1), .compress = false }), "abcd");
     const name = l.prepared.?.shared.?.object.name;
     l.configureSharedMemory(false);
-    try testing.expectEqual(@as(usize, 4), try l.transmitPrepared(&out.writer));
+    try expect.equal(@as(usize, 4), try l.transmitPrepared(&out.writer));
     try testing.expect(std.mem.find(u8, out.written(), "t=s") == null);
     try testing.expect(std.mem.find(u8, out.written(), "YWJjZA==") != null);
     try testing.expect(l.image(.fromRaw(4)).?.shm == null);
@@ -683,16 +684,16 @@ test "a replacement written where it is sent from: one in flight, a failed write
     const at: Layer = .{ .image = .fromRaw(0), .rect = .{ .col = 2, .row = 1, .cols = 8, .rows = 4 } };
     @memset(try p.prepare(&f.layers, &ids, 16, .{ .width = .fromRaw(2), .height = .fromRaw(2) }), 0);
     const first = try p.sendPrepared(&f.layers, &sink.writer);
-    try testing.expectEqual(ImageId.fromRaw(6), first.id);
-    try testing.expectError(error.Busy, p.prepare(&f.layers, &ids, 16, .{}));
+    try expect.equal(ImageId.fromRaw(6), first.id);
+    try expect.failure(error.Busy, p.prepare(&f.layers, &ids, 16, .{}));
     _ = try p.declare(&f.layers, at, ms(0), .fromMilliseconds(250));
-    try testing.expectEqual(@as(?ImageId, .fromRaw(6)), p.current());
-    try testing.expectEqual(@as(u32, 1), (try f.draw()).placements);
+    try expect.equal(@as(?ImageId, .fromRaw(6)), p.current());
+    try expect.equal(@as(u32, 1), (try f.draw()).placements);
 
     @memset(try p.prepare(&f.layers, &ids, 16, .{ .width = .fromRaw(2), .height = .fromRaw(2) }), 1);
     var no_room: [0]u8 = .{};
     var blocked: Writer = .fixed(&no_room);
-    try testing.expectError(error.WriteFailed, p.sendPrepared(&f.layers, &blocked));
+    try expect.failure(error.WriteFailed, p.sendPrepared(&f.layers, &blocked));
     try testing.expect(p.takeDirty());
     try testing.expect(p.canSend());
     try testing.expect(f.layers.prepared == null);
@@ -700,7 +701,7 @@ test "a replacement written where it is sent from: one in flight, a failed write
     _ = try p.declare(&f.layers, at, ms(10), .fromMilliseconds(250));
     _ = try f.draw();
     try testing.expect(f.layers.image(.fromRaw(7)) == null);
-    try testing.expectEqual(@as(?ImageId, .fromRaw(6)), p.current());
+    try expect.equal(@as(?ImageId, .fromRaw(6)), p.current());
 }
 
 test "a replacement lands over the old picture, placed before dropped before freed" {
@@ -712,31 +713,31 @@ test "a replacement lands over the old picture, placed before dropped before fre
     const pixels: [16]u8 = @splat(0);
     const at: Layer = .{ .image = .fromRaw(0), .rect = .{ .col = 2, .row = 1, .cols = 8, .rows = 4 } };
     const first = try p.send(&f.layers, &sink.writer, &ids, &pixels, .{ .width = .fromRaw(2), .height = .fromRaw(2), .answer = true, .now = ms(1000) });
-    try testing.expectEqual(ImageId.fromRaw(6), first.id);
+    try expect.equal(ImageId.fromRaw(6), first.id);
     try testing.expect(!p.canSend());
-    try testing.expectError(error.Busy, p.send(&f.layers, &sink.writer, &ids, &pixels, .{}));
+    try expect.failure(error.Busy, p.send(&f.layers, &sink.writer, &ids, &pixels, .{}));
     try testing.expect(try p.declare(&f.layers, at, ms(1016), .fromMilliseconds(250)));
-    try testing.expectEqual(@as(u32, 0), (try f.draw()).placements);
+    try expect.equal(@as(u32, 0), (try f.draw()).placements);
     f.layers.ack(.{ .id = first.id, .message = "OK" });
     try testing.expect(!try p.declare(&f.layers, at, ms(1033), .fromMilliseconds(250)));
-    try testing.expectEqual(@as(u32, 1), (try f.draw()).placements);
+    try expect.equal(@as(u32, 1), (try f.draw()).placements);
     const next = try p.send(&f.layers, &sink.writer, &ids, &pixels, .{ .width = .fromRaw(2), .height = .fromRaw(2), .answer = true, .now = ms(2000) });
-    try testing.expectEqual(ImageId.fromRaw(7), next.id);
+    try expect.equal(ImageId.fromRaw(7), next.id);
     try testing.expect(try p.declare(&f.layers, at, ms(2016), .fromMilliseconds(250)));
-    try testing.expectEqual(@as(usize, 0), (try f.draw()).bytes);
+    try expect.equal(@as(usize, 0), (try f.draw()).bytes);
     f.layers.ack(.{ .id = next.id, .message = "OK" });
     _ = try p.declare(&f.layers, at, ms(2041), .fromMilliseconds(250));
     const swapped = try f.draw();
-    try testing.expectEqual(f.written().len, swapped.bytes);
+    try expect.equal(f.written().len, swapped.bytes);
     const placed = std.mem.find(u8, f.written(), "a=p,q=2,i=7,p=1").?;
     const dropped = std.mem.find(u8, f.written(), "a=d,q=2,d=i,i=6,p=1").?;
     const freed = std.mem.find(u8, f.written(), "a=d,q=2,d=I,i=6").?;
     try testing.expect(placed < dropped and dropped < freed);
     try testing.expect(f.layers.image(.fromRaw(6)) == null);
     _ = try p.declare(&f.layers, at, ms(2100), .fromMilliseconds(250));
-    try testing.expectEqual(@as(usize, 0), (try f.draw()).bytes);
+    try expect.equal(@as(usize, 0), (try f.draw()).bytes);
     // Rotation skips the probe, even when it is not held by Layers.
-    try testing.expectEqual(ImageId.fromRaw(9), (try p.send(&f.layers, &sink.writer, &ids, &pixels, .{})).id);
+    try expect.equal(ImageId.fromRaw(9), (try p.send(&f.layers, &sink.writer, &ids, &pixels, .{})).id);
 }
 
 test "replacement grace, refusals and failed output leave another picture due" {
@@ -751,13 +752,13 @@ test "replacement grace, refusals and failed output leave another picture due" {
     try testing.expect(try p.declare(&f.layers, at, ms(1249), .fromMilliseconds(250)));
     try testing.expect(!try p.declare(&f.layers, at, ms(1250), .fromMilliseconds(250)));
     _ = try f.draw();
-    try testing.expectEqual(@as(u32, 1), f.layers.fallbacks);
+    try expect.equal(@as(u32, 1), f.layers.fallbacks);
     const next = try p.send(&f.layers, &sink.writer, &ids, &pixels, .{ .answer = true, .now = ms(2000) });
     f.layers.ack(.{ .id = next.id, .message = "EBADPNG:bad" });
     _ = try p.declare(&f.layers, at, ms(2001), .fromMilliseconds(250));
     try testing.expect(p.takeDirty());
     try testing.expect(!p.takeDirty());
-    try testing.expectEqual(@as(?ImageId, .fromRaw(2)), p.current());
+    try expect.equal(@as(?ImageId, .fromRaw(2)), p.current());
     _ = try f.draw();
     try testing.expect(f.layers.image(next.id) == null);
     const retry = try p.send(&f.layers, &sink.writer, &ids, &pixels, .{ .answer = true, .now = ms(3000) });
@@ -765,7 +766,7 @@ test "replacement grace, refusals and failed output leave another picture due" {
     _ = try p.declare(&f.layers, at, ms(3001), .fromMilliseconds(250));
     var no_room: [0]u8 = .{};
     var blocked: Writer = .fixed(&no_room);
-    try testing.expectError(error.WriteFailed, f.renderer.draw(&blocked, &f.screen, &f.layers, f.caps));
+    try expect.failure(error.WriteFailed, f.renderer.draw(&blocked, &f.screen, &f.layers, f.caps));
     try testing.expect(f.layers.image(.fromRaw(2)) != null);
     _ = try f.draw();
     try testing.expect(f.layers.image(.fromRaw(2)) == null);
@@ -773,7 +774,7 @@ test "replacement grace, refusals and failed output leave another picture due" {
     // A free itself can fail too; retirement and the image survive.
     try p.retire(&f.layers);
     _ = try f.layers.emit(&sink.writer, f.caps);
-    try testing.expectError(error.WriteFailed, f.layers.commitFrame(&blocked, f.caps));
+    try expect.failure(error.WriteFailed, f.layers.commitFrame(&blocked, f.caps));
     try testing.expect(f.layers.image(.fromRaw(4)) != null);
     _ = try f.layers.commitFrame(&sink.writer, f.caps);
     try testing.expect(f.layers.image(.fromRaw(4)) == null);
@@ -782,15 +783,15 @@ test "replacement grace, refusals and failed output leave another picture due" {
 test "image ids stay within their range and refuse exhaustion" {
     var l: Layers = .init(testing.allocator);
     defer l.deinit();
-    try testing.expectError(error.InvalidIdRange, ImageIds.init(.fromRaw(0), .fromRaw(3), try morse.QueryImageId.fromRaw(1)));
-    try testing.expectError(error.InvalidIdRange, ImageIds.init(.fromRaw(3), .fromRaw(2), try morse.QueryImageId.fromRaw(1)));
+    try expect.failure(error.InvalidIdRange, ImageIds.init(.fromRaw(0), .fromRaw(3), try morse.QueryImageId.fromRaw(1)));
+    try expect.failure(error.InvalidIdRange, ImageIds.init(.fromRaw(3), .fromRaw(2), try morse.QueryImageId.fromRaw(1)));
     var ids = try ImageIds.init(.fromRaw(std.math.maxInt(u32) - 1), .fromRaw(std.math.maxInt(u32)), try morse.QueryImageId.fromRaw(1));
     const id = try ids.acquire(&l);
     try layer_access.record(&l, .{ .id = id });
     const next = try ids.acquire(&l);
     try layer_access.record(&l, .{ .id = next });
     try testing.expect(id != next);
-    try testing.expectError(error.NoImageId, ids.acquire(&l));
+    try expect.failure(error.NoImageId, ids.acquire(&l));
 }
 
 test "a retired first picture is freed even when the frame has no text or placements" {
@@ -803,15 +804,15 @@ test "a retired first picture is freed even when the frame has no text or placem
     f.layers.ack(.{ .id = sent.id, .message = "EBADPNG:bad" });
     _ = try p.declare(&f.layers, .{ .image = .fromRaw(0), .rect = .{ .cols = 2, .rows = 2 } }, ms(0), .fromMilliseconds(250));
     try testing.expect(p.takeDirty());
-    try testing.expectEqual(@as(usize, 0), f.layers.count());
-    try testing.expectEqual(@as(usize, 0), f.layers.declared.items.len);
+    try expect.equal(@as(usize, 0), f.layers.count());
+    try expect.equal(@as(usize, 0), f.layers.declared.items.len);
     try testing.expect(!f.screen.damage.any());
     const drawn = try f.draw();
     try testing.expect(f.layers.image(sent.id) == null);
-    try testing.expectEqual(@as(u32, 1), drawn.placements);
+    try expect.equal(@as(u32, 1), drawn.placements);
     try testing.expectEqualStrings("\x1b_Ga=d,q=2,d=I,i=2\x1b\\", f.written());
-    try testing.expectEqual(f.written().len, drawn.bytes);
-    try testing.expectEqual(@as(usize, 0), (try f.draw()).bytes);
+    try expect.equal(f.written().len, drawn.bytes);
+    try expect.equal(@as(usize, 0), (try f.draw()).bytes);
 }
 
 test "shared memory reserves ownership before creating a name" {
@@ -823,17 +824,17 @@ test "shared memory reserves ownership before creating a name" {
     const before = shm.nextSequence();
     var buf: [256]u8 = undefined;
     var out: Writer = .fixed(&buf);
-    try testing.expectError(error.OutOfMemory, l.transmit(&out, .fromRaw(1), &.{ 1, 2, 3, 4 }, .{ .compress = false }));
-    try testing.expectEqual(before, shm.nextSequence());
-    try testing.expectEqual(@as(usize, 0), l.own_images.items.len);
-    try testing.expectEqual(@as(usize, 0), out.buffered().len);
+    try expect.failure(error.OutOfMemory, l.transmit(&out, .fromRaw(1), &.{ 1, 2, 3, 4 }, .{ .compress = false }));
+    try expect.equal(before, shm.nextSequence());
+    try expect.equal(@as(usize, 0), l.own_images.items.len);
+    try expect.equal(@as(usize, 0), out.buffered().len);
 }
 
 test "shared memory validates the protocol size before any ownership or output" {
-    try testing.expectEqual(std.math.maxInt(u32), try layer_access.sharedSize(std.math.maxInt(u32)));
+    try expect.equal(std.math.maxInt(u32), try layer_access.sharedSize(std.math.maxInt(u32)));
     if (@bitSizeOf(usize) <= 32 or !shm.supported) return error.SkipZigTest;
     const oversized: usize = @as(usize, std.math.maxInt(u32)) + 1;
-    try testing.expectError(error.PayloadTooLarge, layer_access.sharedSize(oversized));
+    try expect.failure(error.PayloadTooLarge, layer_access.sharedSize(oversized));
     var fail = testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 0 });
     var l: Layers = .init(fail.allocator());
     l.configureSharedMemory(true);
@@ -843,9 +844,9 @@ test "shared memory validates the protocol size before any ownership or output" 
     // Only the length may be inspected: there are no pixels behind this
     // pointer, and validation must precede any attempt to read or copy it.
     const pixels = @as([*]const u8, @ptrFromInt(1))[0..oversized];
-    try testing.expectError(error.PayloadTooLarge, l.transmit(&out, .fromRaw(1), pixels, .{ .compress = false }));
-    try testing.expectEqual(before, shm.nextSequence());
-    try testing.expectEqual(@as(usize, 0), l.own_images.capacity);
+    try expect.failure(error.PayloadTooLarge, l.transmit(&out, .fromRaw(1), pixels, .{ .compress = false }));
+    try expect.equal(before, shm.nextSequence());
+    try expect.equal(@as(usize, 0), l.own_images.capacity);
 }
 
 test "shared memory keeps its cleanup owner when configuration is cleared" {
@@ -876,7 +877,7 @@ test "shared memory names belong to the process rather than each Layers" {
     try testing.expect(b.image(.fromRaw(1)).?.shm != null);
     const second = b.image(.fromRaw(1)).?.shm.?;
     try testing.expect(!std.mem.eql(u8, first.slice(), second.slice()));
-    try testing.expectEqual(Image.State.loading, b.image(.fromRaw(1)).?.state());
+    try expect.equal(Image.State.loading, b.image(.fromRaw(1)).?.state());
 }
 
 test "shared memory reconfiguration cannot lose owners or accept an old policy reply" {
@@ -898,7 +899,7 @@ test "shared memory reconfiguration cannot lose owners or accept an old policy r
     l.ack(.{ .id = .fromRaw(2), .message = "OK" });
     try testing.expect(l.shared_memory.?.state == .yes);
     l.configureSharedMemory(true);
-    try testing.expectEqual(generation, l.shared_memory.?.generation);
+    try expect.equal(generation, l.shared_memory.?.generation);
     try testing.expect(l.shared_memory.?.state == .yes);
     shm.release(second, try shm.put(second, "gone"));
 }
@@ -919,7 +920,7 @@ test "shared memory keeps ownership through every allocation and partial output 
                 else => return err,
             }
             const name = l.image(.fromRaw(7)).?.shm.?;
-            try testing.expectEqual(@as(usize, 1), l.shared_objects.items.len);
+            try expect.equal(@as(usize, 1), l.shared_objects.items.len);
             try testing.expect(l.image(.fromRaw(7)).?.state() == .failed);
             try testing.expect(!l.ready(.fromRaw(7), ms(1000), .fromMilliseconds(10)));
             l.configureSharedMemory(false);
@@ -937,13 +938,13 @@ test "direct transmission silence cannot make an unread shared picture ready" {
     var sink: Writer.Discarding = .init(&.{});
     _ = try l.transmit(&sink.writer, .fromRaw(1), "png", .{ .format = .png, .answer = true });
     try testing.expect(l.ready(.fromRaw(1), ms(10), .fromMilliseconds(10)));
-    try testing.expectEqual(@as(?bool, false), l.answers);
+    try expect.equal(@as(?bool, false), l.answers);
     l.configureSharedMemory(true);
     _ = try l.transmit(&sink.writer, .fromRaw(2), "data", .{ .width = .fromRaw(1), .height = .fromRaw(1), .now = ms(10) });
     const name = l.image(.fromRaw(2)).?.shm.?;
     try testing.expect(!l.ready(.fromRaw(2), ms(10), .fromMilliseconds(10)));
     try testing.expect(!l.ready(.fromRaw(2), ms(20), .fromMilliseconds(10)));
-    try testing.expectEqual(Image.State.failed, l.image(.fromRaw(2)).?.state());
+    try expect.equal(Image.State.failed, l.image(.fromRaw(2)).?.state());
     try testing.expect(l.image(.fromRaw(2)).?.shm == null);
     shm.release(name, try shm.put(name, "gone"));
 }
@@ -955,7 +956,7 @@ test "a picture placement spells the one-based u16 coordinate edge without overf
     try l.declare(.{ .image = .fromRaw(7), .rect = .{ .col = edge, .row = edge, .cols = 1, .rows = 1 } });
     var out: Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try testing.expectEqual(@as(usize, 1), try l.emit(&out.writer, .{ .kitty_graphics = true }));
+    try expect.equal(@as(usize, 1), try l.emit(&out.writer, .{ .kitty_graphics = true }));
     try testing.expect(std.mem.startsWith(u8, out.written(), "\x1b[65536;65536H"));
 }
 
@@ -982,13 +983,13 @@ test "managed layers keep one allocator through pictures placements and retireme
             var ids = try ImageIds.init(.fromRaw(1), .fromRaw(4), try morse.QueryImageId.fromRaw(9));
             var replacement: Replacement = .{};
             const sent = try replacement.send(&layers, &out.writer, &ids, "rgba", .{ .width = .fromRaw(1), .height = .fromRaw(1) });
-            try testing.expectEqual(@as(usize, 1), layers.images().len);
+            try expect.equal(@as(usize, 1), layers.images().len);
             _ = try replacement.declare(&layers, .{ .image = sent.id, .rect = .{ .cols = 1, .rows = 1 } }, ms(0), .fromMilliseconds(1));
-            try testing.expectEqual(@as(usize, 1), layers.declarations().len);
+            try expect.equal(@as(usize, 1), layers.declarations().len);
             _ = try layers.commitFrame(&out.writer, .{ .kitty_graphics = true });
             try replacement.retire(&layers);
             _ = try layers.commitFrame(&out.writer, .{ .kitty_graphics = true });
-            try testing.expectEqual(@as(usize, 0), layers.images().len);
+            try expect.equal(@as(usize, 0), layers.images().len);
         }
     }.run, .{});
 }
@@ -1004,23 +1005,23 @@ test "a replacement settles without declaring or hiding placements" {
             const first = try p.send(&layers, &sink.writer, &ids, "rgba", .{ .answer = true, .now = ms(100) });
             try testing.expect(try p.settle(&layers, ms(109), .fromMilliseconds(10)));
             try testing.expect(!try p.settle(&layers, ms(110), .fromMilliseconds(10)));
-            try testing.expectEqual(first.id, p.current().?);
+            try expect.equal(first.id, p.current().?);
             const at: Layer = .{ .image = first.id, .rect = .{ .cols = 1, .rows = 1 } };
             try layers.declare(at);
             const next = try p.send(&layers, &sink.writer, &ids, "rgba", .{ .answer = true });
             layers.ack(.{ .id = next.id, .message = "refused" });
             try testing.expect(!try p.settle(&layers, ms(0), .fromMilliseconds(10)));
             try testing.expect(p.takeDirty());
-            try testing.expectEqual(first.id, p.current().?);
-            try testing.expectEqualDeep(at, layers.declarations()[0]);
+            try expect.equal(first.id, p.current().?);
+            try expect.equalDeep(at, layers.declarations()[0]);
             const last = try p.send(&layers, &sink.writer, &ids, "rgba", .{ .answer = true });
             layers.ack(.{ .id = last.id, .message = "OK" });
             try testing.expect(!try p.settle(&layers, ms(0), .fromMilliseconds(10)));
-            try testing.expectEqual(last.id, p.current().?);
-            try testing.expectEqualDeep(at, layers.declarations()[0]);
+            try expect.equal(last.id, p.current().?);
+            try expect.equalDeep(at, layers.declarations()[0]);
             layers.ack(.{ .id = last.id, .message = "refused" });
             try testing.expect(!try p.settle(&layers, ms(0), .fromMilliseconds(10)));
-            try testing.expectEqual(null, p.current());
+            try expect.equal(null, p.current());
             try testing.expect(p.takeDirty());
         }
     };
@@ -1032,19 +1033,19 @@ test "a late graphics answer cannot revive a failed transmission" {
     var l = Layers.init(testing.allocator);
     defer l.deinit();
     var blocked: Writer = .fixed(&.{});
-    try testing.expectError(error.WriteFailed, l.transmit(&blocked, .fromRaw(7), "pixels", .{ .compress = false, .answer = true }));
+    try expect.failure(error.WriteFailed, l.transmit(&blocked, .fromRaw(7), "pixels", .{ .compress = false, .answer = true }));
     l.ack(.{ .id = .fromRaw(7), .message = "OK" });
-    try testing.expectEqual(Image.State.failed, l.image(.fromRaw(7)).?.state());
+    try expect.equal(Image.State.failed, l.image(.fromRaw(7)).?.state());
     try testing.expect(!l.ready(.fromRaw(7), ms(1000), .fromMilliseconds(10)));
     var sink: Writer.Discarding = .init(&.{});
     _ = try l.transmit(&sink.writer, .fromRaw(7), "pixels", .{ .compress = false, .answer = true });
-    try testing.expectEqual(Image.State.loading, l.image(.fromRaw(7)).?.state());
+    try expect.equal(Image.State.loading, l.image(.fromRaw(7)).?.state());
     l.ack(.{ .id = .fromRaw(7), .message = "OK" });
     try testing.expect(l.ready(.fromRaw(7), ms(1000), .fromMilliseconds(10)));
     // A terminal refusal also requires a new transmission before readiness.
     l.ack(.{ .id = .fromRaw(7), .message = "EBADPNG:bad data" });
     l.ack(.{ .id = .fromRaw(7), .message = "OK" });
-    try testing.expectEqual(Image.State.failed, l.image(.fromRaw(7)).?.state());
+    try expect.equal(Image.State.failed, l.image(.fromRaw(7)).?.state());
     try l.deleteImage(&sink.writer, .fromRaw(7));
     try testing.expect(l.image(.fromRaw(7)) == null);
 }
@@ -1056,7 +1057,7 @@ test "failed direct transmission stays refused through grace and can be retried"
             defer layers.deinit();
             var bytes: [12]u8 = undefined;
             var blocked: Writer = .fixed(bytes[0..prefix]);
-            try testing.expectError(error.WriteFailed, layers.transmit(&blocked, .fromRaw(42), "rgba", .{ .answer = answer, .compress = false }));
+            try expect.failure(error.WriteFailed, layers.transmit(&blocked, .fromRaw(42), "rgba", .{ .answer = answer, .compress = false }));
             try testing.expect(layers.image(.fromRaw(42)) != null);
             try testing.expect(!layers.ready(.fromRaw(42), ms(1000), .fromMilliseconds(10)));
             try testing.expect(layers.image(.fromRaw(42)).?.state() == .failed);
@@ -1084,29 +1085,29 @@ test "inline pictures redraw after text damage, moves, removals and repaint, but
         defer f.deinit();
         var picture: Layer = .{ .image = .fromRaw(7), .rect = .{ .col = 1, .row = 0, .cols = 2, .rows = 2 } };
         try f.layers.declare(picture);
-        try testing.expectEqual(@as(u32, 1), (try f.draw()).placements);
+        try expect.equal(@as(u32, 1), (try f.draw()).placements);
         const marker = if (protocol == .sixel) "\x1bP0;1;0q" else "\x1b]1337;File=";
         try testing.expect(std.mem.find(u8, f.written(), marker) != null);
         try f.layers.declare(picture);
-        try testing.expectEqual(@as(usize, 0), (try f.draw()).bytes);
+        try expect.equal(@as(usize, 0), (try f.draw()).bytes);
         _ = try f.screen.write(0, 0, "x", .{}, .none);
         try f.layers.declare(picture);
-        try testing.expectEqual(@as(u32, 1), (try f.draw()).placements);
+        try expect.equal(@as(u32, 1), (try f.draw()).placements);
         picture.rect.col = 3;
         try f.layers.declare(picture);
-        try testing.expectEqual(@as(u32, 1), (try f.draw()).placements);
+        try expect.equal(@as(u32, 1), (try f.draw()).placements);
         try testing.expect(std.mem.find(u8, f.written(), "\x1b[1;4H") != null);
         try testing.expect((try f.draw()).bytes > 0);
         try testing.expect(std.mem.find(u8, f.written(), marker) == null);
-        try testing.expectEqual(@as(usize, 0), f.layers.count());
+        try expect.equal(@as(usize, 0), f.layers.count());
         try f.layers.declare(picture);
         _ = try f.draw();
         f.renderer.repaint();
         try f.layers.declare(picture);
-        try testing.expectEqual(@as(u32, 1), (try f.draw()).placements);
+        try expect.equal(@as(u32, 1), (try f.draw()).placements);
         try f.layers.retire(.fromRaw(7));
         _ = try f.draw();
-        try testing.expectEqual(@as(usize, 0), f.layers.images().len);
+        try expect.equal(@as(usize, 0), f.layers.images().len);
         try testing.expect(std.mem.find(u8, f.written(), "\x1b_G") == null);
     }
 }
@@ -1116,7 +1117,7 @@ test "inline pictures golden bytes use morse's single writers with clipped cells
     defer f.deinit();
     try f.layers.declare(.{ .image = .fromRaw(7), .rect = .{ .col = 7, .row = 2, .cols = 2, .rows = 2 } });
     f.out.clearRetainingCapacity();
-    try testing.expectEqual(@as(usize, 1), try f.layers.emit(&f.out.writer, f.caps));
+    try expect.equal(@as(usize, 1), try f.layers.emit(&f.out.writer, f.caps));
     try testing.expectEqualStrings("\x1b[3;8H\x1bP0;1;0q\"1;1;1;1#0;2;0;0;0#1;2;100;0;0#1@\x1b\\", f.written());
     _ = try f.layers.commitFrame(&f.out.writer, f.caps);
     try f.layers.storeIterm(.fromRaw(7), "PNG", 0);
@@ -1134,9 +1135,9 @@ test "inline pictures golden bytes use morse's single writers with clipped cells
 test "inline pictures reject malformed pixels before replacing a usable image" {
     var f = try inlineFixture(.sixel);
     defer f.deinit();
-    try testing.expectError(error.InvalidImage, f.layers.storeSixel(.fromRaw(7), .{ .width = 3, .height = 2, .pixels = .{ .indexed = &inline_pixels }, .palette = &inline_palette }));
-    try testing.expectError(error.InvalidImage, f.layers.storeSixel(.fromRaw(7), .{ .width = 1, .height = 1, .pixels = .{ .indexed = &.{2} }, .palette = &inline_palette }));
-    try testing.expectEqual(Pixels.fromRaw(2), f.layers.image(.fromRaw(7)).?.width);
+    try expect.failure(error.InvalidImage, f.layers.storeSixel(.fromRaw(7), .{ .width = 3, .height = 2, .pixels = .{ .indexed = &inline_pixels }, .palette = &inline_palette }));
+    try expect.failure(error.InvalidImage, f.layers.storeSixel(.fromRaw(7), .{ .width = 1, .height = 1, .pixels = .{ .indexed = &.{2} }, .palette = &inline_palette }));
+    try expect.equal(Pixels.fromRaw(2), f.layers.image(.fromRaw(7)).?.width);
 }
 
 test "inline pictures recover after a refused frame and restore the screen cursor" {
@@ -1146,15 +1147,15 @@ test "inline pictures recover after a refused frame and restore the screen curso
         const picture: Layer = .{ .image = .fromRaw(7), .rect = .{ .col = 1, .row = 0, .cols = 2, .rows = 2 } };
         try f.layers.declare(picture);
         var blocked: Writer = .failing;
-        try testing.expectError(error.WriteFailed, f.renderer.draw(&blocked, &f.screen, &f.layers, f.caps));
-        try testing.expectEqual(@as(usize, 0), f.layers.count());
-        try testing.expectEqual(@as(u32, 1), (try f.draw()).placements);
+        try expect.failure(error.WriteFailed, f.renderer.draw(&blocked, &f.screen, &f.layers, f.caps));
+        try expect.equal(@as(usize, 0), f.layers.count());
+        try expect.equal(@as(u32, 1), (try f.draw()).placements);
         try f.layers.declare(picture);
-        try testing.expectEqual(@as(usize, 0), (try f.draw()).bytes);
+        try expect.equal(@as(usize, 0), (try f.draw()).bytes);
         f.caps.picture_protocol = .cells;
         try f.layers.declare(picture);
         try testing.expect((try f.draw()).bytes > 0);
-        try testing.expectEqual(@as(usize, 0), f.layers.count());
+        try expect.equal(@as(usize, 0), f.layers.count());
     }
 }
 
@@ -1169,7 +1170,7 @@ test "inline pictures use source cropping, probe geometry and palette limits" {
     try testing.expect(std.mem.find(u8, f.written(), "q\"1;1;1;1#0;2;0;0;0#0@") != null);
     f.layers.configureSize(.{ .cells = .{ .cols = 8, .rows = 4 } });
     try f.layers.declare(.{ .image = .fromRaw(7), .rect = .{ .col = 0, .row = 0, .cols = 2, .rows = 2 } });
-    try testing.expectEqual(@as(u32, 0), (try f.draw()).placements);
+    try expect.equal(@as(u32, 0), (try f.draw()).placements);
 }
 
 test "inline pictures cursor-right mode is enabled on entry and undone on leave" {
@@ -1179,7 +1180,7 @@ test "inline pictures cursor-right mode is enabled on entry and undone on leave"
     try f.renderer.enter(&f.out.writer, f.caps, .alt, .{});
     try testing.expect(std.mem.find(u8, f.written(), "\x1b[?8452h") != null);
     try f.layers.declare(.{ .image = .fromRaw(7), .rect = .{ .col = 0, .row = 3, .cols = 2, .rows = 1 } });
-    try testing.expectEqual(@as(u32, 1), (try f.draw()).placements);
+    try expect.equal(@as(u32, 1), (try f.draw()).placements);
     try f.renderer.leave(&f.out.writer);
     try testing.expect(std.mem.find(u8, f.written(), "\x1b[?8452l") != null);
 }

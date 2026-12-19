@@ -19,6 +19,7 @@
 //! in the session's namespace. Elsewhere, nothing: `put` says so, and the
 //! picture goes in the escape code instead.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const builtin = @import("builtin");
 const intake = @import("../intake.zig");
 const aegis = @import("../dependencies.zig").aegis;
@@ -269,12 +270,12 @@ test "a picture put in shared memory reads back whole, and is gone once released
     var released = false;
     defer if (!released) release(name, held);
     // a second put under the same name is refused, never an overwrite
-    try std.testing.expectError(error.SharedMemory, put(name, &pixels));
+    try expect.failure(error.SharedMemory, put(name, &pixels));
     var back: [64]u8 = @splat(0);
-    try std.testing.expectEqualSlices(u8, &pixels, try readBack(&back, name, pixels.len));
+    try expect.equalSlices(u8, &pixels, try readBack(&back, name, pixels.len));
     release(name, held);
     released = true;
-    try std.testing.expectError(error.SharedMemory, readBack(&back, name, pixels.len));
+    try expect.failure(error.SharedMemory, readBack(&back, name, pixels.len));
 }
 
 test "a picture written where an object is mapped is the object's" {
@@ -285,15 +286,15 @@ test "a picture written where an object is mapped is the object's" {
     @memcpy(map.bytes(), "pixels");
     map.unmap();
     var back: [64]u8 = @splat(0);
-    try std.testing.expectEqualSlices(u8, "pixels", try readBack(&back, name, 6));
-    try std.testing.expectError(error.SharedMemory, create(name, 6));
+    try expect.equalSlices(u8, "pixels", try readBack(&back, name, 6));
+    try expect.failure(error.SharedMemory, create(name, 6));
 }
 
 test "a name is a slash and no other, and fits every system" {
     const n = nameOf(.fromRaw(std.math.maxInt(u64)));
     try std.testing.expect(n.len <= max_name);
-    try std.testing.expectEqual(@as(u8, '/'), n.slice()[0]);
-    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, n.slice(), "/"));
+    try expect.equal(@as(u8, '/'), n.slice()[0]);
+    try expect.equal(@as(usize, 1), std.mem.count(u8, n.slice(), "/"));
 }
 
 /// The object's first `len` bytes, read into `back`.

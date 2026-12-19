@@ -22,6 +22,7 @@ const Screen = @import("../screen.zig").Screen;
 const term = @import("../term.zig");
 const Renderer = render.Renderer;
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 /// A screen and a renderer that have already agreed on a first frame.
 const Fixture = struct {
@@ -82,7 +83,7 @@ test "a whole screen scrolled up is one sequence and not a repaint" {
 
     f.screen.scroll(.fromSize(f.screen.dimensions()), 1);
     const stats = try f.draw();
-    try testing.expectEqual(@as(u32, 12), stats.scrolled);
+    try expect.equal(@as(u32, 12), stats.scrolled);
     try testing.expect(std.mem.find(u8, f.out.written(), "\x1b[1S") != null);
     // No scrolling region: the band is the whole screen.
     try testing.expect(std.mem.find(u8, f.out.written(), ";12r") == null);
@@ -97,7 +98,7 @@ test "a whole screen scrolled down is the mirror" {
 
     f.screen.scroll(.fromSize(f.screen.dimensions()), -2);
     const stats = try f.draw();
-    try testing.expectEqual(@as(u32, 12), stats.scrolled);
+    try expect.equal(@as(u32, 12), stats.scrolled);
     try testing.expect(std.mem.find(u8, f.out.written(), "\x1b[2T") != null);
     try testing.expect(stats.bytes < 24);
 }
@@ -127,7 +128,7 @@ test "a frame that is not a scroll is not written as one" {
     try f.screen.write(6, 7, "y", .{}, .none);
     try f.screen.write(7, 9, "z", .{}, .none);
     const stats = try f.draw();
-    try testing.expectEqual(@as(u32, 0), stats.scrolled);
+    try expect.equal(@as(u32, 0), stats.scrolled);
     try testing.expect(std.mem.find(u8, f.out.written(), "S") == null);
 }
 
@@ -140,7 +141,7 @@ test "the detector is off unless the caller asks for it" {
 
     f.screen.scroll(.fromSize(f.screen.dimensions()), 1);
     const stats = try f.draw();
-    try testing.expectEqual(@as(u32, 0), stats.scrolled);
+    try expect.equal(@as(u32, 0), stats.scrolled);
 }
 
 test "a scroll the rows do not really make is refused" {
@@ -153,7 +154,7 @@ test "a scroll the rows do not really make is refused" {
     var row: u16 = 0;
     while (row < 12) : (row += 1) try f.screen.write(6, row, "!", .{}, .none);
     const stats = try f.draw();
-    try testing.expectEqual(@as(u32, 0), stats.scrolled);
+    try expect.equal(@as(u32, 0), stats.scrolled);
 }
 
 test "a region whose edge runs through tall text is refused, and the terminal keeps the text whole" {
@@ -185,6 +186,6 @@ test "a region whose edge runs through tall text is refused, and the terminal ke
     try f.screen.write(0, 4, "x", .{}, .none);
     const stats = try f.draw();
     try t.feed(f.out.written());
-    try testing.expectEqual(@as(u32, 0), stats.scrolled);
+    try expect.equal(@as(u32, 0), stats.scrolled);
     try term.expectScreensEqual(&f.screen, t.screen());
 }

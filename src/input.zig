@@ -277,7 +277,7 @@ fn readsAfter(err: error{ Unsupported, Unexpected }) error{Unexpected}!void {
 
 test "a wait that fails reads only when it cannot be had" {
     try readsAfter(error.Unsupported);
-    try testing.expectError(error.Unexpected, readsAfter(error.Unexpected));
+    try expect.failure(error.Unexpected, readsAfter(error.Unexpected));
 }
 
 /// Whether a console's queued input holds a key going down, which is what a
@@ -292,6 +292,7 @@ const console = @import("dependencies.zig").tty.console;
 const reactor = @import("dependencies.zig").reactor;
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const conduit = @import("dependencies.zig").conduit;
 const Spread = @import("spread").Spread;
 const shakedown = @import("shakedown");
@@ -349,7 +350,7 @@ test "input refuses an empty read buffer before reading the terminal" {
         .read_buffer = &.{},
         .escape = .fromMilliseconds(20),
     });
-    try testing.expectError(error.EmptyReadBuffer, result);
+    try expect.failure(error.EmptyReadBuffer, result);
 }
 
 test "input accepts a single byte of read storage" {
@@ -365,8 +366,8 @@ test "input accepts a single byte of read storage" {
     });
     p.send("\x1b[A");
     p.hangUp();
-    try testing.expectEqual(morse.Key.up, (try in.next(testing.io)).key.key);
-    try testing.expectError(error.EndOfStream, in.next(testing.io));
+    try expect.equal(morse.Key.up, (try in.next(testing.io)).key.key);
+    try expect.failure(error.EndOfStream, in.next(testing.io));
 }
 
 test "keys, text and replies come through as the parser makes them" {
@@ -381,15 +382,15 @@ test "keys, text and replies come through as the parser makes them" {
     p.hangUp();
 
     const a = try in.next(testing.io);
-    try testing.expectEqual(morse.Key{ .char = 'a' }, a.key.key);
-    try testing.expectEqual(morse.Key.up, (try in.next(testing.io)).key.key);
+    try expect.equal(morse.Key{ .char = 'a' }, a.key.key);
+    try expect.equal(morse.Key.up, (try in.next(testing.io)).key.key);
     // A reply is handed over read.
     const reply = (try in.next(testing.io)).reply.graphics;
-    try testing.expectEqual(5, reply.id.?.raw());
+    try expect.equal(5, reply.id.?.raw());
     try testing.expect(reply.ok());
     try testing.expectEqualStrings("hello", (try in.next(testing.io)).text);
     try testing.expect((try in.next(testing.io)) == .focus_in);
-    try testing.expectError(error.EndOfStream, in.next(testing.io));
+    try expect.failure(error.EndOfStream, in.next(testing.io));
 }
 
 test "a lone escape is the Escape key once the caller's timeout has passed" {
@@ -402,11 +403,11 @@ test "a lone escape is the Escape key once the caller's timeout has passed" {
 
     p.send("\x1b");
     const e = try in.next(testing.io);
-    try testing.expectEqual(morse.Key.escape, e.key.key);
+    try expect.equal(morse.Key.escape, e.key.key);
     // And `ESC [` is alt and a bracket, the other string that is both.
     p.send("\x1b[");
     const b = try in.next(testing.io);
-    try testing.expectEqual(morse.Key{ .char = '[' }, b.key.key);
+    try expect.equal(morse.Key{ .char = '[' }, b.key.key);
     try testing.expect(b.key.mods.alt);
 }
 
@@ -427,7 +428,7 @@ test "an escape followed within the timeout is the start of a sequence" {
         }
     }.run, .{&p});
     defer later.join();
-    try testing.expectEqual(morse.Key.up, (try in.next(testing.io)).key.key);
+    try expect.equal(morse.Key.up, (try in.next(testing.io)).key.key);
 }
 
 test "the end of the stream settles what was pending, then says so" {
@@ -440,10 +441,10 @@ test "the end of the stream settles what was pending, then says so" {
 
     p.send("x\x1b");
     p.hangUp();
-    try testing.expectEqual(morse.Key{ .char = 'x' }, (try in.next(testing.io)).key.key);
-    try testing.expectEqual(morse.Key.escape, (try in.next(testing.io)).key.key);
-    try testing.expectError(error.EndOfStream, in.next(testing.io));
-    try testing.expectError(error.EndOfStream, in.next(testing.io));
+    try expect.equal(morse.Key{ .char = 'x' }, (try in.next(testing.io)).key.key);
+    try expect.equal(morse.Key.escape, (try in.next(testing.io)).key.key);
+    try expect.failure(error.EndOfStream, in.next(testing.io));
+    try expect.failure(error.EndOfStream, in.next(testing.io));
 }
 
 test "a read within a deadline hands over what came, and null once the deadline passes in silence" {
@@ -455,26 +456,26 @@ test "a read within a deadline hands over what came, and null once the deadline 
     var in = try inputOver(&p.tty, &parser, &read, 5_000);
 
     // Nothing typed: the deadline ends the wait, and nothing is lost.
-    try testing.expectEqual(null, try in.nextWithin(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(30), .clock = .awake } }));
+    try expect.equal(null, try in.nextWithin(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(30), .clock = .awake } }));
 
     // What is typed is handed over, and what is buffered comes first even
     // with a deadline already gone by.
     p.send("a\x1b[B");
-    try testing.expectEqual(morse.Key{ .char = 'a' }, (try in.nextWithin(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(1_000), .clock = .awake } })).?.key.key);
-    try testing.expectEqual(morse.Key.down, (try in.nextWithin(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(-1), .clock = .awake } })).?.key.key);
+    try expect.equal(morse.Key{ .char = 'a' }, (try in.nextWithin(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(1_000), .clock = .awake } })).?.key.key);
+    try expect.equal(morse.Key.down, (try in.nextWithin(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(-1), .clock = .awake } })).?.key.key);
 
     // A lone escape with a long timeout of its own is still held at a
     // short deadline, and the rest of its sequence makes it the key it
     // starts on the next read.
     p.send("\x1b");
-    try testing.expectEqual(null, try in.nextWithin(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(20), .clock = .awake } }));
+    try expect.equal(null, try in.nextWithin(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(20), .clock = .awake } }));
     p.send("[A");
-    try testing.expectEqual(morse.Key.up, (try in.next(testing.io)).key.key);
+    try expect.equal(morse.Key.up, (try in.next(testing.io)).key.key);
 
     // And one whose own timeout ends first is the Escape key.
     var quick = try inputOver(&p.tty, &parser, &read, 10);
     p.send("\x1b");
-    try testing.expectEqual(morse.Key.escape, (try quick.nextWithin(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(2_000), .clock = .awake } })).?.key.key);
+    try expect.equal(morse.Key.escape, (try quick.nextWithin(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(2_000), .clock = .awake } })).?.key.key);
 }
 
 test "a resize wakes the wait and carries the size and pixels the system has now" {
@@ -491,7 +492,7 @@ test "a resize wakes the wait and carries the size and pixels the system has now
 
     try std.posix.raise(.WINCH);
     const e = try in.next(testing.io);
-    try testing.expectEqual(morse.Resize{ .rows = 30, .cols = 100, .ypixels = 600, .xpixels = 900 }, e.resize);
+    try expect.equal(morse.Resize{ .rows = 30, .cols = 100, .ypixels = 600, .xpixels = 900 }, e.resize);
 
     // Several signals before the reader looks are one wake and one event,
     // with the size as it is by then.
@@ -499,8 +500,8 @@ test "a resize wakes the wait and carries the size and pixels the system has now
     try std.posix.raise(.WINCH);
     try std.posix.raise(.WINCH);
     const again = try in.next(testing.io);
-    try testing.expectEqual(@as(u32, 80), again.resize.cols);
-    try testing.expectEqual(@as(u32, 720), again.resize.xpixels);
+    try expect.equal(@as(u32, 80), again.resize.cols);
+    try expect.equal(@as(u32, 720), again.resize.xpixels);
     try testing.expect(!t.resized(testing.io));
 
     // For a loop of its own: the same wake, asked without blocking.
@@ -521,7 +522,7 @@ test "watching a resize puts back the handler it found" {
     try testing.expect(p.tty.resizeWake() == null);
     var after: std.posix.Sigaction = undefined;
     std.posix.sigaction(.WINCH, null, &after);
-    try testing.expectEqual(before.handler.handler, after.handler.handler);
+    try expect.equal(before.handler.handler, after.handler.handler);
 }
 
 test "two terminals watching each hear a resize, and one stopping leaves the other" {
@@ -551,7 +552,7 @@ test "two terminals watching each hear a resize, and one stopping leaves the oth
     b.tty.unwatchResize(testing.io);
     var after: std.posix.Sigaction = undefined;
     std.posix.sigaction(.WINCH, null, &after);
-    try testing.expectEqual(before.handler.handler, after.handler.handler);
+    try expect.equal(before.handler.handler, after.handler.handler);
 }
 
 test "cancelling the task that reads stops the wait, with nothing written to wake it" {
@@ -564,14 +565,14 @@ test "cancelling the task that reads stops the wait, with nothing written to wak
 
     var task = try testing.io.concurrent(Input.next, .{ &in, testing.io });
     try std.Io.sleep(testing.io, .fromMilliseconds(20), .awake);
-    try testing.expectError(error.Canceled, task.cancel(testing.io));
+    try expect.failure(error.Canceled, task.cancel(testing.io));
 
     // The same with a lone escape held, where the wait has a timeout.
     p.send("\x1b");
     var slow = try inputOver(&p.tty, &parser, &read, 60_000);
     var held = try testing.io.concurrent(Input.next, .{ &slow, testing.io });
     try std.Io.sleep(testing.io, .fromMilliseconds(20), .awake);
-    try testing.expectError(error.Canceled, held.cancel(testing.io));
+    try expect.failure(error.Canceled, held.cancel(testing.io));
 }
 
 //=========================================================================
@@ -754,7 +755,7 @@ test "a silent deadline ends the wait at the caller's deadline, not at a fresh t
     const io = testing.io;
     const until = (Io.Timeout{ .duration = .{ .raw = .fromMilliseconds(40), .clock = .awake } }).toDeadline(io);
     const started: Io.Timestamp = .now(io, .awake);
-    try testing.expectEqual(Input.Woke.expired, try in.waitPosix(io, until));
+    try expect.equal(Input.Woke.expired, try in.waitPosix(io, until));
     const took = started.durationTo(.now(io, .awake));
     try testing.expect(took.toMilliseconds() >= 30);
     try testing.expect(took.toMilliseconds() < 5_000);

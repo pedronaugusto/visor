@@ -70,6 +70,7 @@ pub const Keys = struct {
 };
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const Harness = @import("../testing/widget_harness.zig").Harness;
 
 test "the strip sits against the right edge, a margin in, gaps undrawn" {
@@ -79,7 +80,7 @@ test "the strip sits against the right edge, a margin in, gaps undrawn" {
         .{ .key = "q", .label = "quit" },
         .{ .key = "\u{21b5}", .label = "open" },
     } };
-    try testing.expectEqual(@as(u16, 15), strip.width(.unicode));
+    try expect.equal(@as(u16, 15), strip.width(.unicode));
     try strip.draw(h.window());
     try h.expectFrame(
         \\        q quit   ↵ open
@@ -122,7 +123,7 @@ test "the strip can sit on the left or in the middle" {
 
 test "key spacing can reach the u16 edge" {
     const keys: Keys = .{ .keys = &.{.{ .key = "x", .label = "go" }}, .space = std.math.maxInt(u16), .where = .left, .margin = 0 };
-    try testing.expectEqual(std.math.maxInt(u16), keys.width(.unicode));
+    try expect.equal(std.math.maxInt(u16), keys.width(.unicode));
     var h = try Harness.init(testing.allocator, 2, 1);
     defer h.deinit();
     try keys.draw(h.window());

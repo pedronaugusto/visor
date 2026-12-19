@@ -392,6 +392,7 @@ fn aliasOffset(storage: []const u8, bytes: []const u8) ?usize {
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "a short grapheme never reaches the pool" {
     var p: Graphemes = .init(testing.allocator);
@@ -399,12 +400,12 @@ test "a short grapheme never reaches the pool" {
 
     const a = try p.intern("a");
     try testing.expect(!a.isPooled());
-    try testing.expectEqual(@as(usize, 0), p.len());
+    try expect.equal(@as(usize, 0), p.len());
     try testing.expectEqualStrings("a", try p.slice(&a));
 
     const six = try p.intern("123456");
     try testing.expect(!six.isPooled());
-    try testing.expectEqual(@as(usize, 0), p.len());
+    try expect.equal(@as(usize, 0), p.len());
 
     // Seven is one too many, and the warning sign with its presentation
     // selector -- the cluster the drift rule exists for -- is exactly six.
@@ -427,7 +428,7 @@ test "a long grapheme is pooled once however often it is written" {
         const again = try p.intern(family);
         try testing.expect(Text.eql(first, again));
     }
-    try testing.expectEqual(after, p.len());
+    try expect.equal(after, p.len());
 }
 
 test "two different long graphemes get two places" {
@@ -478,10 +479,10 @@ test "a link is interned and its parameters are part of it" {
     const c = try l.intern("https://ziglang.org", "id=1");
     const d = try l.intern("https://ziglang.org", "id=2");
 
-    try testing.expectEqual(a, b);
+    try expect.equal(a, b);
     try testing.expect(a != c);
     try testing.expect(c != d);
-    try testing.expectEqual(@as(usize, 3), l.count());
+    try expect.equal(@as(usize, 3), l.count());
     try testing.expectEqualStrings("https://ziglang.org", l.get(a).?.uri);
     try testing.expectEqualStrings("", l.get(a).?.params);
     try testing.expectEqualStrings("id=2", l.get(d).?.params);
@@ -490,9 +491,9 @@ test "a link is interned and its parameters are part of it" {
 test "an empty uri is no link at all" {
     var l: Links = .init(testing.allocator);
     defer l.deinit();
-    try testing.expectEqual(Link.none, try l.intern("", "id=1"));
-    try testing.expectEqual(@as(?Target, null), l.get(.none));
-    try testing.expectEqual(@as(usize, 0), l.count());
+    try expect.equal(Link.none, try l.intern("", "id=1"));
+    try expect.equal(@as(?Target, null), l.get(.none));
+    try expect.equal(@as(usize, 0), l.count());
 }
 
 test "interning a borrowed target survives link-pool growth" {
@@ -511,7 +512,7 @@ test "a link index from another screen reads as nothing" {
     var l: Links = .init(testing.allocator);
     defer l.deinit();
     _ = try l.intern("a://b", "");
-    try testing.expectEqual(@as(?Target, null), l.get(pooledLink(.fromRaw(9))));
+    try expect.equal(@as(?Target, null), l.get(pooledLink(.fromRaw(9))));
 }
 
 /// Tests only. Every allocation-failure check runs over it: each growth is then an
@@ -546,17 +547,17 @@ test "pool address exhaustion is rejected before allocation or mutation" {
     graphemes.bytes.items = address[0..limit];
     graphemes.bytes.capacity = limit;
     defer graphemes.bytes = .empty;
-    try testing.expectError(error.OutOfMemory, graphemes.intern("long-cluster"));
+    try expect.failure(error.OutOfMemory, graphemes.intern("long-cluster"));
     try testing.expect(!fail.has_induced_failure);
-    try testing.expectEqual(@as(usize, limit), graphemes.bytes.items.len);
-    try testing.expectEqual(@as(u32, 0), graphemes.index.count());
+    try expect.equal(@as(usize, limit), graphemes.bytes.items.len);
+    try expect.equal(@as(u32, 0), graphemes.index.count());
 
     var links: Links = .init(no_resize.allocator());
     links.bytes.items = address[0 .. limit - 1];
     links.bytes.capacity = limit - 1;
     defer links.bytes = .empty;
-    try testing.expectError(error.OutOfMemory, links.intern("uri", "id=x"));
+    try expect.failure(error.OutOfMemory, links.intern("uri", "id=x"));
     try testing.expect(!fail.has_induced_failure);
-    try testing.expectEqual(@as(usize, limit - 1), links.bytes.items.len);
-    try testing.expectEqual(@as(usize, 0), links.entries.items.len);
+    try expect.equal(@as(usize, limit - 1), links.bytes.items.len);
+    try expect.equal(@as(usize, 0), links.entries.items.len);
 }

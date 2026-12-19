@@ -88,19 +88,19 @@ pub const Scroll = struct {
     }
 };
 
-const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "at the live end the view follows the last rows" {
     const s: Scroll = .{};
     var state: Scroll.State = .{};
     const v = s.view(&state, 100, 40);
-    try testing.expectEqual(@as(usize, 60), v.start);
-    try testing.expectEqual(@as(usize, 100), v.end);
-    try testing.expectEqual(@as(usize, 60), v.above);
-    try testing.expectEqual(@as(usize, 0), v.below);
-    try testing.expectEqual(@as(usize, 60), v.most);
+    try expect.equal(@as(usize, 60), v.start);
+    try expect.equal(@as(usize, 100), v.end);
+    try expect.equal(@as(usize, 60), v.above);
+    try expect.equal(@as(usize, 0), v.below);
+    try expect.equal(@as(usize, 60), v.most);
     const more = s.view(&state, 110, 40);
-    try testing.expectEqual(@as(usize, 110), more.end);
+    try expect.equal(@as(usize, 110), more.end);
 }
 
 test "scrolled back, the rows on screen hold still while rows land, and zero lets go" {
@@ -108,53 +108,53 @@ test "scrolled back, the rows on screen hold still while rows land, and zero let
     var state: Scroll.State = .{ .offset = 5, .seen = 100 };
     // Ten rows land while five back: the same rows are on screen.
     const held = s.view(&state, 110, 10);
-    try testing.expectEqual(@as(usize, 15), state.offset);
-    try testing.expectEqual(@as(usize, 95), held.end);
-    try testing.expectEqual(@as(usize, 15), held.below);
+    try expect.equal(@as(usize, 15), state.offset);
+    try expect.equal(@as(usize, 95), held.end);
+    try expect.equal(@as(usize, 15), held.below);
     // Clamped to what there is.
     state = .{ .offset = 80, .seen = 100 };
     _ = s.view(&state, 200, 110);
-    try testing.expectEqual(@as(usize, 90), state.offset);
+    try expect.equal(@as(usize, 90), state.offset);
     // Nothing seen yet: the offset stands as given.
     state = .{ .offset = 7, .seen = 0 };
     _ = s.view(&state, 100, 20);
-    try testing.expectEqual(@as(usize, 7), state.offset);
+    try expect.equal(@as(usize, 7), state.offset);
     // At zero it follows whatever lands.
     state = .{ .offset = 0, .seen = 100 };
     const live = s.view(&state, 150, 10);
-    try testing.expectEqual(@as(usize, 0), state.offset);
-    try testing.expectEqual(@as(usize, 150), live.end);
+    try expect.equal(@as(usize, 0), state.offset);
+    try expect.equal(@as(usize, 150), live.end);
 }
 
 test "a document is held at its top and grows below" {
     const s: Scroll = .{ .anchor = .top };
     var state: Scroll.State = .{};
     const first = s.view(&state, 100, 20);
-    try testing.expectEqual(@as(usize, 0), first.start);
-    try testing.expectEqual(@as(usize, 80), first.below);
+    try expect.equal(@as(usize, 0), first.start);
+    try expect.equal(@as(usize, 80), first.below);
     state.offset += 30;
     const later = s.view(&state, 150, 20);
-    try testing.expectEqual(@as(usize, 30), later.start);
-    try testing.expectEqual(@as(usize, 50), later.end);
-    try testing.expectEqual(@as(usize, 100), later.below);
+    try expect.equal(@as(usize, 30), later.start);
+    try expect.equal(@as(usize, 50), later.end);
+    try expect.equal(@as(usize, 100), later.below);
     state.offset = 1000;
-    try testing.expectEqual(@as(usize, 130), s.view(&state, 150, 20).start);
+    try expect.equal(@as(usize, 130), s.view(&state, 150, 20).start);
 }
 
 test "fewer rows than room shows them all and cannot scroll" {
     const s: Scroll = .{};
     var state: Scroll.State = .{ .offset = 3 };
     const v = s.view(&state, 5, 20);
-    try testing.expectEqual(@as(usize, 0), v.start);
-    try testing.expectEqual(@as(usize, 5), v.end);
-    try testing.expectEqual(@as(usize, 0), state.offset);
+    try expect.equal(@as(usize, 0), v.start);
+    try expect.equal(@as(usize, 5), v.end);
+    try expect.equal(@as(usize, 0), state.offset);
     const b = Scroll.bar(v, 5);
-    try testing.expectEqual(@as(usize, 5), b.viewport);
+    try expect.equal(@as(usize, 5), b.viewport);
 }
 
 test "arriving rows clamp an offset at the usize edge" {
     var state: Scroll.State = .{ .offset = std.math.maxInt(usize), .seen = 1 };
     const view = (Scroll{}).view(&state, 3, 1);
-    try testing.expectEqual(@as(usize, 2), state.offset);
-    try testing.expectEqual(@as(usize, 0), view.start);
+    try expect.equal(@as(usize, 2), state.offset);
+    try expect.equal(@as(usize, 0), view.start);
 }

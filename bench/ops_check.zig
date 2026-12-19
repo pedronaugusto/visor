@@ -7,6 +7,7 @@
 //! decoder and must rebuild the workload's own grid.
 
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const aegis = @import("aegis");
 const terminal = @import("terminal.zig");
 const pictures = @import("pictures.zig");
@@ -442,9 +443,9 @@ test "invariant helpers: row ids, months, words" {
     const a = arena.allocator();
     var ids: std.ArrayList(usize) = .empty;
     try rowIds(a, "\u{2502}r12 x r13\u{2502} rr14 r15a", &ids);
-    try std.testing.expectEqualSlices(usize, &.{ 12, 13 }, ids.items);
-    try std.testing.expectEqual(@as(usize, 2), monthsShown("  March 2026   April 2026 May 19"));
+    try expect.equalSlices(usize, &.{ 12, 13 }, ids.items);
+    try expect.equal(@as(usize, 2), monthsShown("  March 2026   April 2026 May 19"));
     const w = try words(a, "  a b\n c ");
-    try std.testing.expectEqual(@as(usize, 3), w.len);
+    try expect.equal(@as(usize, 3), w.len);
     try std.testing.expectEqualStrings("c", w[2]);
 }

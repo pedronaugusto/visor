@@ -323,6 +323,7 @@ fn selectedStart(heights: anytype, from: usize, selected: usize, room: u16) usiz
 const Run = List.Segment;
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const Harness = @import("../testing/widget_harness.zig").Harness;
 
 const three = [_]Item{ .{ .text = "alpha" }, .{ .text = "beta" }, .{ .text = "gamma" } };
@@ -366,7 +367,7 @@ test "the selection scrolls itself into view, downward and back up" {
     var state: List.State = .{ .selected = 2 };
     const list: List = .{ .items = &three, .highlight_row = false };
     try list.draw(h.window(), &state);
-    try testing.expectEqual(@as(usize, 1), state.offset);
+    try expect.equal(@as(usize, 1), state.offset);
     try h.expectFrame(
         \\beta
         \\gamma
@@ -375,7 +376,7 @@ test "the selection scrolls itself into view, downward and back up" {
 
     state.first(three.len);
     try list.draw(h.window(), &state);
-    try testing.expectEqual(@as(usize, 0), state.offset);
+    try expect.equal(@as(usize, 0), state.offset);
     try h.expectFrame(
         \\alpha
         \\beta
@@ -388,25 +389,25 @@ test "an offset past the end is pulled back to the last full window" {
     defer h.deinit();
     var state: List.State = .{ .offset = 99 };
     try (List{ .items = &three }).draw(h.window(), &state);
-    try testing.expectEqual(@as(usize, 1), state.offset);
+    try expect.equal(@as(usize, 1), state.offset);
 }
 
 test "moving the selection stops at both ends" {
     var state: List.State = .{};
     state.next(3);
-    try testing.expectEqual(@as(?usize, 0), state.selected);
+    try expect.equal(@as(?usize, 0), state.selected);
     state.next(3);
     state.next(3);
     state.next(3);
-    try testing.expectEqual(@as(?usize, 2), state.selected);
+    try expect.equal(@as(?usize, 2), state.selected);
     state.previous(3);
     state.previous(3);
     state.previous(3);
-    try testing.expectEqual(@as(?usize, 0), state.selected);
+    try expect.equal(@as(?usize, 0), state.selected);
     state.last(3);
-    try testing.expectEqual(@as(?usize, 2), state.selected);
+    try expect.equal(@as(?usize, 2), state.selected);
     state.next(0);
-    try testing.expectEqual(@as(?usize, null), state.selected);
+    try expect.equal(@as(?usize, null), state.selected);
 }
 
 test "a list with no ground leaves the rows as they were but for what it writes" {
@@ -454,8 +455,8 @@ test "the selected row is filled to the window's edge when it is highlighted" {
         \\cd
         \\
     );
-    try testing.expectEqual(visor.Color.ansi(.blue), h.styleAt(7, 0).bg);
-    try testing.expectEqual(visor.Color.default, h.styleAt(7, 1).bg);
+    try expect.equal(visor.Color.ansi(.blue), h.styleAt(7, 0).bg);
+    try expect.equal(visor.Color.default, h.styleAt(7, 1).bg);
 }
 
 test "whatever the window and the selection, the selected item is on screen" {
@@ -532,9 +533,9 @@ test "an item's runs draw in their own styles, and the selected one in its own w
         \\
     );
     // The marker's style reaches the blank marker too; the gap is the row's.
-    try testing.expectEqual(visor.Underline.single, h.styleAt(0, 0).underline);
-    try testing.expectEqual(visor.Underline.single, h.styleAt(0, 1).underline);
-    try testing.expectEqual(visor.Underline.none, h.styleAt(1, 1).underline);
+    try expect.equal(visor.Underline.single, h.styleAt(0, 0).underline);
+    try expect.equal(visor.Underline.single, h.styleAt(0, 1).underline);
+    try expect.equal(visor.Underline.none, h.styleAt(1, 1).underline);
     try testing.expect(h.styleAt(2, 0).dim);
     try testing.expect(h.styleAt(2, 1).bold);
     try testing.expect(h.styleAt(4, 1).italic);
@@ -617,7 +618,7 @@ test "an item of two rows draws its second under its text, and the window counts
     var state: List.State = .{ .selected = 2 };
     const list: List = .{ .items = &items, .marker = "> ", .selected_style = null };
     const shown = list.visible(4, &state);
-    try testing.expectEqual(List.Visible{ .first = 1, .count = 2, .hidden = 1 }, shown);
+    try expect.equal(List.Visible{ .first = 1, .count = 2, .hidden = 1 }, shown);
     try list.draw(h.window(), &state);
     try h.expectFrame(
         \\  two
@@ -633,13 +634,13 @@ test "what is shown and how many are not, for a head that says so" {
     for (&items) |*it| it.* = .{ .text = "x" };
     const list: List = .{ .items = &items };
     var state: List.State = .{ .selected = 9 };
-    try testing.expectEqual(List.Visible{ .first = 5, .count = 5, .hidden = 7 }, list.visible(5, &state));
+    try expect.equal(List.Visible{ .first = 5, .count = 5, .hidden = 7 }, list.visible(5, &state));
     // A fresh state each frame puts the selection at the bottom of the
     // window once it passes it, and at the top of the list before that.
     var fresh: List.State = .{ .selected = 2 };
-    try testing.expectEqual(List.Visible{ .first = 0, .count = 5, .hidden = 7 }, list.visible(5, &fresh));
+    try expect.equal(List.Visible{ .first = 0, .count = 5, .hidden = 7 }, list.visible(5, &fresh));
     var none: List.State = .{};
-    try testing.expectEqual(List.Visible{ .first = 0, .count = 0, .hidden = 0 }, (List{ .items = &.{} }).visible(5, &none));
+    try expect.equal(List.Visible{ .first = 0, .count = 0, .hidden = 0 }, (List{ .items = &.{} }).visible(5, &none));
 }
 
 test "whatever the heights and the selection, the selected item is whole on screen" {
@@ -663,7 +664,7 @@ test "whatever the heights and the selection, the selected item is whole on scre
             var used: usize = 0;
             for (items[shown.first..][0..shown.count]) |it| used += it.rows();
             try testing.expect(used <= rows);
-            try testing.expectEqual(items.len - shown.count, shown.hidden);
+            try expect.equal(items.len - shown.count, shown.hidden);
         }
     }
 }
@@ -778,7 +779,7 @@ test "a row with its state at the right edge, drawn by hand and by the list, is 
 test "navigation clamps a selection at the usize edge" {
     var state: List.State = .{ .selected = std.math.maxInt(usize) };
     state.next(3);
-    try testing.expectEqual(@as(?usize, 2), state.selected);
+    try expect.equal(@as(?usize, 2), state.selected);
 }
 
 test "previous navigation clamps a list selection after its items shrink" {
@@ -786,10 +787,10 @@ test "previous navigation clamps a list selection after its items shrink" {
         var state: List.State = .{ .selected = selected, .offset = 7 };
         state.previous(3);
         const expected: usize = if (selected) |i| @min(i -| 1, 2) else 2;
-        try testing.expectEqual(@as(?usize, expected), state.selected);
+        try expect.equal(@as(?usize, expected), state.selected);
         state.previous(0);
-        try testing.expectEqual(@as(?usize, null), state.selected);
-        try testing.expectEqual(@as(usize, 0), state.offset);
+        try expect.equal(@as(?usize, null), state.selected);
+        try expect.equal(@as(usize, 0), state.offset);
     }
 }
 
@@ -798,11 +799,11 @@ test "a list with no viewport still returns a bounded visible range" {
     const list: List = .{ .items = &three };
     const shown = list.visible(0, &state);
     try testing.expect(shown.first <= three.len);
-    try testing.expectEqual(@as(usize, 0), shown.count);
-    try testing.expectEqual(three.len, shown.hidden);
+    try expect.equal(@as(usize, 0), shown.count);
+    try expect.equal(three.len, shown.hidden);
     const empty: List = .{ .items = &.{} };
-    try testing.expectEqual(@as(usize, 0), empty.visible(0, &state).first);
-    try testing.expectEqual(@as(usize, 0), state.offset);
+    try expect.equal(@as(usize, 0), empty.visible(0, &state).first);
+    try expect.equal(@as(usize, 0), state.offset);
 }
 
 test "a distant list selection reads each item height at most once" {
@@ -818,9 +819,9 @@ test "a distant list selection reads each item height at most once" {
     };
     var heights: Heights = .{};
     const first = selectedStart(&heights, 0, 1023, 7);
-    try testing.expectEqual(@as(usize, 1020), first);
+    try expect.equal(@as(usize, 1020), first);
     try testing.expect(heights.reads <= 1024);
     heights.reads = 0;
-    try testing.expectEqual(@as(usize, 1023), selectedStart(&heights, 0, 1023, 0));
+    try expect.equal(@as(usize, 1023), selectedStart(&heights, 0, 1023, 0));
     try testing.expect(heights.reads <= 1024);
 }

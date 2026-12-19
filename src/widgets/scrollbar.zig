@@ -103,6 +103,7 @@ pub const Scrollbar = struct {
 };
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const Harness = @import("../testing/widget_harness.zig").Harness;
 
 test "a scrollbar's thumb is as long as the viewport is of the content" {
@@ -160,9 +161,9 @@ test "arrows take a cell off each end of the track" {
 test "the thumb arithmetic is the same one a drag has to invert" {
     const s: Scrollbar.State = .{ .content = 100, .viewport = 10, .position = 45 };
     const t = s.thumbIn(20);
-    try testing.expectEqual(@as(u16, 2), t.len);
-    try testing.expectEqual(@as(u16, 9), t.start);
-    try testing.expectEqual(@as(u16, 18), s.thumbIn(20).start + 9);
+    try expect.equal(@as(u16, 2), t.len);
+    try expect.equal(@as(u16, 9), t.start);
+    try expect.equal(@as(u16, 18), s.thumbIn(20).start + 9);
 }
 
 test "thumb arithmetic accepts the full usize state range" {
@@ -171,8 +172,8 @@ test "thumb arithmetic accepts the full usize state range" {
         .viewport = std.math.maxInt(usize) - 1,
         .position = std.math.maxInt(usize),
     };
-    try testing.expectEqual(@as(u16, 19), almost_whole.thumbIn(20).len);
-    try testing.expectEqual(@as(u16, 1), almost_whole.thumbIn(20).start);
+    try expect.equal(@as(u16, 19), almost_whole.thumbIn(20).len);
+    try expect.equal(@as(u16, 1), almost_whole.thumbIn(20).start);
 
     const at_end: Scrollbar.State = .{
         .content = std.math.maxInt(usize),
@@ -180,8 +181,8 @@ test "thumb arithmetic accepts the full usize state range" {
         .position = std.math.maxInt(usize),
     };
     const thumb = at_end.thumbIn(std.math.maxInt(u16));
-    try testing.expectEqual(@as(u16, 1), thumb.len);
-    try testing.expectEqual(@as(u16, std.math.maxInt(u16) - 1), thumb.start);
+    try expect.equal(@as(u16, 1), thumb.len);
+    try expect.equal(@as(u16, std.math.maxInt(u16) - 1), thumb.start);
 }
 
 test "the thumb stays inside the track and reaches both ends exactly once" {
@@ -201,9 +202,9 @@ test "the thumb stays inside the track and reaches both ends exactly once" {
                     const t = s.thumbIn(len);
                     try testing.expect(t.len >= 1);
                     try testing.expect(t.start + t.len <= len);
-                    if (position == 0) try testing.expectEqual(@as(u16, 0), t.start);
+                    if (position == 0) try expect.equal(@as(u16, 0), t.start);
                     if (position >= content - viewport) {
-                        try testing.expectEqual(len, t.start + t.len);
+                        try expect.equal(len, t.start + t.len);
                     }
                 }
             }

@@ -1,6 +1,7 @@
 //! Styled items at the two edges of one row. The right side keeps its
 //! room; the left is clipped before it, with a caller-selected gap.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const visor = @import("base.zig");
 
 pub const Edges = struct {
@@ -59,6 +60,6 @@ test "edges measure wide text and an empty right consumes no gap" {
     try h.expectFrame("abcdef\n");
     h.window().clear();
     try (Edges{ .left = &.{.{ .text = "abc" }}, .right = &.{.{ .text = "界" }} }).draw(h.window());
-    try std.testing.expectEqual(@as(u16, 2), Edges.width(&.{.{ .text = "界" }}, .unicode));
+    try expect.equal(@as(u16, 2), Edges.width(&.{.{ .text = "界" }}, .unicode));
     try h.expectFrame("abc 界\n");
 }

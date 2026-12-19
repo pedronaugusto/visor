@@ -111,6 +111,7 @@ pub const Block = struct {
 };
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const Harness = @import("../testing/widget_harness.zig").Harness;
 
 test "a block draws its frame and gives back the inside" {
@@ -118,8 +119,8 @@ test "a block draws its frame and gives back the inside" {
     defer h.deinit();
 
     const inner = try (Block{ .borders = .all }).draw(h.window());
-    try testing.expectEqual(@as(u16, 8), inner.cols());
-    try testing.expectEqual(@as(u16, 2), inner.rows());
+    try expect.equal(@as(u16, 8), inner.cols());
+    try expect.equal(@as(u16, 2), inner.rows());
     _ = try inner.printSegment(.{ .text = "hello" }, .{});
 
     try h.expectFrame(
@@ -170,7 +171,7 @@ test "padding takes cells off the inside and nothing off the frame" {
     var h: Harness = try .init(testing.allocator, 9, 5);
     defer h.deinit();
     const inner = try (Block{ .borders = .all, .padding = .all(1) }).draw(h.window());
-    try testing.expectEqual(visor.Rect{ .col = 2, .row = 2, .cols = 5, .rows = 1 }, inner.rect());
+    try expect.equal(visor.Rect{ .col = 2, .row = 2, .cols = 5, .rows = 1 }, inner.rect());
     _ = try inner.printSegment(.{ .text = "abcdefgh" }, .{ .wrap = .none });
     try h.expectFrame(
         \\┌───────┐
@@ -204,7 +205,7 @@ test "a block's own style blanks what was under it" {
         \\
         \\
     );
-    try testing.expectEqual(visor.Color.ansi(.blue), h.styleAt(0, 0).bg);
+    try expect.equal(visor.Color.ansi(.blue), h.styleAt(0, 0).bg);
 }
 
 test "corners mark a frame without drawing it, and take no room from the inside" {
@@ -215,7 +216,7 @@ test "corners mark a frame without drawing it, and take no room from the inside"
         .border_style = .{ .dim = true },
         .padding = .{ .left = 2, .right = 2, .top = 1, .bottom = 1 },
     }).draw(h.window());
-    try testing.expectEqual(visor.Rect{ .col = 2, .row = 1, .cols = 4, .rows = 2 }, inner.rect());
+    try expect.equal(visor.Rect{ .col = 2, .row = 1, .cols = 4, .rows = 2 }, inner.rect());
     _ = try inner.printSegment(.{ .text = "abcd" }, .{});
     try h.expectFrame(
         \\┌

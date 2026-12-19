@@ -175,6 +175,7 @@ fn skipColumns(text: []const u8, n: u16, method: visor.Method) []const u8 {
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const Harness = @import("../testing/widget_harness.zig").Harness;
 
 test "a paragraph wraps by word and stops at the last row" {
@@ -199,7 +200,7 @@ test "a paragraph scrolls by rows and counts them" {
         .lines = &.{ .{ .text = "one" }, .{ .text = "two" }, .{ .text = "three" }, .{ .text = "four" } },
         .scroll = 2,
     };
-    try testing.expectEqual(@as(usize, 4), p.rowCount(6, h.screen.method));
+    try expect.equal(@as(usize, 4), p.rowCount(6, h.screen.method));
     try p.draw(h.window());
     try h.expectFrame(
         \\three
@@ -259,7 +260,7 @@ test "a line keeps its own style and its own link" {
         \\zig
         \\
     );
-    try testing.expectEqual(visor.Color.ansi(.red), h.styleAt(0, 0).fg);
+    try expect.equal(visor.Color.ansi(.red), h.styleAt(0, 0).fg);
     const shown = h.term.screen().readCell(0, 1).?.link;
     try testing.expect(shown != link);
     try testing.expectEqualStrings("https://ziglang.org", h.term.screen().target(shown).?.uri);
@@ -279,7 +280,7 @@ test "the rows of a long line come out in order whatever the buffer holds" {
         last_end = r.end;
         count += 1;
     }
-    try testing.expectEqual(@as(usize, 100), count);
+    try expect.equal(@as(usize, 100), count);
 }
 
 test "a wide cluster never straddles the right edge of a paragraph" {
@@ -348,12 +349,12 @@ test "paragraph rows and clipping treat CRLF as one line break" {
             count += 1;
         }
         const paragraph: Paragraph = .{ .lines = &.{.{ .text = text }}, .wrap = mode };
-        try testing.expectEqual(count, paragraph.rowCount(3, .unicode));
+        try expect.equal(count, paragraph.rowCount(3, .unicode));
         var h = try Harness.init(testing.allocator, 3, @intCast(count));
         defer h.deinit();
         try paragraph.draw(h.window());
         if (mode == .none) {
-            try testing.expectEqual(@as(usize, 4), count);
+            try expect.equal(@as(usize, 4), count);
             try h.expectFrame("lon\nb\n\nc\n");
         } else {
             try testing.expectEqualStrings("c", h.screen.textAt(0, @intCast(count - 1)));
@@ -373,9 +374,9 @@ test "indentation wider than the window is a row of the spaces that fit" {
 
     var narrow: Paragraph.Rows = .init("   indented words", 1, .word, .unicode);
     const first = narrow.next().?;
-    try testing.expectEqual(@as(usize, 0), first.start);
-    try testing.expectEqual(@as(usize, 1), first.end);
-    try testing.expectEqual(@as(usize, 3), narrow.next().?.start);
+    try expect.equal(@as(usize, 0), first.start);
+    try expect.equal(@as(usize, 1), first.end);
+    try expect.equal(@as(usize, 3), narrow.next().?.start);
 }
 
 test "leading spaces of any length wrap into ordered rows at every width" {
@@ -404,7 +405,7 @@ test "leading spaces of any length wrap into ordered rows at every width" {
                             for (text[last_end..r.start]) |c| try testing.expect(c == ' ' or c == '\n');
                         }
                         const slice = text[r.start..r.end];
-                        try testing.expectEqual(visor.width(slice, .unicode), r.columns);
+                        try expect.equal(visor.width(slice, .unicode), r.columns);
                         // Only a lone cluster wider than the row overflows it.
                         if (r.columns > cols) {
                             var clusters: visor.Graphemes = .init(slice);
@@ -418,7 +419,7 @@ test "leading spaces of any length wrap into ordered rows at every width" {
                         for (text[last_end..]) |c| try testing.expect(c == ' ' or c == '\n');
                     }
                     try testing.expect(count >= 1);
-                    try testing.expectEqual(count, (Paragraph{ .lines = &.{.{ .text = text }}, .wrap = mode }).rowCount(cols, .unicode));
+                    try expect.equal(count, (Paragraph{ .lines = &.{.{ .text = text }}, .wrap = mode }).rowCount(cols, .unicode));
                 }
             }
         }

@@ -17,6 +17,7 @@ const shakedown = @import("shakedown");
 const gen = shakedown.gen;
 const Source = shakedown.Source;
 const t = std.testing;
+const expect = @import("shakedown").expect;
 
 const Document = widgets.Markdown.Document;
 
@@ -386,7 +387,7 @@ test "a table draws its columns side by side, the header ruled off, each cell al
         \\
         \\
     );
-    try t.expectEqual(@as(usize, 4), m.rowCount(24, .unicode));
+    try expect.equal(@as(usize, 4), m.rowCount(24, .unicode));
     try t.expect(h.styleAt(0, 0).bold);
     try t.expect(!h.styleAt(0, 2).bold);
     try t.expect(h.styleAt(6, 0).dim);
@@ -417,7 +418,7 @@ test "a table too wide for the window shares the room out and wraps its cells" {
         \\
         \\
     );
-    try t.expectEqual(@as(usize, 7), md(&doc).rowCount(18, .unicode));
+    try expect.equal(@as(usize, 7), md(&doc).rowCount(18, .unicode));
 }
 
 test "a task list draws its marks and hangs wrapped text under the item's text" {
@@ -438,9 +439,9 @@ test "a task list draws its marks and hangs wrapped text under the item's text" 
     );
     try t.expect(h.styleAt(2, 2).dim);
     try t.expect(!h.styleAt(2, 0).dim);
-    try t.expectEqual(@as(?bool, false), doc.blocks()[0].task);
-    try t.expectEqual(@as(?bool, true), doc.blocks()[2].task);
-    try t.expectEqual(@as(?bool, null), doc.blocks()[3].task);
+    try expect.equal(@as(?bool, false), doc.blocks()[0].task);
+    try expect.equal(@as(?bool, true), doc.blocks()[2].task);
+    try expect.equal(@as(?bool, null), doc.blocks()[3].task);
     try t.expectEqualStrings("[y] not a task", doc.text()[doc.blocks()[3].start..doc.blocks()[3].end]);
 }
 
@@ -465,15 +466,15 @@ test "a table in a quote, with inline styles and a link in its cells, and the ro
 
     var rows = widgets.Markdown.Rows.init(&doc, 14, .unicode);
     const header = rows.next().?;
-    try t.expectEqual(widgets.Markdown.TableLine{ .row = 0, .line = 0 }, header.table.?);
+    try expect.equal(widgets.Markdown.TableLine{ .row = 0, .line = 0 }, header.table.?);
     try t.expect(header.first);
-    try t.expectEqualSlices(u16, &.{ 1, 1 }, rows.columns());
+    try expect.equalSlices(u16, &.{ 1, 1 }, rows.columns());
     try t.expect(rows.next().?.table.?.rule);
     const body = rows.next().?;
-    try t.expectEqual(@as(usize, 1), body.table.?.row);
-    try t.expectEqualSlices(u16, &.{ 1, 1 }, rows.columns());
-    try t.expectEqual(@as(?widgets.Markdown.TableLine, null), rows.next().?.table);
-    try t.expectEqual(@as(usize, 0), rows.columns().len);
+    try expect.equal(@as(usize, 1), body.table.?.row);
+    try expect.equalSlices(u16, &.{ 1, 1 }, rows.columns());
+    try expect.equal(@as(?widgets.Markdown.TableLine, null), rows.next().?.table);
+    try expect.equal(@as(usize, 0), rows.columns().len);
 }
 
 test "two tables one after the other are measured each on its own" {
@@ -538,7 +539,7 @@ fn readerHolds(gpa: std.mem.Allocator, src: *Source) !void {
             try t.expect(rows.columns().len <= widgets.Markdown.table_columns);
         }
     }
-    try t.expectEqual(count, n);
+    try expect.equal(count, n);
     if (cols == 0) return;
     var h = try Harness.init(gpa, cols, @intCast(@min(count, 40) + 1));
     defer h.deinit();
@@ -579,7 +580,7 @@ test "an escaped pipe in a cell is a pipe in its code, its link target and its t
             n += 1;
         }
     }
-    try t.expectEqual(@as(usize, 2), n);
+    try expect.equal(@as(usize, 2), n);
     try t.expectEqualStrings("https://e/a|b", uris[0]);
     try t.expectEqualStrings("https://e/c|d", uris[1]);
     // Outside a table a code span keeps its backslash.

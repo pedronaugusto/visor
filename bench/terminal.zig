@@ -7,6 +7,7 @@
 //! replayed and each cell compared with the generated intent.
 
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const unicode = @import("unicode.zig");
 const Allocator = std.mem.Allocator;
 const json = std.json;
@@ -526,10 +527,10 @@ test "text, wide glyphs, marks and wrap" {
     try std.testing.expectEqualStrings("ab\u{6f22}\ne\u{301}xy", try t.text(a));
     try std.testing.expectEqualStrings("", t.grid[3].text);
     try t.feed("\x1b[1;1H\x1b[38:2::1:2:3;1mZ\x1b[0m");
-    try std.testing.expectEqual(Rgb{ 1, 2, 3 }, t.grid[0].fg.?);
+    try expect.equal(Rgb{ 1, 2, 3 }, t.grid[0].fg.?);
     try std.testing.expect(t.grid[0].bold);
-    try std.testing.expectError(error.Unrecognized, t.feed("\x07"));
-    try std.testing.expectError(error.Unrecognized, t.feed("\x1b[5n"));
+    try expect.failure(error.Unrecognized, t.feed("\x07"));
+    try expect.failure(error.Unrecognized, t.feed("\x1b[5n"));
 }
 
 test "scroll regions and erase" {
@@ -556,7 +557,7 @@ test "links and kitty placement" {
     try t.feed("\x1b]8;;https://x\x1b\\ab\x1b]8;;\x07c");
     try std.testing.expectEqualStrings("https://x", t.grid[0].link.?);
     try std.testing.expect(t.grid[2].link == null);
-    try std.testing.expectEqual(@as(usize, 1), t.links.count());
+    try expect.equal(@as(usize, 1), t.links.count());
 
     var pixels: [1024]u8 = undefined;
     for (0..256) |k| pixels[k * 4 ..][0..4].* = upload_pixel;
@@ -564,8 +565,8 @@ test "links and kitty placement" {
     const b64 = std.base64.standard.Encoder.encode(&encoded, &pixels);
     try t.feed(try a.print("\x1b_Ga=t,i=7,f=32,s=16,v=16;{s}\x1b\\", .{b64}));
     try t.feed("\x1b[1;2H\x1b_Ga=p,i=7,c=2,r=2,C=1\x1b\\");
-    try std.testing.expectEqual(Placement{ .x = 1, .y = 0, .cols = 2, .rows = 2 }, t.placements.get(.{ .image = 7, .placement = 1 }).?);
-    try std.testing.expectError(error.Mismatch, t.feed("\x1b_Ga=p,i=8,C=1\x1b\\"));
+    try expect.equal(Placement{ .x = 1, .y = 0, .cols = 2, .rows = 2 }, t.placements.get(.{ .image = 7, .placement = 1 }).?);
+    try expect.failure(error.Mismatch, t.feed("\x1b_Ga=p,i=8,C=1\x1b\\"));
 }
 
 test "grid JSON matches Python's json.dumps" {

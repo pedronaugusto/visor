@@ -415,6 +415,7 @@ pub const Tree = struct {
 };
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const Harness = @import("../testing/widget_harness.zig").Harness;
 const shakedown = @import("shakedown");
 const gen = shakedown.gen;
@@ -467,10 +468,10 @@ test "a closed node hides what is under it, and the program's flag is all that s
         \\README.md
         \\
     );
-    try testing.expectEqual(@as(usize, 4), tree.rowCount());
+    try expect.equal(@as(usize, 4), tree.rowCount());
     // A closed node may leave its children out entirely.
     const shallow = [_]Tree.Node{ .{ .text = "a", .open = false }, .{ .text = "b" } };
-    try testing.expectEqual(@as(usize, 2), (Tree{ .nodes = &shallow }).rowCount());
+    try expect.equal(@as(usize, 2), (Tree{ .nodes = &shallow }).rowCount());
 }
 
 test "without guides a level is indented, and the selection is marked and filled" {
@@ -507,46 +508,46 @@ test "moving the selection walks the rows shown, into and out of open nodes" {
         state.next(tree);
         s.* = state.selected.?;
     }
-    try testing.expectEqualSlices(usize, &.{ 0, 1, 2, 3, 4, 5 }, &seen);
+    try expect.equalSlices(usize, &.{ 0, 1, 2, 3, 4, 5 }, &seen);
     for (0..6) |k| {
-        try testing.expectEqual(5 - k, state.selected.?);
+        try expect.equal(5 - k, state.selected.?);
         state.previous(tree);
     }
-    try testing.expectEqual(@as(?usize, 0), state.selected);
+    try expect.equal(@as(?usize, 0), state.selected);
 
     // Closed, the nodes under it are stepped over both ways.
     nodes[1].open = false;
     state.select(1);
     state.next(tree);
-    try testing.expectEqual(@as(?usize, 4), state.selected);
+    try expect.equal(@as(?usize, 4), state.selected);
     state.previous(tree);
-    try testing.expectEqual(@as(?usize, 1), state.selected);
+    try expect.equal(@as(?usize, 1), state.selected);
     nodes[0].open = false;
     state.select(0);
     state.next(tree);
-    try testing.expectEqual(@as(?usize, 5), state.selected);
+    try expect.equal(@as(?usize, 5), state.selected);
     state.previous(tree);
-    try testing.expectEqual(@as(?usize, 0), state.selected);
+    try expect.equal(@as(?usize, 0), state.selected);
 
     // Up to the parent, down to the first child, and the ends.
     nodes[0].open = true;
     nodes[1].open = true;
     state.select(3);
     state.parent(tree);
-    try testing.expectEqual(@as(?usize, 1), state.selected);
+    try expect.equal(@as(?usize, 1), state.selected);
     state.parent(tree);
-    try testing.expectEqual(@as(?usize, 0), state.selected);
+    try expect.equal(@as(?usize, 0), state.selected);
     state.parent(tree);
-    try testing.expectEqual(@as(?usize, 0), state.selected);
+    try expect.equal(@as(?usize, 0), state.selected);
     state.child(tree);
-    try testing.expectEqual(@as(?usize, 1), state.selected);
+    try expect.equal(@as(?usize, 1), state.selected);
     state.last(tree);
-    try testing.expectEqual(@as(?usize, 5), state.selected);
+    try expect.equal(@as(?usize, 5), state.selected);
     state.first(tree);
-    try testing.expectEqual(@as(?usize, 0), state.selected);
+    try expect.equal(@as(?usize, 0), state.selected);
     // An empty tree selects nothing.
     state.next(.{ .nodes = &.{} });
-    try testing.expectEqual(@as(?usize, null), state.selected);
+    try expect.equal(@as(?usize, null), state.selected);
 }
 
 test "a selection inside a node that closed goes up to the node shown in its place" {
@@ -556,7 +557,7 @@ test "a selection inside a node that closed goes up to the node shown in its pla
     defer h.deinit();
     var state: Tree.State = .{ .selected = 3 };
     try (Tree{ .nodes = &nodes }).draw(h.window(), &state);
-    try testing.expectEqual(@as(?usize, 0), state.selected);
+    try expect.equal(@as(?usize, 0), state.selected);
     try h.expectFrame(
         \\▸ src
         \\  README.md
@@ -570,23 +571,23 @@ test "the selection scrolls itself into view, and a click finds its node" {
     var state: Tree.State = .{ .selected = 4 };
     const tree: Tree = .{ .nodes = &files, .selected_style = null };
     try tree.draw(h.window(), &state);
-    try testing.expectEqual(@as(usize, 3), state.offset);
+    try expect.equal(@as(usize, 3), state.offset);
     try h.expectFrame(
         \\│  └─   tree.zig
         \\└─   visor.zig
         \\
     );
-    try testing.expectEqual(@as(?usize, 3), tree.nodeAt(state, 0));
-    try testing.expectEqual(@as(?usize, 4), tree.nodeAt(state, 1));
+    try expect.equal(@as(?usize, 3), tree.nodeAt(state, 0));
+    try expect.equal(@as(?usize, 4), tree.nodeAt(state, 1));
     state.first(tree);
     try tree.draw(h.window(), &state);
-    try testing.expectEqual(@as(usize, 0), state.offset);
+    try expect.equal(@as(usize, 0), state.offset);
     state.offset = 99;
     state.selected = null;
     const shown = tree.visible(2, &state);
-    try testing.expectEqual(@as(usize, 4), state.offset);
-    try testing.expectEqual(@as(?usize, 4), shown.first);
-    try testing.expectEqual(@as(usize, 6), shown.total);
+    try expect.equal(@as(usize, 4), state.offset);
+    try expect.equal(@as(?usize, 4), shown.first);
+    try expect.equal(@as(usize, 6), shown.total);
 }
 
 test "runs, an aside and a cut with an ellipsis draw as a list item draws them" {
@@ -630,18 +631,18 @@ fn treeHolds(gpa: std.mem.Allocator, src: *Source) !void {
         while (p) |at| : (p = tree.parentOf(at)) {
             if (nodes[at].open != true) open = false;
         }
-        try testing.expectEqual(open, tree.isShown(i));
+        try expect.equal(open, tree.isShown(i));
         if (open) {
             shown[count] = i;
             count += 1;
         }
     }
-    try testing.expectEqual(count, tree.rowCount());
+    try expect.equal(count, tree.rowCount());
     for (shown[0..count], 0..) |node, row| {
-        try testing.expectEqual(row, tree.rowOf(node));
-        try testing.expectEqual(@as(?usize, node), tree.nodeOnRow(row));
-        try testing.expectEqual(if (row + 1 < count) shown[row + 1] else null, tree.nextShown(node));
-        try testing.expectEqual(if (row > 0) shown[row - 1] else null, tree.previousShown(node));
+        try expect.equal(row, tree.rowOf(node));
+        try expect.equal(@as(?usize, node), tree.nodeOnRow(row));
+        try expect.equal(if (row + 1 < count) shown[row + 1] else null, tree.nextShown(node));
+        try expect.equal(if (row > 0) shown[row - 1] else null, tree.previousShown(node));
     }
 
     // Drawn with any selection and offset, the selection is a shown node on
@@ -655,7 +656,7 @@ fn treeHolds(gpa: std.mem.Allocator, src: *Source) !void {
     try tree.draw(h.window(), &state);
     if (state.selected) |sel| {
         try testing.expect(tree.isShown(sel));
-        try testing.expectEqual(tree.shownAncestor(was.?), sel);
+        try expect.equal(tree.shownAncestor(was.?), sel);
         const row = tree.rowOf(sel);
         try testing.expect(row >= state.offset and row < state.offset + rows);
     }

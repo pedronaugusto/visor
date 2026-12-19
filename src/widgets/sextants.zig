@@ -111,6 +111,7 @@ pub const Sextants = struct {
 };
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const Harness = @import("../testing/widget_harness.zig").Harness;
 
 test "the three patterns with older glyphs, and the order of the rest" {
@@ -120,8 +121,8 @@ test "the three patterns with older glyphs, and the order of the rest" {
     try testing.expectEqualStrings("\u{2590}", sextant(42));
     try testing.expectEqualStrings("\u{2588}", sextant(63));
     try testing.expectEqualStrings("\u{1FB3B}", sextant(62));
-    for (0..64) |m| try testing.expectEqual(@as(?u6, @intCast(m)), maskOf(sextant(@intCast(m))));
-    try testing.expectEqual(@as(?u6, null), maskOf("x"));
+    for (0..64) |m| try expect.equal(@as(?u6, @intCast(m)), maskOf(sextant(@intCast(m))));
+    try expect.equal(@as(?u6, null), maskOf("x"));
 }
 
 test "a cell is the pattern of its lit pixels, in the brightest of their colours" {
@@ -140,7 +141,7 @@ test "a cell is the pattern of its lit pixels, in the brightest of their colours
     );
     const style = h.styleAt(0, 0);
     try testing.expect(style.bold);
-    try testing.expectEqual(visor.Color.rgb(0, 200, 50), style.fg);
+    try expect.equal(visor.Color.rgb(0, 200, 50), style.fg);
 }
 
 test "a picture smaller than the window leaves the rest alone" {
@@ -173,5 +174,5 @@ test "sextant brightness and foreground include pixel coverage" {
     };
     try (Sextants{ .pixels = &pixels, .width = 2, .height = 3, .threshold = 40 }).draw(h.window());
     try h.expectFrame("🬁\n");
-    try testing.expectEqual(visor.Color.rgb(50, 0, 0), h.styleAt(0, 0).fg);
+    try expect.equal(visor.Color.rgb(50, 0, 0), h.styleAt(0, 0).fg);
 }

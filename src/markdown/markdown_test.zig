@@ -4,6 +4,7 @@ const widgets = @import("markdown.zig");
 const visor = @import("visor");
 const Harness = @import("harness.zig").Harness;
 const t = std.testing;
+const expect = @import("shakedown").expect;
 
 test "markdown wrapping keeps nested quote bars and list hanging indents" {
     if (comptime !@hasDecl(widgets, "Markdown")) return t.expect(false);
@@ -14,7 +15,7 @@ test "markdown wrapping keeps nested quote bars and list hanging indents" {
     defer h.deinit();
     try md.draw(h.window());
     try h.expectFrame("│ one two\n│ three\n│ │ four\n│ │ five six\n\n- alpha beta\n  gamma\n  continuati\n  on\n  - nested\n");
-    try t.expectEqual(@as(usize, 11), md.rowCount(12, .unicode));
+    try expect.equal(@as(usize, 11), md.rowCount(12, .unicode));
     h.screen.clear();
     try (widgets.Markdown{ .document = &doc, .theme = .{}, .scroll = 9 }).draw(h.window());
     try t.expectEqualStrings("  - nested", std.mem.trimEnd(u8, (try h.frame())[0..12], " "));
@@ -29,7 +30,7 @@ test "markdown fences and indented code stay verbatim and never wrap" {
     const md: widgets.Markdown = .{ .document = &doc, .theme = .{ .code = .{ .dim = true } } };
     try md.draw(h.window());
     try h.expectFrame("> **literal*\n```\nx  y\n│ > prompt\nafter\n");
-    try t.expectEqual(@as(usize, 5), md.rowCount(12, .unicode));
+    try expect.equal(@as(usize, 5), md.rowCount(12, .unicode));
     try t.expect(h.styleAt(0, 0).dim);
 }
 
@@ -57,7 +58,7 @@ test "markdown edges handle empty widths literal delimiters and unsafe targets" 
     var doc = try widgets.Markdown.Document.init(t.allocator, "> > > 中\n[ok](https://x/\x1b)\n*open `span\n\\*escaped\\*\n````\n~~~\n");
     defer doc.deinit();
     const md: widgets.Markdown = .{ .document = &doc, .theme = .{} };
-    try t.expectEqual(@as(usize, 0), md.rowCount(0, .unicode));
+    try expect.equal(@as(usize, 0), md.rowCount(0, .unicode));
     var h = try Harness.init(t.allocator, 1, 8);
     defer h.deinit();
     try md.draw(h.window());
@@ -65,11 +66,11 @@ test "markdown edges handle empty widths literal delimiters and unsafe targets" 
     try t.expectEqualStrings("│", h.screen.textAt(0, 0));
     for (0..h.screen.dimensions().rows) |row| {
         const cells = h.screen.rowAt(@intCast(row));
-        for (0..cells.len()) |col| try t.expectEqual(visor.Link.none, cells.get(col).?.link);
+        for (0..cells.len()) |col| try expect.equal(visor.Link.none, cells.get(col).?.link);
     }
     var empty = try widgets.Markdown.Document.init(t.allocator, "");
     defer empty.deinit();
-    try t.expectEqual(@as(usize, 0), (widgets.Markdown{ .document = &empty, .theme = .{} }).rowCount(10, .unicode));
+    try expect.equal(@as(usize, 0), (widgets.Markdown{ .document = &empty, .theme = .{} }).rowCount(10, .unicode));
 }
 
 test "markdown owns its input and releases every failed parse allocation" {
@@ -112,7 +113,7 @@ test "markdown code scrolling tabs and clipped windows agree with row counts" {
     const md: widgets.Markdown = .{ .document = &doc, .theme = .{}, .scroll_columns = 5 };
     try md.draw(h.window().child(.{ .col = 1, .cols = 6 }));
     try h.expectFrame(" x\n\n │ │ │\n 1. 中\n    中\n");
-    try t.expectEqual(@as(usize, 7), md.rowCount(6, .unicode));
+    try expect.equal(@as(usize, 7), md.rowCount(6, .unicode));
 }
 
 test "markdown document exposes only borrowed const parsing ranges" {
@@ -123,7 +124,7 @@ test "markdown document exposes only borrowed const parsing ranges" {
     const text: []const u8 = doc.text();
     try t.expectEqualStrings("**label** [link](https://x)", source);
     try t.expectEqualStrings("label link", text);
-    try t.expectEqual(@as(usize, 1), doc.blocks().len);
+    try expect.equal(@as(usize, 1), doc.blocks().len);
     for (doc.spans()) |span| try t.expect(span.end <= text.len);
 }
 
@@ -141,11 +142,11 @@ test "markdown borrowed rows match drawing and preserve block structure" {
             var count: usize = 0;
             while (rows.next()) |row| : (count += 1) {
                 try t.expectEqualStrings(doc.text()[row.start..row.end], row.text);
-                try t.expectEqual(@intFromPtr(doc.text().ptr) + row.start, @intFromPtr(row.text.ptr)); // safe: addresses are compared, never dereferenced, to show the row borrows the document text
-                try t.expectEqualDeep(doc.blocks()[row.block_index], row.block);
+                try expect.equal(@intFromPtr(doc.text().ptr) + row.start, @intFromPtr(row.text.ptr)); // safe: addresses are compared, never dereferenced, to show the row borrows the document text
+                try expect.equalDeep(doc.blocks()[row.block_index], row.block);
                 if (row.block.fence) |f| {
-                    try t.expectEqual(@as(u8, '~'), f.char);
-                    try t.expectEqual(@as(usize, 3), f.count);
+                    try expect.equal(@as(u8, '~'), f.char);
+                    try expect.equal(@as(usize, 3), f.count);
                     try t.expectEqualStrings("zig", f.info);
                 }
                 var one = try Harness.init(t.allocator, cols, 1);
@@ -174,10 +175,10 @@ test "markdown borrowed rows match drawing and preserve block structure" {
                         x += width;
                     }
                 }
-                for (0..cols) |x| try t.expectEqualDeep(whole.screen.readCell(@intCast(x), @intCast(count)), one.screen.readCell(@intCast(x), 0));
+                for (0..cols) |x| try expect.equalDeep(whole.screen.readCell(@intCast(x), @intCast(count)), one.screen.readCell(@intCast(x), 0));
             }
-            try t.expectEqual(md.rowCount(cols, method), count);
-            try t.expectEqual(null, rows.next());
+            try expect.equal(md.rowCount(cols, method), count);
+            try expect.equal(null, rows.next());
         }
     }
 }
@@ -232,7 +233,7 @@ test "quoted lines say which line opens and which closes, and the fence's info" 
     const open = lines.next().?;
     try t.expect(open.opens and !open.closes);
     try t.expectEqualStrings("zig", open.fence.?.info);
-    try t.expectEqual(@as(u8, '~'), open.fence.?.char);
+    try expect.equal(@as(u8, '~'), open.fence.?.char);
     const inside = lines.next().?;
     try t.expect(inside.code and !inside.opens and !inside.closes);
     try t.expectEqualStrings("x", inside.text);
@@ -252,12 +253,12 @@ test "a document's fenced blocks are the ones quoted lines find" {
         if (!line.code or line.opens or line.closes) continue;
         while (doc.blocks()[at].fence == null) at += 1;
         const block = doc.blocks()[at];
-        try t.expectEqual(line.depth, block.depth);
+        try expect.equal(line.depth, block.depth);
         try t.expectEqualStrings(line.body, doc.text()[block.start..block.end]);
         at += 1;
         matched += 1;
     }
-    try t.expectEqual(@as(usize, 3), matched);
+    try expect.equal(@as(usize, 3), matched);
     for (doc.blocks()[at..]) |block| try t.expect(block.fence == null);
 }
 
@@ -277,7 +278,7 @@ test "markdown reads GitHub Flavored Markdown: strikethrough struck, breaks, set
     try t.expectEqualStrings("https://e.org/r", screen.target(screen.readCell(4, 2).?.link).?.uri);
     try t.expectEqualStrings("http://www.x.org", screen.target(screen.readCell(6, 2).?.link).?.uri);
     try t.expectEqualStrings("p.png", screen.target(screen.readCell(16, 2).?.link).?.uri);
-    try t.expectEqual(@as(u3, 1), doc.blocks()[0].heading);
+    try expect.equal(@as(u3, 1), doc.blocks()[0].heading);
 }
 
 test "markdown items nest by their parents' markers and an empty item is its marker" {

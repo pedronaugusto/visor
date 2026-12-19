@@ -473,10 +473,11 @@ comptime {
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "a cell is forty-eight bytes with no padding in it" {
-    try testing.expectEqual(@as(usize, 48), @sizeOf(Cell));
-    try testing.expectEqual(@as(usize, 48), fieldBytes(Cell));
+    try expect.equal(@as(usize, 48), @sizeOf(Cell));
+    try expect.equal(@as(usize, 48), fieldBytes(Cell));
 }
 
 test "two cells built the same way are the same memory" {
@@ -488,7 +489,7 @@ test "two cells built the same way are the same memory" {
         .text = .inlined("x"),
         .style = .{ .fg = .ansi(.red), .bold = true },
     });
-    try testing.expectEqualSlices(u8, std.mem.asBytes(&a), std.mem.asBytes(&b));
+    try expect.equalSlices(u8, std.mem.asBytes(&a), std.mem.asBytes(&b));
     try testing.expect(a.eql(b));
 }
 
@@ -504,9 +505,9 @@ test "a style survives the trip through the cell's own form" {
     };
     for (cases) |style| {
         var c: Cell = .blank(style);
-        try testing.expectEqual(style, c.style);
+        try expect.equal(style, c.style);
         c.setStyle(style);
-        try testing.expectEqual(style, c.style);
+        try expect.equal(style, c.style);
     }
 }
 
@@ -522,7 +523,7 @@ test "colours that differ only by their form are different cells" {
 test "inline text is portable and canonical" {
     const short: Cell.Text = .inlined("é");
     try testing.expect(!short.isPooled());
-    try testing.expectEqual(ByteLength.fromRaw(2), short.length());
+    try expect.equal(ByteLength.fromRaw(2), short.length());
     try testing.expectEqualStrings("é", short.inlineSlice().?);
     try testing.expect(Cell.Text.eql(.inlined("a"), .inlined("a")));
     try testing.expect(!Cell.Text.eql(.inlined("a"), .inlined("b")));
@@ -536,14 +537,14 @@ test "one printable ascii byte is the fast path and nothing else is" {
 
 test "a link is an index and none is the zero value" {
     const c: Cell = .{};
-    try testing.expectEqual(Link.none, c.link);
-    try testing.expectEqual(@as(?LinkIndex, null), Link.none.index());
+    try expect.equal(Link.none, c.link);
+    try expect.equal(@as(?LinkIndex, null), Link.none.index());
 }
 
 test "a blank is a space in the style it was given" {
     const c: Cell = .blank(.{ .bg = .ansi(.blue) });
     try testing.expectEqualStrings(" ", c.text.inlineSlice().?);
-    try testing.expectEqual(@as(u4, 1), c.width());
+    try expect.equal(@as(u4, 1), c.width());
     try testing.expect(!c.isTail());
     try testing.expect(c.isHead());
     try testing.expect(c.eql(.blank(.{ .bg = .ansi(.blue) })));
@@ -551,15 +552,15 @@ test "a blank is a space in the style it was given" {
 }
 
 test "width comes from the kind and needs no field of its own" {
-    try testing.expectEqual(@as(u4, 1), (Cell{ .shape = .{ .kind = .narrow } }).width());
-    try testing.expectEqual(@as(u4, 2), (Cell{ .shape = .{ .kind = .wide } }).width());
-    try testing.expectEqual(@as(u4, 2), (Cell{ .shape = .{ .kind = .spacer_tail } }).width());
-    try testing.expectEqual(@as(u4, 1), (Cell{ .shape = .{ .kind = .spacer_head } }).width());
+    try expect.equal(@as(u4, 1), (Cell{ .shape = .{ .kind = .narrow } }).width());
+    try expect.equal(@as(u4, 2), (Cell{ .shape = .{ .kind = .wide } }).width());
+    try expect.equal(@as(u4, 2), (Cell{ .shape = .{ .kind = .spacer_tail } }).width());
+    try expect.equal(@as(u4, 1), (Cell{ .shape = .{ .kind = .spacer_head } }).width());
     // A scale multiplies the columns and is the rows.
     const big: Cell = .{ .shape = .{ .kind = .wide, .scale = 3 } };
-    try testing.expectEqual(@as(u4, 6), big.width());
-    try testing.expectEqual(@as(u3, 3), big.rows());
-    try testing.expectEqual(@as(u2, 2), big.glyphWidth());
+    try expect.equal(@as(u4, 6), big.width());
+    try expect.equal(@as(u3, 3), big.rows());
+    try expect.equal(@as(u2, 2), big.glyphWidth());
     try testing.expect(big.isScaled());
     try testing.expect(!(Cell{ .shape = .{ .scale = 1 } }).isScaled());
 }
@@ -617,5 +618,5 @@ test "pool scalar domains preserve layout and reject mixed meanings" {
         if (@sizeOf(LinkIndex) != @sizeOf(u16) or @alignOf(LinkIndex) != @alignOf(u16)) @compileError("index layout changed");
         if (@sizeOf(ByteLength) != @sizeOf(u16) or @alignOf(ByteLength) != @alignOf(u16)) @compileError("byte length layout changed");
     }
-    try testing.expectEqual(ByteLength.fromRaw(6), TextType(false).inlined("123456").length());
+    try expect.equal(ByteLength.fromRaw(6), TextType(false).inlined("123456").length());
 }

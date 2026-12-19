@@ -11,6 +11,7 @@
 const std = @import("std");
 const visor = @import("visor");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 /// A screen, the renderer, and the terminal a frame is read back through.
 pub const Harness = struct {
@@ -77,7 +78,7 @@ pub const Harness = struct {
 
         h.out.clearRetainingCapacity();
         const again = try h.renderer.draw(&h.out.writer, &h.screen, null, h.caps);
-        try testing.expectEqual(@as(usize, 0), again.bytes);
+        try expect.equal(@as(usize, 0), again.bytes);
 
         h.text.clearRetainingCapacity();
         try visor.dumpScreen(h.term.screen(), &h.text.writer, .{});

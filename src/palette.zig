@@ -134,26 +134,27 @@ pub const Palette = struct {
 };
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "a mix is the step between two colours, rounded and clamped" {
     const black: Rgb = .{ .r = 0, .g = 0, .b = 0 };
     const white: Rgb = .{ .r = 255, .g = 255, .b = 255 };
-    try testing.expectEqual(black, mix(black, white, 0));
-    try testing.expectEqual(white, mix(black, white, 1));
-    try testing.expectEqual(Rgb{ .r = 128, .g = 128, .b = 128 }, mix(black, white, 0.5));
-    try testing.expectEqual(white, mix(black, white, 7));
-    try testing.expectEqual(black, mix(black, white, -1));
+    try expect.equal(black, mix(black, white, 0));
+    try expect.equal(white, mix(black, white, 1));
+    try expect.equal(Rgb{ .r = 128, .g = 128, .b = 128 }, mix(black, white, 0.5));
+    try expect.equal(white, mix(black, white, 7));
+    try expect.equal(black, mix(black, white, -1));
     // The arithmetic a program tints with: 44 per cent of the way from the
     // background to the foreground.
     const bg: Rgb = .{ .r = 0x1e, .g = 0x1e, .b = 0x2e };
     const fg: Rgb = .{ .r = 0xcd, .g = 0xd6, .b = 0xf4 };
-    try testing.expectEqual(Rgb{ .r = 0x6b, .g = 0x6f, .b = 0x85 }, mix(bg, fg, 0.44));
+    try expect.equal(Rgb{ .r = 0x6b, .g = 0x6f, .b = 0x85 }, mix(bg, fg, 0.44));
 }
 
 test "the terminal's answers fold in, and a colour resolves to what it looks like" {
     var p: Palette = .{};
     try testing.expect(!p.known());
-    try testing.expectEqual(@as(?Rgb, null), p.resolve(.default, .fg));
+    try expect.equal(@as(?Rgb, null), p.resolve(.default, .fg));
 
     try testing.expect(p.update(answer("\x1b]10;rgb:cdcd/d6d6/f4f4\x1b\\")));
     try testing.expect(p.update(answer("\x1b]11;rgb:1e1e/1e1e/2e2e\x07")));
@@ -163,31 +164,31 @@ test "the terminal's answers fold in, and a colour resolves to what it looks lik
     try testing.expect(!p.update(.{ .key = .{ .key = .escape } }));
     try testing.expect(p.known());
 
-    try testing.expectEqual(Rgb{ .r = 0xcd, .g = 0xd6, .b = 0xf4 }, p.resolve(.default, .fg).?);
-    try testing.expectEqual(Rgb{ .r = 0x1e, .g = 0x1e, .b = 0x2e }, p.resolve(.default, .bg).?);
-    try testing.expectEqual(Rgb{ .r = 0xf3, .g = 0x8b, .b = 0xa8 }, p.resolve(.ansi(.red), .fg).?);
-    try testing.expectEqual(Rgb{ .r = 0xf3, .g = 0x8b, .b = 0xa8 }, p.resolve(.palette(1), .fg).?);
-    try testing.expectEqual(@as(?Rgb, null), p.resolve(.ansi(.green), .fg));
-    try testing.expectEqual(Rgb{ .r = 1, .g = 2, .b = 3 }, p.resolve(.rgb(1, 2, 3), .bg).?);
+    try expect.equal(Rgb{ .r = 0xcd, .g = 0xd6, .b = 0xf4 }, p.resolve(.default, .fg).?);
+    try expect.equal(Rgb{ .r = 0x1e, .g = 0x1e, .b = 0x2e }, p.resolve(.default, .bg).?);
+    try expect.equal(Rgb{ .r = 0xf3, .g = 0x8b, .b = 0xa8 }, p.resolve(.ansi(.red), .fg).?);
+    try expect.equal(Rgb{ .r = 0xf3, .g = 0x8b, .b = 0xa8 }, p.resolve(.palette(1), .fg).?);
+    try expect.equal(@as(?Rgb, null), p.resolve(.ansi(.green), .fg));
+    try expect.equal(Rgb{ .r = 1, .g = 2, .b = 3 }, p.resolve(.rgb(1, 2, 3), .bg).?);
 }
 
 test "above the sixteen slots the palette is the cube and the ramp" {
     const p: Palette = .{};
-    try testing.expectEqual(Rgb{ .r = 0, .g = 0, .b = 0 }, p.resolve(.palette(16), .fg).?);
-    try testing.expectEqual(Rgb{ .r = 255, .g = 135, .b = 0 }, p.resolve(.palette(208), .fg).?);
-    try testing.expectEqual(Rgb{ .r = 255, .g = 255, .b = 255 }, p.resolve(.palette(231), .fg).?);
-    try testing.expectEqual(Rgb{ .r = 8, .g = 8, .b = 8 }, p.resolve(.palette(232), .fg).?);
-    try testing.expectEqual(Rgb{ .r = 238, .g = 238, .b = 238 }, p.resolve(.palette(255), .fg).?);
+    try expect.equal(Rgb{ .r = 0, .g = 0, .b = 0 }, p.resolve(.palette(16), .fg).?);
+    try expect.equal(Rgb{ .r = 255, .g = 135, .b = 0 }, p.resolve(.palette(208), .fg).?);
+    try expect.equal(Rgb{ .r = 255, .g = 255, .b = 255 }, p.resolve(.palette(231), .fg).?);
+    try expect.equal(Rgb{ .r = 8, .g = 8, .b = 8 }, p.resolve(.palette(232), .fg).?);
+    try expect.equal(Rgb{ .r = 238, .g = 238, .b = 238 }, p.resolve(.palette(255), .fg).?);
 }
 
 test "the slots are the terminal's where it answered and xterm's where it did not" {
     var p: Palette = .{};
-    try testing.expectEqual(@as(?morse.Color.Slots, null), p.slots());
+    try expect.equal(@as(?morse.Color.Slots, null), p.slots());
     try testing.expect(p.update(answer("\x1b]4;1;rgb:f3/8b/a8\x1b\\")));
     const slots = p.slots().?;
-    try testing.expectEqual(Rgb{ .r = 0xf3, .g = 0x8b, .b = 0xa8 }, slots[1]);
-    try testing.expectEqual(morse.Color.xterm_slots[0], slots[0]);
-    try testing.expectEqual(morse.Color.xterm_slots[15], slots[15]);
+    try expect.equal(Rgb{ .r = 0xf3, .g = 0x8b, .b = 0xa8 }, slots[1]);
+    try expect.equal(morse.Color.xterm_slots[0], slots[0]);
+    try expect.equal(morse.Color.xterm_slots[15], slots[15]);
 }
 
 test "asking is one write of eighteen questions" {
@@ -197,7 +198,7 @@ test "asking is one write of eighteen questions" {
     const asked = out.buffered();
     try testing.expect(std.mem.startsWith(u8, asked, "\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b]4;0;?\x1b\\"));
     try testing.expect(std.mem.endsWith(u8, asked, "\x1b]4;15;?\x1b\\"));
-    try testing.expectEqual(@as(usize, 18), std.mem.count(u8, asked, "?\x1b\\"));
+    try expect.equal(@as(usize, 18), std.mem.count(u8, asked, "?\x1b\\"));
 }
 
 /// A reply as the input reads it.

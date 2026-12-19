@@ -485,6 +485,7 @@ fn writeAll(handle: system.Handle, bytes: []const u8) bool {
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "the global restore does nothing when no terminal was taken" {
     try testing.expect(open_ttys == null);
@@ -580,8 +581,8 @@ test "entering through the terminal arms the way back, and the panic path undoes
     // back without a flush that waits on the output; it clears on the next
     // read and is not part of the mode that was found.
     if (@hasField(@TypeOf(after.lflag), "PENDIN")) after.lflag.PENDIN = before.lflag.PENDIN;
-    try testing.expectEqual(before.lflag, after.lflag);
-    try testing.expectEqual(before.iflag, after.iflag);
+    try expect.equal(before.lflag, after.lflag);
+    try expect.equal(before.iflag, after.iflag);
     try testing.expect(t.saved == null);
     _ = t.restore();
 }
@@ -632,10 +633,10 @@ test "the size carries the text area in pixels where the terminal set it" {
 
     var t: Tty = .adopt(pair.slaveFile());
     const ws = try t.size(std.testing.io);
-    try testing.expectEqual(@as(u16, 132), ws.cells.cols);
-    try testing.expectEqual(@as(u16, 40), ws.cells.rows);
-    try testing.expectEqual(@as(u32, 1188), ws.area.width);
-    try testing.expectEqual(@as(u32, 800), ws.area.height);
+    try expect.equal(@as(u16, 132), ws.cells.cols);
+    try expect.equal(@as(u16, 40), ws.cells.rows);
+    try expect.equal(@as(u32, 1188), ws.area.width);
+    try expect.equal(@as(u32, 800), ws.area.height);
     // The operating system knows the area, never the cell.
     try testing.expect(!ws.cell.known());
     try testing.expect(!ws.cellSize().?.reported);
@@ -649,7 +650,7 @@ test "a file that is not a terminal has no size" {
         _ = std.posix.system.close(fds[1]);
     }
     var t: Tty = .adopt(.{ .handle = fds[0], .flags = .{ .nonblocking = false } });
-    try testing.expectError(error.NotATerminal, t.size(std.testing.io));
+    try expect.failure(error.NotATerminal, t.size(std.testing.io));
 }
 
 /// The pseudo-terminal the suite runs against is conduit's, as the
@@ -677,7 +678,7 @@ test "two terminals cannot borrow the same entered renderer" {
     defer _ = a.restore();
     defer _ = b.restore();
     try a.enter(testing.io, &r, .{}, .alt, .{ .paste = true });
-    try testing.expectError(error.AlreadyEntered, b.enter(testing.io, &r, .{}, .alt, .{ .focus = true }));
+    try expect.failure(error.AlreadyEntered, b.enter(testing.io, &r, .{}, .alt, .{ .focus = true }));
     try testing.expect(b.saved == null);
     try testing.expect(r.own_entered.?.modes.paste);
     try testing.expect(!r.own_entered.?.modes.focus);
@@ -741,7 +742,7 @@ test "an entered terminal refuses to replace its renderer association" {
     defer r.deinit();
     defer _ = t.restore();
     try t.enter(testing.io, &r, .{}, .alt, .{ .paste = true });
-    try testing.expectError(error.AlreadyEntered, t.enter(testing.io, &r, .{}, .alt, .{ .focus = true }));
+    try expect.failure(error.AlreadyEntered, t.enter(testing.io, &r, .{}, .alt, .{ .focus = true }));
     try testing.expect(r.own_entered.?.modes.paste);
     try testing.expect(!r.own_entered.?.modes.focus);
 }
@@ -763,7 +764,7 @@ test "a failed leave flush still restores the entered modes on the saved termina
     const handle = file.handle;
     file.handle = -1;
     defer file.handle = handle;
-    try testing.expectError(error.WriteFailed, t.leave(testing.io));
+    try expect.failure(error.WriteFailed, t.leave(testing.io));
     try testing.expect(t.saved == null);
     try testing.expect(r.own_entered == null);
     const master = pair.readFile().handle;
@@ -816,5 +817,5 @@ test "primitive restoration output does not wait for a full descriptor" {
     while (!done.load(.acquire) and waited < 500) : (waited += 1) try std.Io.sleep(testing.io, .fromMilliseconds(10), .awake);
     try testing.expect(done.load(.acquire));
     const after = std.posix.system.fcntl(fds[1], std.posix.F.GETFL, @as(u32, 0));
-    try testing.expectEqual(before, after);
+    try expect.equal(before, after);
 }

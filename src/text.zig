@@ -463,22 +463,23 @@ pub fn fitEnd(str: []const u8, cols: u16, ellipsis: []const u8, method: Method) 
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "ascii is one column a byte" {
-    try testing.expectEqual(@as(u16, 5), width("hello", .wcwidth));
-    try testing.expectEqual(@as(u16, 5), width("hello", .unicode));
+    try expect.equal(@as(u16, 5), width("hello", .wcwidth));
+    try expect.equal(@as(u16, 5), width("hello", .unicode));
 }
 
 test "a cluster measured whole is two columns and measured per codepoint is not" {
     const astronaut = "\u{1f469}\u{200d}\u{1f680}";
-    try testing.expectEqual(@as(u16, 2), graphemeWidth(astronaut, .unicode));
+    try expect.equal(@as(u16, 2), graphemeWidth(astronaut, .unicode));
     // A terminal that measures by codepoint gives the woman two columns and
     // the rocket the next two, the joiner none: four in all, and the grid
     // has to hold them where the terminal does.
-    try testing.expectEqual(@as(u16, 4), graphemeWidth(astronaut, .wcwidth));
-    try testing.expectEqual(@as(u16, 2), graphemeWidth("\u{4e2d}", .unicode));
-    try testing.expectEqual(@as(u16, 1), graphemeWidth("a", .unicode));
-    try testing.expectEqual(@as(u16, 1), graphemeWidth("\u{e9}", .unicode));
+    try expect.equal(@as(u16, 4), graphemeWidth(astronaut, .wcwidth));
+    try expect.equal(@as(u16, 2), graphemeWidth("\u{4e2d}", .unicode));
+    try expect.equal(@as(u16, 1), graphemeWidth("a", .unicode));
+    try expect.equal(@as(u16, 1), graphemeWidth("\u{e9}", .unicode));
 }
 
 test "the parts of a cluster measured by codepoint are the cells a terminal gives it" {
@@ -496,11 +497,11 @@ test "the parts of a cluster measured by codepoint are the cells a terminal give
         for (case.parts, case.cols) |want, cols| {
             const got = parts.next().?;
             try testing.expectEqualStrings(want, got.bytes);
-            try testing.expectEqual(cols, got.cols);
+            try expect.equal(cols, got.cols);
             total += got.cols;
         }
         try testing.expect(parts.next() == null);
-        try testing.expectEqual(graphemeWidth(case.cluster, .wcwidth), total);
+        try expect.equal(graphemeWidth(case.cluster, .wcwidth), total);
     }
     try testing.expect(combinesOnly("e\u{301}\u{302}"));
     try testing.expect(combinesOnly("a"));
@@ -509,19 +510,19 @@ test "the parts of a cluster measured by codepoint are the cells a terminal give
 
 test "a combining mark adds no columns to the cluster it joins" {
     // e followed by a combining acute is one cluster of one column.
-    try testing.expectEqual(@as(u16, 1), graphemeWidth("e\u{301}", .unicode));
-    try testing.expectEqual(@as(u16, 1), width("e\u{301}", .unicode));
+    try expect.equal(@as(u16, 1), graphemeWidth("e\u{301}", .unicode));
+    try expect.equal(@as(u16, 1), width("e\u{301}", .unicode));
 }
 
 test "measured per codepoint, a mark, a selector and a joiner take no column" {
     // wcwidth(3) counts a nonspacing mark as nothing, even with no base.
-    try testing.expectEqual(@as(u16, 1), graphemeWidth("e\u{301}", .wcwidth));
-    try testing.expectEqual(@as(u16, 1), width("c\u{30e}", .wcwidth));
-    try testing.expectEqual(@as(u16, 0), graphemeWidth("\u{301}", .wcwidth));
-    try testing.expectEqual(@as(u16, 1), graphemeWidth("\u{2764}\u{fe0f}", .wcwidth));
+    try expect.equal(@as(u16, 1), graphemeWidth("e\u{301}", .wcwidth));
+    try expect.equal(@as(u16, 1), width("c\u{30e}", .wcwidth));
+    try expect.equal(@as(u16, 0), graphemeWidth("\u{301}", .wcwidth));
+    try expect.equal(@as(u16, 1), graphemeWidth("\u{2764}\u{fe0f}", .wcwidth));
     // a skin tone is an emoji of its own to wcwidth(3)
-    try testing.expectEqual(@as(u16, 2), graphemeWidth("\u{1f3fd}", .wcwidth));
-    try testing.expectEqual(@as(u16, 4), graphemeWidth("\u{1f44b}\u{1f3fd}", .wcwidth));
+    try expect.equal(@as(u16, 2), graphemeWidth("\u{1f3fd}", .wcwidth));
+    try expect.equal(@as(u16, 4), graphemeWidth("\u{1f44b}\u{1f3fd}", .wcwidth));
 }
 
 test "the clusters come out whole" {
@@ -530,7 +531,7 @@ test "the clusters come out whole" {
     try testing.expectEqualStrings("\u{e9}", it.next().?);
     try testing.expectEqualStrings("\u{1f469}\u{200d}\u{1f680}", it.next().?);
     try testing.expectEqualStrings("\u{4e2d}", it.next().?);
-    try testing.expectEqual(@as(?[]const u8, null), it.next());
+    try expect.equal(@as(?[]const u8, null), it.next());
 }
 
 test "bytes that are not UTF-8 are a replacement each maximal subpart, and the next codepoint is whole" {
@@ -551,19 +552,19 @@ test "bytes that are not UTF-8 are a replacement each maximal subpart, and the n
     for (cases) |case| {
         var it: Graphemes = .init(case.text);
         for (case.clusters) |want| try testing.expectEqualStrings(want, it.next().?);
-        try testing.expectEqual(@as(?[]const u8, null), it.next());
+        try expect.equal(@as(?[]const u8, null), it.next());
     }
     // A cut sequence is the one column its replacement takes, whatever the
     // measure, and what follows it is measured as itself.
     for ([_]Method{ .wcwidth, .unicode }) |m| {
-        try testing.expectEqual(1 + width("\u{1f1e6}\u{1f1e7}", m), width("\xe4\xb8\u{1f1e6}\u{1f1e7}", m));
+        try expect.equal(1 + width("\u{1f1e6}\u{1f1e7}", m), width("\xe4\xb8\u{1f1e6}\u{1f1e7}", m));
     }
 }
 
 test "wrapping by grapheme cuts wherever it must" {
     var rows: [8]Row = undefined;
     const n = wrap("abcdefgh", 3, .grapheme, .unicode, &rows);
-    try testing.expectEqual(@as(usize, 3), n);
+    try expect.equal(@as(usize, 3), n);
     try testing.expectEqualStrings("abc", "abcdefgh"[rows[0].start..rows[0].end]);
     try testing.expectEqualStrings("def", "abcdefgh"[rows[1].start..rows[1].end]);
     try testing.expectEqualStrings("gh", "abcdefgh"[rows[2].start..rows[2].end]);
@@ -573,7 +574,7 @@ test "wrapping by word cuts at a space and eats it" {
     const str = "the quick brown fox";
     var rows: [8]Row = undefined;
     const n = wrap(str, 10, .word, .unicode, &rows);
-    try testing.expectEqual(@as(usize, 2), n);
+    try expect.equal(@as(usize, 2), n);
     try testing.expectEqualStrings("the quick", str[rows[0].start..rows[0].end]);
     try testing.expectEqualStrings("brown fox", str[rows[1].start..rows[1].end]);
 }
@@ -582,14 +583,14 @@ test "a word that fills the row exactly breaks at the space after it" {
     const str = "ab cd efg";
     var rows: [8]Row = undefined;
     const n = wrap(str, 5, .word, .unicode, &rows);
-    try testing.expectEqual(@as(usize, 2), n);
+    try expect.equal(@as(usize, 2), n);
     try testing.expectEqualStrings("ab cd", str[rows[0].start..rows[0].end]);
-    try testing.expectEqual(@as(u16, 5), rows[0].columns);
+    try expect.equal(@as(u16, 5), rows[0].columns);
     try testing.expectEqualStrings("efg", str[rows[1].start..rows[1].end]);
     // and several spaces at the edge are all eaten
     const spaced = "abcde   fg";
     const m = wrap(spaced, 5, .word, .unicode, &rows);
-    try testing.expectEqual(@as(usize, 2), m);
+    try expect.equal(@as(usize, 2), m);
     try testing.expectEqualStrings("abcde", spaced[rows[0].start..rows[0].end]);
     try testing.expectEqualStrings("fg", spaced[rows[1].start..rows[1].end]);
 }
@@ -599,9 +600,9 @@ test "a cluster wider than the row takes a row of its own" {
     var rows: [8]Row = undefined;
     for ([_]Wrap{ .grapheme, .word }) |mode| {
         const n = wrap(str, 1, mode, .unicode, &rows);
-        try testing.expectEqual(@as(usize, 2), n);
+        try expect.equal(@as(usize, 2), n);
         try testing.expectEqualStrings("\u{1f680}", str[rows[0].start..rows[0].end]);
-        try testing.expectEqual(@as(u16, 2), rows[0].columns);
+        try expect.equal(@as(u16, 2), rows[0].columns);
         try testing.expectEqualStrings("\u{1f680}", str[rows[1].start..rows[1].end]);
     }
 }
@@ -610,7 +611,7 @@ test "a word longer than the row is cut anyway" {
     const str = "aaaaaaaaaaaa b";
     var rows: [8]Row = undefined;
     const n = wrap(str, 5, .word, .unicode, &rows);
-    try testing.expectEqual(@as(usize, 3), n);
+    try expect.equal(@as(usize, 3), n);
     try testing.expectEqualStrings("aaaaa", str[rows[0].start..rows[0].end]);
     try testing.expectEqualStrings("aaaaa", str[rows[1].start..rows[1].end]);
     try testing.expectEqualStrings("aa b", str[rows[2].start..rows[2].end]);
@@ -620,12 +621,12 @@ test "word wrapping measures the prefix consumed past the previous break" {
     const str = "a abcdef";
     var rows: [8]Row = undefined;
     const n = wrap(str, 5, .word, .unicode, &rows);
-    try testing.expectEqual(@as(usize, 3), n);
+    try expect.equal(@as(usize, 3), n);
     try testing.expectEqualStrings("a", str[rows[0].start..rows[0].end]);
     try testing.expectEqualStrings("abcde", str[rows[1].start..rows[1].end]);
-    try testing.expectEqual(@as(u16, 5), rows[1].columns);
+    try expect.equal(@as(u16, 5), rows[1].columns);
     try testing.expectEqualStrings("f", str[rows[2].start..rows[2].end]);
-    try testing.expectEqual(@as(u16, 1), rows[2].columns);
+    try expect.equal(@as(u16, 1), rows[2].columns);
 }
 
 test "a newline ends a row in every mode" {
@@ -633,7 +634,7 @@ test "a newline ends a row in every mode" {
     var rows: [8]Row = undefined;
     for ([_]Wrap{ .none, .grapheme, .word }) |mode| {
         const n = wrap(str, 10, mode, .unicode, &rows);
-        try testing.expectEqual(@as(usize, 2), n);
+        try expect.equal(@as(usize, 2), n);
         try testing.expectEqualStrings("ab", str[rows[0].start..rows[0].end]);
         try testing.expectEqualStrings("cd", str[rows[1].start..rows[1].end]);
     }
@@ -643,7 +644,7 @@ test "no wrapping drops the rest of the line and keeps the next" {
     const str = "abcdef\ngh";
     var rows: [8]Row = undefined;
     const n = wrap(str, 3, .none, .unicode, &rows);
-    try testing.expectEqual(@as(usize, 2), n);
+    try expect.equal(@as(usize, 2), n);
     try testing.expectEqualStrings("abc", str[rows[0].start..rows[0].end]);
     try testing.expectEqualStrings("gh", str[rows[1].start..rows[1].end]);
 }
@@ -652,10 +653,10 @@ test "a wide grapheme never straddles the end of a row" {
     const str = "a\u{4e2d}b";
     var rows: [8]Row = undefined;
     const n = wrap(str, 2, .grapheme, .unicode, &rows);
-    try testing.expectEqual(@as(usize, 3), n);
+    try expect.equal(@as(usize, 3), n);
     try testing.expectEqualStrings("a", str[rows[0].start..rows[0].end]);
     try testing.expectEqualStrings("\u{4e2d}", str[rows[1].start..rows[1].end]);
-    try testing.expectEqual(@as(u16, 2), rows[1].columns);
+    try expect.equal(@as(u16, 2), rows[1].columns);
     try testing.expectEqualStrings("b", str[rows[2].start..rows[2].end]);
 }
 
@@ -667,19 +668,19 @@ test "fit keeps what fits and leaves room for the ellipsis" {
 
 test "width never overflows on a very long string" {
     const long = corpus.repeat("a", 1024);
-    try testing.expectEqual(@as(u16, 1024), width(long, .wcwidth));
+    try expect.equal(@as(u16, 1024), width(long, .wcwidth));
 }
 
 test "saturated width does not make fit or wrap accept an overlong string" {
     const long = corpus.repeat("a", 65536);
-    try testing.expectEqual(std.math.maxInt(u16), width(long, .unicode));
-    try testing.expectEqual(@as(usize, 65534), fit(long, std.math.maxInt(u16), "…", .unicode).len);
+    try expect.equal(std.math.maxInt(u16), width(long, .unicode));
+    try expect.equal(@as(usize, 65534), fit(long, std.math.maxInt(u16), "…", .unicode).len);
 
     var rows: [2]Row = undefined;
     const n = wrap(long, std.math.maxInt(u16), .grapheme, .unicode, &rows);
-    try testing.expectEqual(@as(usize, 2), n);
-    try testing.expectEqual(@as(u16, std.math.maxInt(u16)), rows[0].columns);
-    try testing.expectEqual(@as(u16, 1), rows[1].columns);
+    try expect.equal(@as(usize, 2), n);
+    try expect.equal(@as(u16, std.math.maxInt(u16)), rows[0].columns);
+    try expect.equal(@as(u16, 1), rows[1].columns);
 }
 
 /// Whether the two width models disagree about a cluster.
@@ -740,10 +741,10 @@ test "a cell of printable ASCII beside one ending in it is answered as the break
             const h = held[0 .. head.len + 1];
             for (0x20..0x7f) |b| {
                 const next = [_]u8{@intCast(b)};
-                try testing.expectEqual(joinsCellByRules(h, &next), joinsCell(h, &next));
+                try expect.equal(joinsCellByRules(h, &next), joinsCell(h, &next));
                 // And the same before a cluster that starts with it.
                 const more = [_]u8{ @intCast(b), 0xcc, 0x81 };
-                try testing.expectEqual(joinsCellByRules(h, &more), joinsCell(h, &more));
+                try expect.equal(joinsCellByRules(h, &more), joinsCell(h, &more));
             }
         }
     }
@@ -769,20 +770,20 @@ test "fitEnd counts beyond saturated width and keeps a very long path's suffix" 
     @memset(long, 'x');
     @memcpy(long[long.len - 4 ..], "name");
     try testing.expectEqualStrings("name", fitEnd(long, 5, "…", .unicode));
-    try testing.expectEqual(@as(usize, 65534), fitEnd(long, std.math.maxInt(u16), "…", .unicode).len);
+    try expect.equal(@as(usize, 65534), fitEnd(long, std.math.maxInt(u16), "…", .unicode).len);
 }
 
 test "prepend characters keep their standalone column in codepoint measurement" {
     const repha = "\u{d4e}";
-    try testing.expectEqual(@as(u16, 1), graphemeWidth(repha, .wcwidth));
-    try testing.expectEqual(@as(u16, 1), graphemeWidth(repha, .unicode));
-    try testing.expectEqual(@as(u16, 2), graphemeWidth(repha ++ "a", .wcwidth));
+    try expect.equal(@as(u16, 1), graphemeWidth(repha, .wcwidth));
+    try expect.equal(@as(u16, 1), graphemeWidth(repha, .unicode));
+    try expect.equal(@as(u16, 2), graphemeWidth(repha ++ "a", .wcwidth));
     // Measured whole, the prepend and the letter it joins are two columns,
     // as a terminal in mode 2027 draws them: a code point after the first
     // that takes a column of its own makes the cluster wide.
-    try testing.expectEqual(@as(u16, 2), graphemeWidth(repha ++ "a", .unicode));
+    try expect.equal(@as(u16, 2), graphemeWidth(repha ++ "a", .unicode));
     var parts = Parts.init(repha ++ "a");
-    try testing.expectEqual(@as(u2, 1), parts.next().?.cols);
-    try testing.expectEqual(@as(u2, 1), parts.next().?.cols);
+    try expect.equal(@as(u2, 1), parts.next().?.cols);
+    try expect.equal(@as(u2, 1), parts.next().?.cols);
     try testing.expect(parts.next() == null);
 }

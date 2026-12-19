@@ -136,13 +136,14 @@ pub const Damage = struct {
 };
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "a fresh map is clean" {
     var d: Damage = try .init(testing.allocator, 4);
     defer d.deinit();
-    for (0..4) |r| try testing.expectEqual(@as(?Span, null), d.row(@intCast(r)));
+    for (0..4) |r| try expect.equal(@as(?Span, null), d.row(@intCast(r)));
     try testing.expect(!d.any());
-    try testing.expectEqual(@as(usize, 0), d.count());
+    try expect.equal(@as(usize, 0), d.count());
 }
 
 test "a mark widens the span in both directions" {
@@ -150,20 +151,20 @@ test "a mark widens the span in both directions" {
     defer d.deinit();
 
     d.mark(7, 1);
-    try testing.expectEqual(Span{ .first = 7, .last = 7 }, d.row(1).?);
+    try expect.equal(Span{ .first = 7, .last = 7 }, d.row(1).?);
     d.mark(9, 1);
-    try testing.expectEqual(Span{ .first = 7, .last = 9 }, d.row(1).?);
+    try expect.equal(Span{ .first = 7, .last = 9 }, d.row(1).?);
     d.mark(2, 1);
-    try testing.expectEqual(Span{ .first = 2, .last = 9 }, d.row(1).?);
-    try testing.expectEqual(@as(?Span, null), d.row(0));
-    try testing.expectEqual(@as(usize, 1), d.count());
+    try expect.equal(Span{ .first = 2, .last = 9 }, d.row(1).?);
+    try expect.equal(@as(?Span, null), d.row(0));
+    try expect.equal(@as(usize, 1), d.count());
 }
 
 test "a mark at column zero is not mistaken for a clean row" {
     var d: Damage = try .init(testing.allocator, 2);
     defer d.deinit();
     d.mark(0, 0);
-    try testing.expectEqual(Span{ .first = 0, .last = 0 }, d.row(0).?);
+    try expect.equal(Span{ .first = 0, .last = 0 }, d.row(0).?);
     try testing.expect(d.any());
 }
 
@@ -171,17 +172,17 @@ test "a span marks both ends at once" {
     var d: Damage = try .init(testing.allocator, 2);
     defer d.deinit();
     d.markSpan(3, 5, 0);
-    try testing.expectEqual(Span{ .first = 3, .last = 5 }, d.row(0).?);
+    try expect.equal(Span{ .first = 3, .last = 5 }, d.row(0).?);
     d.markSpan(9, 2, 0);
-    try testing.expectEqual(Span{ .first = 3, .last = 5 }, d.row(0).?);
+    try expect.equal(Span{ .first = 3, .last = 5 }, d.row(0).?);
 }
 
 test "everything, then nothing" {
     var d: Damage = try .init(testing.allocator, 3);
     defer d.deinit();
     d.markAll(10);
-    try testing.expectEqual(@as(usize, 3), d.count());
-    try testing.expectEqual(Span{ .first = 0, .last = 9 }, d.row(2).?);
+    try expect.equal(@as(usize, 3), d.count());
+    try expect.equal(Span{ .first = 0, .last = 9 }, d.row(2).?);
     d.clear();
     try testing.expect(!d.any());
 }
@@ -192,7 +193,7 @@ test "a mark outside the map is dropped rather than a crash" {
     d.mark(0, 9);
     d.markSpan(0, 1, 9);
     try testing.expect(!d.any());
-    try testing.expectEqual(@as(?Span, null), d.row(9));
+    try expect.equal(@as(?Span, null), d.row(9));
 }
 
 test "a resized map is clean and the right length" {
@@ -200,7 +201,7 @@ test "a resized map is clean and the right length" {
     defer d.deinit();
     d.markAll(4);
     try d.resize(5);
-    try testing.expectEqual(@as(usize, 5), d.rowCount());
+    try expect.equal(@as(usize, 5), d.rowCount());
     try testing.expect(!d.any());
 }
 
@@ -212,14 +213,14 @@ test "dirty counts follow repeated marks, clears and resizes" {
     d.markSpan(2, 7, 3);
     d.markSpan(3, 2, 0);
     d.mark(0, 4);
-    try testing.expectEqual(@as(usize, 1), d.count());
+    try expect.equal(@as(usize, 1), d.count());
     d.markSpan(4, 4, 1);
-    try testing.expectEqual(@as(usize, 2), d.count());
+    try expect.equal(@as(usize, 2), d.count());
     d.markAll(8);
-    try testing.expectEqual(@as(usize, 4), d.count());
+    try expect.equal(@as(usize, 4), d.count());
     d.mark(0, 0);
     d.markSpan(0, 7, 1);
-    try testing.expectEqual(@as(usize, 4), d.count());
+    try expect.equal(@as(usize, 4), d.count());
     d.clear();
     d.clear();
     try testing.expect(!d.any());
@@ -227,10 +228,10 @@ test "dirty counts follow repeated marks, clears and resizes" {
     d.mark(0, 0);
     try d.resize(0);
     d.markAll(8);
-    try testing.expectEqual(@as(usize, 0), d.count());
+    try expect.equal(@as(usize, 0), d.count());
     try d.resize(2);
     d.markAll(8);
     d.markAll(0);
     try testing.expect(!d.any());
-    try testing.expectEqual(@as(usize, 0), d.count());
+    try expect.equal(@as(usize, 0), d.count());
 }

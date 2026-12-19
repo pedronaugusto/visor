@@ -1114,6 +1114,7 @@ fn atLeastOne(csi: morse.Csi) u32 {
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const checkInvariants = @import("screen.zig").test_access.checkInvariants;
 
 /// A terminal of a size, with a helper for feeding it a string.
@@ -1164,40 +1165,40 @@ test "every movement this package writes is understood" {
     var t = try made(20, 10);
     defer t.deinit();
     try t.feed("\x1b[5;5H");
-    try testing.expectEqual(@as(u16, 4), t.col);
-    try testing.expectEqual(@as(u16, 4), t.own_row);
+    try expect.equal(@as(u16, 4), t.col);
+    try expect.equal(@as(u16, 4), t.own_row);
     try t.feed("\x1b[2A");
-    try testing.expectEqual(@as(u16, 2), t.own_row);
+    try expect.equal(@as(u16, 2), t.own_row);
     try t.feed("\x1b[3B");
-    try testing.expectEqual(@as(u16, 5), t.own_row);
+    try expect.equal(@as(u16, 5), t.own_row);
     try t.feed("\x1b[4C");
-    try testing.expectEqual(@as(u16, 8), t.col);
-    try testing.expectEqual(@as(u16, 5), t.own_row);
+    try expect.equal(@as(u16, 8), t.col);
+    try expect.equal(@as(u16, 5), t.own_row);
     try t.feed("\x1b[2D");
-    try testing.expectEqual(@as(u16, 6), t.col);
+    try expect.equal(@as(u16, 6), t.col);
     try t.feed("\x1b[9G");
-    try testing.expectEqual(@as(u16, 8), t.col);
+    try expect.equal(@as(u16, 8), t.col);
     try t.feed("\x1b[3d");
-    try testing.expectEqual(@as(u16, 2), t.own_row);
+    try expect.equal(@as(u16, 2), t.own_row);
     try t.feed("\r");
-    try testing.expectEqual(@as(u16, 0), t.col);
+    try expect.equal(@as(u16, 0), t.col);
     try t.feed("\x1b[2E");
-    try testing.expectEqual(@as(u16, 4), t.own_row);
+    try expect.equal(@as(u16, 4), t.own_row);
     try t.feed("\x1b[1F");
-    try testing.expectEqual(@as(u16, 3), t.own_row);
+    try expect.equal(@as(u16, 3), t.own_row);
     try t.feed("ab\x08");
-    try testing.expectEqual(@as(u16, 1), t.col);
+    try expect.equal(@as(u16, 1), t.col);
 }
 
 test "a movement past the edge is clamped rather than wrapped" {
     var t = try made(4, 3);
     defer t.deinit();
     try t.feed("\x1b[99;99H");
-    try testing.expectEqual(@as(u16, 3), t.col);
-    try testing.expectEqual(@as(u16, 2), t.own_row);
+    try expect.equal(@as(u16, 3), t.col);
+    try expect.equal(@as(u16, 2), t.own_row);
     try t.feed("\x1b[99A\x1b[99D");
-    try testing.expectEqual(@as(u16, 0), t.col);
-    try testing.expectEqual(@as(u16, 0), t.own_row);
+    try expect.equal(@as(u16, 0), t.col);
+    try expect.equal(@as(u16, 0), t.own_row);
 }
 
 test "every SGR this package writes comes back as the style it was" {
@@ -1234,9 +1235,9 @@ test "every SGR this package writes comes back as the style it was" {
         var t = try made(4, 1);
         defer t.deinit();
         try t.feed(case.bytes);
-        try testing.expectEqual(case.style, t.style);
+        try expect.equal(case.style, t.style);
         try t.feed("\x1b[0m");
-        try testing.expectEqual(Style{}, t.style);
+        try expect.equal(Style{}, t.style);
     }
 }
 
@@ -1244,7 +1245,7 @@ test "a style diff with several parameters is read as one" {
     var t = try made(4, 1);
     defer t.deinit();
     try t.feed("\x1b[1;3;4:2;31;48;2;7;7;7m");
-    try testing.expectEqual(Style{
+    try expect.equal(Style{
         .bold = true,
         .italic = true,
         .underline = .double,
@@ -1252,7 +1253,7 @@ test "a style diff with several parameters is read as one" {
         .bg = .rgb(7, 7, 7),
     }, t.style);
     try t.feed("\x1b[22;23;24;39;49m");
-    try testing.expectEqual(Style{}, t.style);
+    try expect.equal(Style{}, t.style);
 }
 
 test "an erase to the end of a row leaves blanks and nothing else" {
@@ -1269,7 +1270,7 @@ test "erase chars erases without moving anything" {
     try t.feed("abcdef\x1b[1;2H\x1b[3X");
     var buf: [32]u8 = undefined;
     try testing.expectEqualStrings("a   ef", rowText(&t, 0, &buf));
-    try testing.expectEqual(@as(u16, 1), t.col);
+    try expect.equal(@as(u16, 1), t.col);
 }
 
 test "an erase takes the background the terminal is writing in" {
@@ -1363,7 +1364,7 @@ test "a wide grapheme that does not fit leaves a spacer and goes to the next row
     var t = try made(4, 2);
     defer t.deinit();
     try t.feed("abc\u{4e2d}");
-    try testing.expectEqual(Cell.Kind.spacer_head, t.screen().readCell(3, 0).?.shape.kind);
+    try expect.equal(Cell.Kind.spacer_head, t.screen().readCell(3, 0).?.shape.kind);
     try testing.expectEqualStrings("\u{4e2d}", textAt(&t, 0, 1));
 }
 
@@ -1375,8 +1376,8 @@ test "a link opens and closes and its parameters come through" {
     try testing.expect(link != .none);
     try testing.expectEqualStrings("https://ziglang.org", t.screen().target(link).?.uri);
     try testing.expectEqualStrings("id=7", t.screen().target(link).?.params);
-    try testing.expectEqual(link, t.screen().readCell(1, 0).?.link);
-    try testing.expectEqual(cellmod.Link.none, t.screen().readCell(2, 0).?.link);
+    try expect.equal(link, t.screen().readCell(1, 0).?.link);
+    try expect.equal(cellmod.Link.none, t.screen().readCell(2, 0).?.link);
 }
 
 test "a hyperlink allocation failure is reported and can be retried" {
@@ -1387,11 +1388,11 @@ test "a hyperlink allocation failure is reported and can be retried" {
     t.gpa = failed_gpa;
     t.scr.gpa = failed_gpa;
     t.scr.links.gpa = failed_gpa;
-    try testing.expectError(error.OutOfMemory, t.feed("\x1b]8;id=7;https://ziglang.org\x1b\\"));
+    try expect.failure(error.OutOfMemory, t.feed("\x1b]8;id=7;https://ziglang.org\x1b\\"));
     t.gpa = testing.allocator;
     t.scr.gpa = testing.allocator;
     t.scr.links.gpa = testing.allocator;
-    try testing.expectEqual(Link.none, t.link);
+    try expect.equal(Link.none, t.link);
 
     try t.feed("\x1b]8;id=7;https://ziglang.org\x1b\\x");
     const link = t.screen().readCell(0, 0).?.link;
@@ -1407,18 +1408,18 @@ test "the cursor's visibility and shape are read off the wire" {
     try t.feed("\x1b[?25l");
     try testing.expect(!t.screen().cursor.visible);
     try t.feed("\x1b[6 q");
-    try testing.expectEqual(morse.CursorShape.bar, t.screen().cursor.shape);
+    try expect.equal(morse.CursorShape.bar, t.screen().cursor.shape);
     // Every shape morse writes, by the number it writes it with.
     for (std.enums.values(morse.CursorShape)) |shape| {
         var bytes: [16]u8 = undefined;
         var w: Writer = .fixed(&bytes);
         try morse.cursorShape(&w, shape);
         try t.feed(w.buffered());
-        try testing.expectEqual(shape, t.screen().cursor.shape);
+        try expect.equal(shape, t.screen().cursor.shape);
     }
     // A shape morse has no name for is not one a renderer wrote.
     try t.feed("\x1b[5 q\x1b[9 q");
-    try testing.expectEqual(morse.CursorShape.bar_blink, t.screen().cursor.shape);
+    try expect.equal(morse.CursorShape.bar_blink, t.screen().cursor.shape);
 }
 
 test "the modes are read by the numbers morse writes them with" {
@@ -1447,7 +1448,7 @@ test "a graphics command is recorded and draws nothing" {
     var t = try made(4, 1);
     defer t.deinit();
     try t.feed("ab\x1b_Ga=p,i=1,p=1\x1b\\c");
-    try testing.expectEqual(@as(usize, 1), t.own_graphics.items.len);
+    try expect.equal(@as(usize, 1), t.own_graphics.items.len);
     try testing.expectEqualStrings("Ga=p,i=1,p=1", t.own_graphics.items[0]);
     try testing.expectEqualStrings("c", textAt(&t, 2, 0));
 }
@@ -1456,7 +1457,7 @@ test "a sequence split across two feeds is held until the rest arrives" {
     var t = try made(8, 2);
     defer t.deinit();
     try t.feed("\x1b[2;");
-    try testing.expectEqual(@as(u16, 0), t.own_row);
+    try expect.equal(@as(u16, 0), t.own_row);
     try t.feed("3Hx");
     try testing.expectEqualStrings("x", textAt(&t, 2, 1));
 }
@@ -1486,7 +1487,7 @@ test "a repeat prints the last codepoint again and wraps as printing would" {
     var buf: [32]u8 = undefined;
     try testing.expectEqualStrings("xxxx", rowText(&t, 0, &buf));
     try testing.expectEqualStrings("xx  ", rowText(&t, 1, &buf));
-    try testing.expectEqual(@as(u16, 2), t.col);
+    try expect.equal(@as(u16, 2), t.col);
 }
 
 test "measuring clusters, a codepoint the break rules join goes into the cell on the left, wherever the cursor came from" {
@@ -1501,7 +1502,7 @@ test "measuring clusters, a codepoint the break rules join goes into the cell on
     defer mark.deinit();
     try mark.feed("a\x1b[1;2H\u{903}z");
     try testing.expectEqualStrings("a\u{903}", textAt(&mark, 0, 0));
-    try testing.expectEqual(Cell.Kind.wide, mark.screen().readCell(0, 0).?.shape.kind);
+    try expect.equal(Cell.Kind.wide, mark.screen().readCell(0, 0).?.shape.kind);
     try testing.expectEqualStrings("z", textAt(&mark, 2, 0));
     // With mode 2027 off, or in the first column, nothing joins.
     var off = try made(8, 1);
@@ -1523,7 +1524,7 @@ test "a repeat after a cluster repeats the codepoint that began its cell, as the
     try testing.expectEqualStrings("e\u{301}", textAt(&t, 0, 0));
     try testing.expectEqualStrings("e", textAt(&t, 1, 0));
     try testing.expectEqualStrings("e", textAt(&t, 2, 0));
-    try testing.expectEqual(@as(?u21, 'e'), t.previous);
+    try expect.equal(@as(?u21, 'e'), t.previous);
     // a pair of indicators joined in one cell: the first repeats, and the
     // two repeats pair with each other (conformance's "a repeat after a
     // cluster")
@@ -1562,7 +1563,7 @@ test "scaled text is a block, and the cursor moves past it along the top" {
     defer t.deinit();
     try t.feed("\x1b]66;s=2:w=1;a\x1b\\b");
     try testing.expectEqualStrings("a", textAt(&t, 0, 0));
-    try testing.expectEqual(@as(u3, 2), t.screen().readCell(0, 0).?.shape.scale);
+    try expect.equal(@as(u3, 2), t.screen().readCell(0, 0).?.shape.scale);
     try testing.expect(t.screen().readCell(1, 0).?.isTail());
     try testing.expect(t.screen().readCell(0, 1).?.isTail());
     try testing.expect(t.screen().readCell(1, 1).?.isTail());
@@ -1688,11 +1689,11 @@ test "past sixty-two styles every id is two characters, legend and grid alike" {
             legend += 1;
             continue;
         }
-        try testing.expectEqual(@as(usize, 2 * cols), line.len);
+        try expect.equal(@as(usize, 2 * cols), line.len);
         grid += 1;
     }
-    try testing.expectEqual(@as(usize, cols * rows), legend);
-    try testing.expectEqual(@as(usize, rows), grid);
+    try expect.equal(@as(usize, cols * rows), legend);
+    try expect.equal(@as(usize, rows), grid);
     try testing.expect(std.mem.startsWith(u8, out.written(), "# 00 fg=#000000 bg=default\n"));
     // The sixty-third style is the first to need the second character.
     try testing.expect(std.mem.find(u8, out.written(), "# 10 fg=#3e0000 bg=default\n") != null);
@@ -1708,20 +1709,20 @@ test "comparing two screens names the first cell that differs" {
     var b: Screen = try .init(testing.allocator, .{ .cols = 3, .rows = 2 });
     defer b.deinit();
     try expectScreensEqual(&a, &b);
-    try testing.expectEqual(@as(?geom.Point, null), firstDifference(&a, &b));
+    try expect.equal(@as(?geom.Point, null), firstDifference(&a, &b));
 
     // Read by column, so the covered column of a wide grapheme is compared
     // rather than lost in a dump.
     try a.write(1, 1, "x", .{}, .none);
-    try testing.expectEqual(geom.Point{ .col = 1, .row = 1 }, firstDifference(&a, &b).?);
+    try expect.equal(geom.Point{ .col = 1, .row = 1 }, firstDifference(&a, &b).?);
     try b.write(1, 1, "x", .{ .bold = true }, .none);
-    try testing.expectEqual(geom.Point{ .col = 1, .row = 1 }, firstDifference(&a, &b).?);
+    try expect.equal(geom.Point{ .col = 1, .row = 1 }, firstDifference(&a, &b).?);
     try b.write(1, 1, "x", .{}, .none);
-    try testing.expectEqual(@as(?geom.Point, null), firstDifference(&a, &b));
+    try expect.equal(@as(?geom.Point, null), firstDifference(&a, &b));
 
     try a.write(0, 0, "\u{4e2d}", .{}, .none);
     try b.write(0, 0, "\u{ff21}", .{}, .none);
-    try testing.expectEqual(geom.Point{ .col = 0, .row = 0 }, firstDifference(&a, &b).?);
+    try expect.equal(geom.Point{ .col = 0, .row = 0 }, firstDifference(&a, &b).?);
 }
 
 //=========================================================================
@@ -1784,7 +1785,7 @@ test "the terminal consumes a refused link without opening it" {
     var t = try made(6, 1);
     defer t.deinit();
     try t.feed("\x1b]8;;https://bad/\x01tail\x1b\\x");
-    try testing.expectEqual(Link.none, t.screen().readCell(0, 0).?.link);
+    try expect.equal(Link.none, t.screen().readCell(0, 0).?.link);
     try t.feed("\x1b]8;;https://good\x1b\\y");
     try testing.expect(t.screen().readCell(1, 0).?.link != .none);
 }
@@ -1818,8 +1819,8 @@ test "a failed terminal resize keeps its open link and both pool generations" {
             const before = t.link;
             const generation = t.scr.pool_generation;
             t.resize(.{ .cols = 5, .rows = 2 }) catch |err| {
-                try testing.expectEqual(before, t.link);
-                try testing.expectEqual(generation, t.scr.pool_generation);
+                try expect.equal(before, t.link);
+                try expect.equal(generation, t.scr.pool_generation);
                 try testing.expectEqualStrings("https://open.invalid", t.scr.target(t.link).?.uri);
                 return err;
             };
@@ -1875,17 +1876,17 @@ test "style dump IDs grow beyond the two digit legend" {
         for (0..count) |i| {
             const legend = lines.next().?;
             try testing.expect(std.mem.startsWith(u8, legend, "# "));
-            try testing.expectEqual(@as(u8, ' '), legend[2 + digits]);
+            try expect.equal(@as(u8, ' '), legend[2 + digits]);
             var id: usize = 0;
             for (legend[2..][0..digits]) |digit| id = id * 62 + std.mem.findScalar(u8, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", digit).?;
-            try testing.expectEqual(i, id);
+            try expect.equal(i, id);
         }
         const grid = lines.next().?;
-        try testing.expectEqual(@as(usize, count) * digits, grid.len);
+        try expect.equal(@as(usize, count) * digits, grid.len);
         for (0..count) |i| {
             var id: usize = 0;
             for (grid[i * digits ..][0..digits]) |digit| id = id * 62 + std.mem.findScalar(u8, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", digit).?;
-            try testing.expectEqual(i, id);
+            try expect.equal(i, id);
         }
         try testing.expectEqualStrings("", lines.next().?);
         try testing.expect(lines.next() == null);
@@ -1896,20 +1897,20 @@ test "scroll margins normalize zero defaults before checking their region" {
     var term = try made(4, 4);
     defer term.deinit();
     try term.feed("\x1b[0;2r");
-    try testing.expectEqual(@as(u16, 0), term.scroll_top);
-    try testing.expectEqual(@as(u16, 1), term.scroll_bottom);
+    try expect.equal(@as(u16, 0), term.scroll_top);
+    try expect.equal(@as(u16, 1), term.scroll_bottom);
     try term.feed("\x1b[2;0r");
-    try testing.expectEqual(@as(u16, 1), term.scroll_top);
-    try testing.expectEqual(@as(u16, 3), term.scroll_bottom);
+    try expect.equal(@as(u16, 1), term.scroll_top);
+    try expect.equal(@as(u16, 3), term.scroll_bottom);
     try term.feed("\x1b[0;0r");
-    try testing.expectEqual(@as(u16, 0), term.scroll_top);
-    try testing.expectEqual(@as(u16, 3), term.scroll_bottom);
+    try expect.equal(@as(u16, 0), term.scroll_top);
+    try expect.equal(@as(u16, 3), term.scroll_bottom);
     try term.feed("\x1b[4294967294;4294967295r");
-    try testing.expectEqual(@as(u16, 0), term.scroll_top);
-    try testing.expectEqual(@as(u16, 3), term.scroll_bottom);
+    try expect.equal(@as(u16, 0), term.scroll_top);
+    try expect.equal(@as(u16, 3), term.scroll_bottom);
     try term.feed("\x1b[4;2r");
-    try testing.expectEqual(@as(u16, 0), term.scroll_top);
-    try testing.expectEqual(@as(u16, 3), term.scroll_bottom);
+    try expect.equal(@as(u16, 0), term.scroll_top);
+    try expect.equal(@as(u16, 3), term.scroll_bottom);
 }
 
 test "bytes that are not UTF-8 are the replacement character, under every width method" {
@@ -1965,9 +1966,9 @@ test "a repeat count in the billions ends as the whole count would" {
         var seq: [16]u8 = undefined;
         try cut.feed(try std.mem.print(&seq, "\x1b[{d}b", .{count}));
         try expectScreensEqual(whole.screen(), cut.screen());
-        try testing.expectEqual(whole.col, cut.col);
-        try testing.expectEqual(whole.own_row, cut.own_row);
-        try testing.expectEqual(whole.wrap_pending, cut.wrap_pending);
+        try expect.equal(whole.col, cut.col);
+        try expect.equal(whole.own_row, cut.own_row);
+        try expect.equal(whole.wrap_pending, cut.wrap_pending);
         try testing.expect(repeatCount(@intCast(count + 40), whole.screen().dimensions(), glyph, .unicode) <= 40);
     };
 }

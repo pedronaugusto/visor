@@ -4,6 +4,7 @@
 //! uploads and decoding are untimed.
 
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const terminal = @import("terminal.zig");
 const Terminal = terminal.Terminal;
 const Allocator = std.mem.Allocator;
@@ -233,6 +234,6 @@ test "sixel: a full red raster passes, a gap fails" {
     const a = arena.allocator();
     // 3x7: one band of six rows, then one more row.
     try checkRedSixel(a, "0;1;0q\"1;1;3;7#1;2;100;0;0#1!3~-!3@", 3, 7);
-    try std.testing.expectError(error.Mismatch, checkRedSixel(a, "0;1;0q\"1;1;3;7#1;2;100;0;0#1!3~-!2@", 3, 7));
-    try std.testing.expectError(error.Mismatch, checkRedSixel(a, "0;1;0q\"1;1;3;7#1;2;99;0;0#1!3~-!3@", 3, 7));
+    try expect.failure(error.Mismatch, checkRedSixel(a, "0;1;0q\"1;1;3;7#1;2;100;0;0#1!3~-!2@", 3, 7));
+    try expect.failure(error.Mismatch, checkRedSixel(a, "0;1;0q\"1;1;3;7#1;2;99;0;0#1!3~-!3@", 3, 7));
 }

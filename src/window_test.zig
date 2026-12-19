@@ -16,6 +16,7 @@ const Rect = geom.Rect;
 const Point = geom.Point;
 const Window = @import("screen.zig").window_api.Window;
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 fn made(cols: u16, rows: u16) !Screen {
     var s: Screen = try .init(testing.allocator, .{ .cols = cols, .rows = rows });
@@ -44,11 +45,11 @@ test "the whole grid is a window and a child is inside it" {
     defer s.deinit();
 
     const root = s.window();
-    try testing.expectEqual(@as(u16, 10), root.cols());
-    try testing.expectEqual(@as(u16, 4), root.rows());
+    try expect.equal(@as(u16, 10), root.cols());
+    try expect.equal(@as(u16, 4), root.rows());
 
     const c = root.child(.{ .col = 2, .row = 1, .cols = 4, .rows = 2 });
-    try testing.expectEqual(Rect{ .col = 2, .row = 1, .cols = 4, .rows = 2 }, c.rect());
+    try expect.equal(Rect{ .col = 2, .row = 1, .cols = 4, .rows = 2 }, c.rect());
     try c.writeOwnedCell(0, 0, .init(.{ .text = .inlined("x") }));
     try testing.expectEqualStrings("x", s.textAt(2, 1));
 }
@@ -66,8 +67,8 @@ test "a child with no size given is the rest of the parent" {
     var s = try made(10, 4);
     defer s.deinit();
     const c = s.window().child(.{ .col = 3, .row = 1 });
-    try testing.expectEqual(@as(u16, 7), c.cols());
-    try testing.expectEqual(@as(u16, 3), c.rows());
+    try expect.equal(@as(u16, 7), c.cols());
+    try expect.equal(@as(u16, 3), c.rows());
 }
 
 test "a write past the window's edge writes nothing at all" {
@@ -77,14 +78,14 @@ test "a write past the window's edge writes nothing at all" {
     try c.writeOwnedCell(5, 0, .init(.{ .text = .inlined("x") }));
     try c.writeOwnedCell(0, 5, .init(.{ .text = .inlined("x") }));
     try testing.expect(!s.damage.any());
-    try testing.expectEqual(@as(?Cell, null), c.readCell(2, 0));
+    try expect.equal(@as(?Cell, null), c.readCell(2, 0));
 }
 
 test "a bordered child draws its frame and names the inside" {
     var s = try made(6, 4);
     defer s.deinit();
     const inside = s.window().child(.{ .border = .{ .where = .all } });
-    try testing.expectEqual(Rect{ .col = 1, .row = 1, .cols = 4, .rows = 2 }, inside.rect());
+    try expect.equal(Rect{ .col = 1, .row = 1, .cols = 4, .rows = 2 }, inside.rect());
 
     var buf: [64]u8 = undefined;
     try testing.expectEqualStrings("\u{250c}\u{2500}\u{2500}\u{2500}\u{2500}\u{2510}", rowText(&s, 0, &buf));
@@ -96,7 +97,7 @@ test "a border on one side takes one row from that side only" {
     var s = try made(6, 4);
     defer s.deinit();
     const inside = s.window().child(.{ .border = .{ .where = .{ .top = true } } });
-    try testing.expectEqual(Rect{ .col = 0, .row = 1, .cols = 6, .rows = 3 }, inside.rect());
+    try expect.equal(Rect{ .col = 0, .row = 1, .cols = 6, .rows = 3 }, inside.rect());
     var buf: [64]u8 = undefined;
     try testing.expectEqualStrings(corpus.repeat("\u{2500}", 6), rowText(&s, 0, &buf));
 }
@@ -108,8 +109,8 @@ test "print lays text out and says where it stopped" {
         .{ .text = "ab", .style = .{ .bold = true } },
         .{ .text = "cd" },
     }, .{});
-    try testing.expectEqual(@as(u16, 4), at.col);
-    try testing.expectEqual(@as(u16, 0), at.row);
+    try expect.equal(@as(u16, 4), at.col);
+    try expect.equal(@as(u16, 0), at.row);
     try testing.expect(!at.overflow);
     var buf: [64]u8 = undefined;
     try testing.expectEqualStrings("abcd      ", rowText(&s, 0, &buf));
@@ -125,8 +126,8 @@ test "print wrapping by grapheme fills each row before the next" {
     try testing.expectEqualStrings("abc", rowText(&s, 0, &buf));
     try testing.expectEqualStrings("def", rowText(&s, 1, &buf));
     try testing.expectEqualStrings("g  ", rowText(&s, 2, &buf));
-    try testing.expectEqual(@as(u16, 1), at.col);
-    try testing.expectEqual(@as(u16, 2), at.row);
+    try expect.equal(@as(u16, 1), at.col);
+    try expect.equal(@as(u16, 2), at.row);
 }
 
 test "print wrapping by word breaks at a space" {
@@ -152,7 +153,7 @@ test "print measuring only writes nothing" {
     var s = try made(10, 2);
     defer s.deinit();
     const at = try s.window().printSegment(.{ .text = "abcd" }, .{ .commit = false });
-    try testing.expectEqual(@as(u16, 4), at.col);
+    try expect.equal(@as(u16, 4), at.col);
     try testing.expect(!s.damage.any());
 }
 
@@ -170,7 +171,7 @@ test "a wide grapheme never straddles the window's right edge" {
     defer s.deinit();
     _ = try s.window().printSegment(.{ .text = "ab\u{4e2d}" }, .{ .wrap = .grapheme });
     try testing.expectEqualStrings("\u{4e2d}", s.textAt(0, 1));
-    try testing.expectEqual(Cell.Kind.spacer_tail, s.readCell(1, 1).?.shape.kind);
+    try expect.equal(Cell.Kind.spacer_tail, s.readCell(1, 1).?.shape.kind);
 }
 
 test "a link on a segment reaches every cell of it" {
@@ -178,17 +179,17 @@ test "a link on a segment reaches every cell of it" {
     defer s.deinit();
     const l = try s.link("https://ziglang.org", "");
     _ = try s.window().printSegment(.{ .text = "zig", .link = l }, .{});
-    for (0..3) |col| try testing.expectEqual(l, s.readCell(@intCast(col), 0).?.link);
-    try testing.expectEqual(Link.none, s.readCell(3, 0).?.link);
+    for (0..3) |col| try expect.equal(l, s.readCell(@intCast(col), 0).?.link);
+    try expect.equal(Link.none, s.readCell(3, 0).?.link);
 }
 
 test "width measures by the screen's own method" {
     var s = try made(8, 1);
     defer s.deinit();
     const w = s.window();
-    try testing.expectEqual(@as(u16, 3), w.width("abc"));
-    try testing.expectEqual(@as(u16, 2), w.width("\u{4e2d}"));
-    try testing.expectEqual(@as(u16, 1), w.width("e\u{301}"));
+    try expect.equal(@as(u16, 3), w.width("abc"));
+    try expect.equal(@as(u16, 2), w.width("\u{4e2d}"));
+    try expect.equal(@as(u16, 1), w.width("e\u{301}"));
 }
 
 test "a mouse report lands in the window's own coordinates or nowhere" {
@@ -197,11 +198,11 @@ test "a mouse report lands in the window's own coordinates or nowhere" {
     const c = s.window().child(.{ .col = 4, .row = 2, .cols = 6, .rows = 3 });
 
     // Mouse reports count from one.
-    try testing.expectEqual(Point{ .col = 0, .row = 0 }, c.hit(mouseAt(5, 3)).?);
-    try testing.expectEqual(Point{ .col = 5, .row = 2 }, c.hit(mouseAt(10, 5)).?);
-    try testing.expectEqual(@as(?Point, null), c.hit(mouseAt(4, 3)));
-    try testing.expectEqual(@as(?Point, null), c.hit(mouseAt(11, 3)));
-    try testing.expectEqual(@as(?Point, null), c.hit(mouseAt(5, 6)));
+    try expect.equal(Point{ .col = 0, .row = 0 }, c.hit(mouseAt(5, 3)).?);
+    try expect.equal(Point{ .col = 5, .row = 2 }, c.hit(mouseAt(10, 5)).?);
+    try expect.equal(@as(?Point, null), c.hit(mouseAt(4, 3)));
+    try expect.equal(@as(?Point, null), c.hit(mouseAt(11, 3)));
+    try expect.equal(@as(?Point, null), c.hit(mouseAt(5, 6)));
 }
 
 test "a mouse report in pixels is refused rather than divided" {
@@ -209,7 +210,7 @@ test "a mouse report in pixels is refused rather than divided" {
     defer s.deinit();
     var event = mouseAt(5, 3);
     event.pixels = true;
-    try testing.expectEqual(@as(?Point, null), s.window().hit(event));
+    try expect.equal(@as(?Point, null), s.window().hit(event));
 }
 
 test "the cursor is set in the window's coordinates" {
@@ -217,11 +218,11 @@ test "the cursor is set in the window's coordinates" {
     defer s.deinit();
     const c = s.window().child(.{ .col = 4, .row = 2, .cols = 6, .rows = 3 });
     c.showCursor(1, 1);
-    try testing.expectEqual(@as(u16, 5), s.cursor.col);
-    try testing.expectEqual(@as(u16, 3), s.cursor.row);
+    try expect.equal(@as(u16, 5), s.cursor.col);
+    try expect.equal(@as(u16, 3), s.cursor.row);
     try testing.expect(s.cursor.visible);
     c.setCursorShape(.bar);
-    try testing.expectEqual(morse.CursorShape.bar, s.cursor.shape);
+    try expect.equal(morse.CursorShape.bar, s.cursor.shape);
     c.hideCursor();
     try testing.expect(!s.cursor.visible);
     c.showCursor(99, 0);
@@ -324,18 +325,18 @@ test "an ink draws every cell a window writes, where it lands on the screen, and
     try testing.expect(inner.ink() != null);
     _ = try inner.printSegment(.{ .text = "ab", .style = .{ .bold = true } }, .{});
     // In screen coordinates: the border took column 2, so "b" is at 4,1.
-    try testing.expectEqual(Point{ .col = 4, .row = 1 }, d.last);
+    try expect.equal(Point{ .col = 4, .row = 1 }, d.last);
     try testing.expect(s.readCell(3, 1).?.style.dim and s.readCell(3, 1).?.style.bold);
     // The border's own cells went through it too.
     try testing.expect(s.readCell(2, 1).?.style.dim);
     try testing.expect(!s.readCell(2, 2).?.style.dim);
-    try testing.expectEqual(@as(usize, 4), d.glyphs);
+    try expect.equal(@as(usize, 4), d.glyphs);
 
     // A fill is cell by cell: a style that depends on the row lands row by
     // row, and each blank is a stroke with no glyph.
     const strokes = d.strokes;
     try root.fill(.{ .col = 0, .row = 0, .cols = 3, .rows = 2 }, .blank(.{ .italic = true }));
-    try testing.expectEqual(strokes + 6, d.strokes);
+    try expect.equal(strokes + 6, d.strokes);
     try testing.expect(!s.readCell(0, 0).?.style.dim);
     try testing.expect(s.readCell(0, 1).?.style.dim and s.readCell(0, 1).?.style.italic);
 
@@ -379,8 +380,8 @@ test "a rectangle of the window's own cells is the child over it, clipped" {
     defer s.deinit();
     const outer = s.window().child(.{ .col = 2, .row = 1 });
     const inner = outer.sub(.{ .col = 3, .row = 1, .cols = 20, .rows = 1 });
-    try testing.expectEqual(Rect{ .col = 5, .row = 2, .cols = 5, .rows = 1 }, inner.rect());
-    try testing.expectEqual(outer.ink(), inner.ink());
+    try expect.equal(Rect{ .col = 5, .row = 2, .cols = 5, .rows = 1 }, inner.rect());
+    try expect.equal(outer.ink(), inner.ink());
 }
 
 test "printing measures without allocating and commits only unseen pooled text with allocation" {
@@ -391,17 +392,17 @@ test "printing measures without allocating and commits only unseen pooled text w
     const long = "a\u{301}\u{302}\u{303}";
     fail.fail_index = fail.alloc_index;
     const measured = try s.window().printSegment(.{ .text = long }, .{ .commit = false });
-    try testing.expectEqual(@as(u16, 1), measured.col);
-    try testing.expectEqual(@as(usize, 0), s.graphemes.len());
+    try expect.equal(@as(u16, 1), measured.col);
+    try expect.equal(@as(usize, 0), s.graphemes.len());
     _ = try s.window().printSegment(.{ .text = "inline" }, .{});
-    try testing.expectError(error.OutOfMemory, s.window().printSegment(.{ .text = long }, .{}));
+    try expect.failure(error.OutOfMemory, s.window().printSegment(.{ .text = long }, .{}));
     fail.fail_index = std.math.maxInt(usize);
     _ = try s.window().printSegment(.{ .text = long }, .{});
     const grown = fail.alloc_index;
     fail.fail_index = grown;
     s.clear();
     _ = try s.window().printSegment(.{ .text = long }, .{});
-    try testing.expectEqual(grown, fail.alloc_index);
+    try expect.equal(grown, fail.alloc_index);
     try testing.expectEqualStrings(long, s.textAt(0, 0));
 }
 
@@ -415,7 +416,7 @@ test "printing clips word widths and starting rows at the u16 coordinate edge" {
     try testing.expect(result.overflow);
     const outside = try s.window().printSegment(.{ .text = "\n" }, .{ .row = std.math.maxInt(u16), .commit = false });
     try testing.expect(outside.overflow);
-    try testing.expectEqual(std.math.maxInt(u16), outside.row);
+    try expect.equal(std.math.maxInt(u16), outside.row);
 }
 
 test "window placement clips every glyph extent before touching a neighbour" {
@@ -458,9 +459,9 @@ test "printing and measurement treat CRLF as one line break" {
         defer screen.deinit();
         const win = screen.window();
         const measured = try win.printSegment(.{ .text = "a\r\nb\r\nc" }, .{ .wrap = mode, .commit = false });
-        try testing.expectEqual(@as(u16, 2), measured.row);
+        try expect.equal(@as(u16, 2), measured.row);
         const drawn = try win.printSegment(.{ .text = "a\r\nb\r\nc" }, .{ .wrap = mode });
-        try testing.expectEqualDeep(measured, drawn);
+        try expect.equalDeep(measured, drawn);
         try testing.expectEqualStrings("a", screen.textAt(0, 0));
         try testing.expectEqualStrings("b", screen.textAt(0, 1));
         try testing.expectEqualStrings("c", screen.textAt(0, 2));
@@ -485,6 +486,6 @@ test "window geometry stays with the screen that clipped it" {
     try testing.expect(w.screen() == &s);
     var rectangle = w.rect();
     rectangle.cols = 0;
-    try testing.expectEqual(Rect{ .col = 3, .row = 1, .cols = 1, .rows = 1 }, w.rect());
+    try expect.equal(Rect{ .col = 3, .row = 1, .cols = 1, .rows = 1 }, w.rect());
     try testing.expect(w.ink() == null);
 }

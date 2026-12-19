@@ -9,6 +9,7 @@ const widgets = @import("markdown.zig");
 const visor = @import("visor");
 const Harness = @import("harness.zig").Harness;
 const t = std.testing;
+const expect = @import("shakedown").expect;
 
 const pieces = [_][]const u8{
     "a",                "b",        " ",         "  ",       "\n",        "\r\n",     "\t",
@@ -59,5 +60,5 @@ test "a markdown link too long for the link table stays text" {
     defer h.deinit();
     try (widgets.Markdown{ .document = &doc, .theme = .{} }).draw(h.window());
     try h.expectFrame("ab\n");
-    try t.expectEqual(visor.Link.none, h.screen.readCell(0, 0).?.link);
+    try expect.equal(visor.Link.none, h.screen.readCell(0, 0).?.link);
 }

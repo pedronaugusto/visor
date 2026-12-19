@@ -120,6 +120,7 @@ pub const Tabs = struct {
 };
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const Harness = @import("../testing/widget_harness.zig").Harness;
 
 const titles = [_][]const u8{ "one", "two", "three" };
@@ -138,13 +139,13 @@ test "tabs draw with a divider between them" {
 
 test "a column falls in the tab it is under, padding included" {
     const t: Tabs = .{ .titles = &titles };
-    try testing.expectEqual(@as(?usize, 0), t.indexAt(0, .unicode));
-    try testing.expectEqual(@as(?usize, 0), t.indexAt(4, .unicode));
-    try testing.expectEqual(@as(?usize, null), t.indexAt(5, .unicode));
-    try testing.expectEqual(@as(?usize, 1), t.indexAt(6, .unicode));
-    try testing.expectEqual(@as(?usize, 2), t.indexAt(12, .unicode));
-    try testing.expectEqual(@as(?usize, null), t.indexAt(99, .unicode));
-    try testing.expectEqual(@as(u16, 19), t.width(.unicode));
+    try expect.equal(@as(?usize, 0), t.indexAt(0, .unicode));
+    try expect.equal(@as(?usize, 0), t.indexAt(4, .unicode));
+    try expect.equal(@as(?usize, null), t.indexAt(5, .unicode));
+    try expect.equal(@as(?usize, 1), t.indexAt(6, .unicode));
+    try expect.equal(@as(?usize, 2), t.indexAt(12, .unicode));
+    try expect.equal(@as(?usize, null), t.indexAt(99, .unicode));
+    try expect.equal(@as(u16, 19), t.width(.unicode));
 }
 
 test "tabs wider than the window stop at its edge" {
@@ -159,9 +160,9 @@ test "tabs wider than the window stop at its edge" {
 
 test "titles are measured the way the screen measures" {
     const t: Tabs = .{ .titles = &.{ sign, "b" }, .padding = 0, .divider = "|" };
-    try testing.expectEqual(@as(u16, 3), t.width(.wcwidth));
-    try testing.expectEqual(@as(u16, 4), t.width(.unicode));
-    try testing.expectEqual(@as(?usize, 1), t.indexAt(2, .wcwidth));
+    try expect.equal(@as(u16, 3), t.width(.wcwidth));
+    try expect.equal(@as(u16, 4), t.width(.unicode));
+    try expect.equal(@as(?usize, 1), t.indexAt(2, .wcwidth));
     var h: Harness = try .initMeasured(testing.allocator, 5, 1, .wcwidth);
     defer h.deinit();
     try t.draw(h.window());
@@ -184,22 +185,22 @@ test "a divider with no style is a gap left as it was" {
     try testing.expect(h.styleAt(1, 0).italic);
     // The gap still counts: the second title is past it, and a column in
     // it chooses nothing.
-    try testing.expectEqual(@as(?usize, null), t.indexAt(1, .unicode));
-    try testing.expectEqual(@as(?usize, 1), t.indexAt(3, .unicode));
+    try expect.equal(@as(?usize, null), t.indexAt(1, .unicode));
+    try expect.equal(@as(?usize, 1), t.indexAt(3, .unicode));
 }
 
 test "tabs share wide span arithmetic between drawing and hit testing" {
     const edge = std.math.maxInt(u16);
     const t: Tabs = .{ .titles = &.{ "a", "b" }, .padding = edge };
-    try testing.expectEqual(edge, t.width(.unicode));
-    try testing.expectEqual(@as(?usize, 0), t.indexAt(edge, .unicode));
-    try testing.expectEqual(@as(u16, 0), t.spanOf(1, .unicode).cols);
+    try expect.equal(edge, t.width(.unicode));
+    try expect.equal(@as(?usize, 0), t.indexAt(edge, .unicode));
+    try expect.equal(@as(u16, 0), t.spanOf(1, .unicode).cols);
     var h = try Harness.init(testing.allocator, 4, 1);
     defer h.deinit();
     try t.draw(h.window());
     try h.expectFrame("\n");
     try testing.expect(h.styleAt(0, 0).reverse);
     const crossing: Tabs = .{ .titles = &.{ corpus.repeat("a", edge - 1), "b" }, .padding = 0, .divider = "||" };
-    try testing.expectEqual(@as(?usize, null), crossing.indexAt(edge, .unicode));
-    try testing.expectEqual(@as(u16, 0), crossing.spanOf(1, .unicode).cols);
+    try expect.equal(@as(?usize, null), crossing.indexAt(edge, .unicode));
+    try expect.equal(@as(u16, 0), crossing.spanOf(1, .unicode).cols);
 }
