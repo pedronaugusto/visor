@@ -1,4 +1,5 @@
 {
+  "site": {"description": "Terminal UI for Zig: grapheme-correct cells, pictures, and a renderer that writes the fewest bytes. Capabilities are asked of the terminal, never guessed. Layers, input, layout and widgets on top.", "category": "terminal", "license": "MIT"},
   "policy": "family",
   "sources": [
     "src"
