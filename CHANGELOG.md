@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-20
+
 ### Added
 
 - `visor.markdown`, the Markdown widget's module, on `visor` and datapad.
@@ -27,6 +29,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `ProbeWait.end` and `ProbeWait.quiet` are aegis spans (`aegis.units.Duration(.nanosecond, i96)`), where they were an `Io.Timestamp` and an `Io.Duration`: `init` still takes std's, and `remaining` answers in std's.
 - `Tty.saved`, private as its doc says, spells its Windows handles `system.Handle`, the same `HANDLE`, where it named `windows.HANDLE`.
 - The type each public field holds is public, where it was private and a caller could not name what the field holds (glint Z012): `Renderer.style_sequences` holds `visor.StyleSequenceCache` (its `Entry` public), `Renderer.colors` `visor.ColorFit`, `Renderer.cleanup` `visor.ModeCleanup`, `Renderer.own_written` `visor.ModeWrites`, `Layers.shared_memory` `visor.SharedMemory`, `Layers.prepared` `visor.Prepared` (its `shared` a `visor.SharedObject.Created`), `Layers.shared_objects` a list of `visor.SharedObject`, and `markdown.RowIterator.table` `markdown.RowIterator.TableState`. Each field stays private as its doc says; no field or behaviour changed.
+- An `Image`'s state is read with `Image.state()`; the field it was is private, an aegis `state.Machine` from loading to ready or failed, so nothing outside `Layers` can move a refused picture back to ready. A refused picture still stays refused until it is sent again.
 
 ### Changed
 
@@ -40,15 +43,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - No `glint-ignore` is left in visor: every error the code holds impossible is an `aegis.assert.never` with its reason, checked in every build; a terminal's capability answers that do not decode are passed over as absent values; a picture's state is stepped only from a state that takes the step; and the exported cell and link carry a pool generation through the id's own bytes, its 48-bit bound checked there.
 - Development: the conformance step pins ghostty's main (f54340a), where its Zig 0.17 port landed (ghostty-org/ghostty#14519), instead of the port's branch.
 
-### Breaking
-
-- An `Image`'s state is read with `Image.state()`; the field it was is private, an aegis `state.Machine` from loading to ready or failed, so nothing outside `Layers` can move a refused picture back to ready. A refused picture still stays refused until it is sent again.
-
 ### Fixed
 
 - `Input.next` and `Input.nextWithin` return `error.Unexpected` from a wait for input that failed, where they fell back to a read that blocks, dropping the timeout and the resize wake (POSIX: the terminal and resize wait; Windows: the console wait and the look at its queued records). A system that cannot have the wait (`Unsupported`) still reads.
-
-- visor builds on warp main 79a4611, the zstd decoder's out-of-bounds read fix (GHSA-9r52-p7vw-225m). visor uses warp's zlib compressor alone, so no visor path reached the read.
+- visor builds on warp 0.5.1, with 79a4611, the zstd decoder's out-of-bounds read fix (GHSA-9r52-p7vw-225m). visor uses warp's zlib compressor alone, so no visor path reached the read.
 - A terminal `Tty.open` made, moved before its first use and closed, stopped the program in aegis's owner check (Windows, where the runner has a console): `open` borrowed the console's output into the `Tty` it then returned by value. It borrows nothing now; the files are borrowed at each use, so the `Tty` binds where the caller keeps it.
 
 ## [0.5.9] - 2026-10-21
@@ -941,7 +939,8 @@ checks them with, and a second module of widgets drawn on the grid.
   the spacing anyway and placed the later parts past the edge. Positions are
   clamped to the area, and a part with no room left is empty.
 
-[Unreleased]: https://github.com/pedronaugusto/visor/compare/v0.5.9...HEAD
+[Unreleased]: https://github.com/pedronaugusto/visor/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/pedronaugusto/visor/compare/v0.5.9...v0.6.0
 [0.5.9]: https://github.com/pedronaugusto/visor/compare/v0.5.8...v0.5.9
 [0.5.8]: https://github.com/pedronaugusto/visor/compare/v0.5.7...v0.5.8
 [0.5.7]: https://github.com/pedronaugusto/visor/compare/v0.5.6...v0.5.7
