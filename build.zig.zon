@@ -1,44 +1,44 @@
 .{
     .name = .visor,
-    .version = "0.6.0",
+    .version = "0.6.1",
     .dependencies = .{
         .aegis = .{
-            .url = "git+https://github.com/pedronaugusto/aegis?ref=v0.5.0#a5e31b494b9a1eda241e9c9dc2b2920a486fe0fe",
-            .hash = "aegis-0.5.0-rsxourRYDgBBm4yeSU1kWElAmUuEXC6qoeZPs_FVLRUs",
+            .url = "git+https://github.com/pedronaugusto/aegis?ref=v0.5.1#1114a8af2ebaa48bee6aa21ba89f077ed6ea65a0",
+            .hash = "aegis-0.5.1-rsxourZqDgA5PtZgqxWGXDk3Pi5lhNR_x5RuATjKxETM",
         },
 
         .morse = .{
-            .url = "git+https://github.com/pedronaugusto/morse?ref=v0.9.0#7431b02d694d7d941f5726bdf52ce1e230542add",
-            .hash = "morse-0.9.0-OKnGoWOwEQBctmwiadu7lMNVRJAgL4NuQyuEWQNSXzUM",
+            .url = "git+https://github.com/pedronaugusto/morse?ref=v0.9.1#f20da60b400d373e92368bb47e326c404149c884",
+            .hash = "morse-0.9.1-OKnGoemyEQDKzyJ84EIEgWnjVxLles3NIfX6M25J82Pf",
         },
 
         .conduit = .{
-            .url = "git+https://github.com/pedronaugusto/conduit?ref=v0.11.0#0fc1f15a4473fcebc8315e6465ec5dee92819826",
-            .hash = "conduit-0.11.0-4rIA7wUwGACERH4daIo20EiNJEjhDsUsYryFQB9usX3v",
+            .url = "git+https://github.com/pedronaugusto/conduit?ref=v0.11.3#397cad3c0d8f8893a60efb51f7e00273598ef500",
+            .hash = "conduit-0.11.3-4rIA78s1GACVnw64zY5GRegjmBpUGZaoZlUQ0sGSevPq",
         },
 
         .reactor = .{
-            .url = "git+https://github.com/pedronaugusto/reactor?ref=v0.10.0#79e93d035a9936b6f571050277e3c2fb5b5f1d28",
-            .hash = "reactor-0.10.0-MjQ-WCkNGQANuT-TuwA7vk-hwwWI-deuFYTxVVUkYbX9",
+            .url = "git+https://github.com/pedronaugusto/reactor?ref=v0.10.3#8abd6cf39299bf3c476a1e4f6f037020cf3d1a36",
+            .hash = "reactor-0.10.3-MjQ-WOFYGQBzkwj1xrP58Bu8OdEcsWr6mnIZxsEsD_Rb",
         },
 
         .warp = .{
-            .url = "git+https://github.com/pedronaugusto/warp?ref=v0.5.1#f1411177677ec7a239fdf75f4047818c47642d8c",
-            .hash = "warp-0.5.1-JASxFfyOMQDJ44tlaSHKGqzZWTvSWSE5o92S8FRsdjG1",
+            .url = "git+https://github.com/pedronaugusto/warp?ref=v0.5.2#76c7f7cd3dfce48b7b79a1df5988e02869b8bf7e",
+            .hash = "warp-0.5.2-JASxFb6WMQAYYeKqbndg4FWu-FBn7U3S6PeXc5d5euXT",
         },
 
         .xenoglyph = .{
-            .url = "git+https://github.com/pedronaugusto/xenoglyph?ref=v0.6.2#d0b47641552f0af54612cdd09bf14e9e85da17fe",
-            .hash = "xenoglyph-0.6.2-YKXZlVYGVACQTYyvTA7CrKG4FjdnoF6-TVafb1ENuf7F",
+            .url = "git+https://github.com/pedronaugusto/xenoglyph?ref=v0.6.3#499a3ff84764b9f3db0c8dabc151cab5136a0d79",
+            .hash = "xenoglyph-0.6.3-YKXZldERVABrnElqKXm5llsRz36YTy6jVlCqX4Bs_ezF",
         },
         .datapad = .{
-            .url = "git+https://github.com/pedronaugusto/datapad?ref=v0.1.0#e18ae5c28c821ae8ac9e5481cac119641c77ca59",
-            .hash = "datapad-0.1.0-vurZe6vnBwBKWS4rMomhX5EUBtlBTN4a3dTZnGYSiuiq",
+            .url = "git+https://github.com/pedronaugusto/datapad?ref=v0.1.1#3d93d3782e2a204e4a659f2cd516c79b03af6d6f",
+            .hash = "datapad-0.1.1-vurZe2rpBwDSnL1JE8gjQLzvht764DIdtwK5_UbYmhqo",
             .lazy = true,
         },
         .aperture = .{
-            .url = "git+https://github.com/pedronaugusto/aperture?ref=v0.1.1#b26fa1480260e467ba796167143e4f98d4e5154c",
-            .hash = "aperture-0.1.1-a2JfsuVOCAAc10KI0NFz8_IDnbaOKZt7elDIncdFHAnO",
+            .url = "git+https://github.com/pedronaugusto/aperture?ref=v0.1.2#e7a396f46b6c96648a852bee0eb3d4aab802da28",
+            .hash = "aperture-0.1.2-a2Jfsu5QCAB1YsRKAO7jiFZZFp33WxbtUA18cnyV6l-c",
             .lazy = true,
         },
     },
