@@ -1091,12 +1091,13 @@ pub const Layers = struct {
     /// Which it can: a terminal that changes size moves its rows about, and
     /// a placement is pinned to a row; one a frame at the old size scrolled
     /// goes up with the text, and one on a row the terminal gave up is
-    /// gone. A placement with the same image and placement id replaces the
-    /// one there without flicker, wherever it went, and brings back one
-    /// that went, so placing again is right either way. A layer that is no
-    /// longer declared is still deleted by name, wherever the terminal has
-    /// it. `Renderer` calls this on every repaint, so a program that
-    /// resizes need not.
+    /// gone. A frame written as a scroll (`Caps.scroll_detection`) moves the
+    /// placements on its rows the same way. A placement with the same image
+    /// and placement id replaces the one there without flicker, wherever it
+    /// went, and brings back one that went, so placing again is right either
+    /// way. A layer that is no longer declared is still deleted by name,
+    /// wherever the terminal has it. `Renderer` calls this on every repaint
+    /// and every scroll, so a program that resizes or scrolls need not.
     pub fn repaint(l: *Layers) void {
         l.replace_all = true;
     }

@@ -585,7 +585,11 @@ pub const Renderer = struct {
                 }
                 if (text) {
                     if (caps.scroll_detection and r.region == null) {
-                        if (try moved_rows.apply(r, fit, out, s)) |moved| stats.scrolled = moved;
+                        if (try moved_rows.apply(r, fit, out, s)) |moved| {
+                            stats.scrolled = moved;
+                            // The terminal moved its pictures with the rows.
+                            if (layers) |l| l.repaint();
+                        }
                     }
                     try r.drawRows(fit, out, s, &stats);
                 }

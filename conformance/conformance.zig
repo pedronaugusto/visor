@@ -443,6 +443,8 @@ const Harness = struct {
             .truecolor = true,
             .sync = true,
             .scroll_detection = true,
+            .su = true,
+            .decstbm = true,
             .rep = true,
         });
         errdefer r.deinit();
@@ -998,6 +1000,36 @@ fn layOut(h: *Harness, rects: []const visor.Rect) !void {
 
 test "pictures stay where the program put them across resizes" {
     try checkedUncounted(layerResizeTrip, .{});
+}
+
+test "pictures stay where the program put them when the rows under them scroll" {
+    const gpa = testing.allocator;
+    const size: visor.Size = .{ .cols = 12, .rows = 10 };
+    var h: Harness = try .init(gpa, size, .unicode);
+    defer h.deinit();
+    h.renderer.caps.kitty_graphics = true;
+    const o = try Oracle.init(gpa, size, .unicode);
+    defer o.deinit();
+    try h.enter(o);
+    try sendPicture(&h, o, 1);
+    const at: visor.Rect = .{ .col = 6, .row = 4, .cols = 2, .rows = 2 };
+    for (0..size.rows) |row| {
+        var buf: [8]u8 = undefined;
+        const text = try std.mem.print(&buf, "r{d:0>2}", .{row});
+        for (text, 0..) |c, i| try h.screen.write(@intCast(i), @intCast(row), &.{c}, .{}, .none);
+    }
+    try layOut(&h, &.{at});
+    _ = try h.frame(o);
+    try expectLayersAgree(&h, o);
+
+    const whole: visor.Rect = .{ .col = 0, .row = 0, .cols = size.cols, .rows = size.rows };
+    const band: visor.Rect = .{ .col = 0, .row = 2, .cols = size.cols, .rows = 7 };
+    for ([_]visor.Rect{ whole, band }) |rect| {
+        h.screen.scroll(rect, 1);
+        try layOut(&h, &.{at});
+        try testing.expect((try h.frame(o)).scrolled > 0);
+        try expectLayersAgree(&h, o);
+    }
 }
 
 //=========================================================================

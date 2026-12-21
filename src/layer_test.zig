@@ -178,6 +178,49 @@ test "after a resize every picture is placed again, and one that left is still d
     try expect.equal(@as(u32, 0), (try f.draw()).placements);
 }
 
+test "a frame written as a scroll places every picture again, after the scroll that moved them" {
+    var f: Fixture = try .init(testing.allocator, 10, 12);
+    defer f.deinit();
+    f.caps.scroll_detection = true;
+    f.caps.su = true;
+    f.caps.decstbm = true;
+    const inside: Layer = .{ .image = .fromRaw(1), .rect = .{ .col = 5, .row = 4, .cols = 2, .rows = 2 } };
+    const above: Layer = .{ .image = .fromRaw(2), .rect = .{ .col = 5, .row = 0, .cols = 2, .rows = 1 } };
+    for (0..12) |row| {
+        var buf: [8]u8 = undefined;
+        const text = try std.mem.print(&buf, "r{d:0>2}", .{row});
+        for (text, 0..) |c, i| try f.screen.write(@intCast(i), @intCast(row), &.{c}, .{}, .none);
+    }
+    try f.layers.declare(inside);
+    try f.layers.declare(above);
+    _ = try f.draw();
+
+    // The whole screen, up and down, and a band inside it: each time the
+    // program keeps its pictures where they were.
+    const whole: Rect = .fromSize(f.screen.dimensions());
+    const band: Rect = .{ .col = 0, .row = 2, .cols = 10, .rows = 8 };
+    for ([_]struct { rect: Rect, rows: i32, bytes: []const u8 }{
+        .{ .rect = whole, .rows = 1, .bytes = "\x1b[1S" },
+        .{ .rect = whole, .rows = -1, .bytes = "\x1b[1T" },
+        .{ .rect = band, .rows = 1, .bytes = "\x1b[1S" },
+    }) |case| {
+        f.screen.scroll(case.rect, case.rows);
+        try f.layers.declare(inside);
+        try f.layers.declare(above);
+        const stats = try f.draw();
+        try testing.expect(stats.scrolled > 0);
+        try expect.equal(@as(u32, 2), stats.placements);
+        const scrolled = std.mem.find(u8, f.written(), case.bytes).?;
+        const placed = std.mem.find(u8, f.written(), "\x1b_Ga=p").?;
+        try testing.expect(scrolled < placed);
+
+        // And once placed, they are known where they are again.
+        try f.layers.declare(inside);
+        try f.layers.declare(above);
+        try expect.equal(@as(usize, 0), (try f.draw()).bytes);
+    }
+}
+
 test "a picture swapped for another is placed before the old one goes" {
     var f: Fixture = try .init(testing.allocator, 20, 6);
     defer f.deinit();
