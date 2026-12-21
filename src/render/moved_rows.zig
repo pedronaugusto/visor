@@ -73,6 +73,8 @@ pub fn Rows(comptime render: type) type {
         fn detect(r: *Renderer, comptime fit: Profile, s: *const Screen) ?Found {
             const caps = r.caps;
             const rows = r.dimensions().rows;
+            // Without SU and SD there is nothing to write the scroll with.
+            if (!caps.su) return null;
             if (rows < 3 or r.repaint_all) return null;
             if (s.damage.count() < min_dirty_rows) return null;
             for (r.force) |f| if (f) return null;
@@ -97,6 +99,8 @@ pub fn Rows(comptime render: type) type {
             const bottom = if (up) band.last + distance else band.last;
             if (up and bottom >= rows) return null;
             if (!up and band.first < distance) return null;
+            // Rows inside the screen move alone only in a region of their own.
+            if (!caps.decstbm and (top > 0 or bottom + 1 < rows)) return null;
 
             var i = band.first;
             while (i <= band.last) : (i += 1) {

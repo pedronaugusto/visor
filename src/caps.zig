@@ -123,17 +123,22 @@ pub const Caps = struct {
     /// erases in the default style, so this decides nothing today and is
     /// here because an erase in a coloured style is the next thing to want.
     bce: bool = false,
-    /// `ECH`, erase character.
+    /// `ECH`, erase character. Without it a run of blanks inside a row is
+    /// written as blanks.
     ech: bool = true,
     /// `REP`, repeat the last graphic character.
     rep: bool = false,
-    /// `SU` and `SD`, scroll the region up and down.
+    /// `SU` and `SD`, scroll the region up and down. Without them no frame
+    /// is written as a scroll.
     su: bool = false,
-    /// `IL` and `DL`, insert and delete lines.
+    /// `IL` and `DL`, insert and delete lines. The renderer writes neither,
+    /// so this decides nothing today.
     il: bool = false,
-    /// `HPA`, absolute column positioning.
+    /// `HPA`, absolute column positioning. Without it a move along a row is
+    /// relative, or names the row as well.
     hpa: bool = true,
-    /// `DECSTBM`, a scrolling region narrower than the screen.
+    /// `DECSTBM`, a scrolling region narrower than the screen. Without it
+    /// only a scroll of the whole screen is written as one.
     decstbm: bool = false,
     /// Whether to look for a frame whose rows moved and write it as a
     /// scroll rather than as a repaint.
@@ -142,8 +147,8 @@ pub const Caps = struct {
     /// a full repaint's emit on every frame, and pays only on the frames
     /// where rows really moved. A caller whose program scrolls — a log, a
     /// pager, an editor — turns it on; one that draws a dashboard does not.
-    /// It also needs `decstbm` and `su` unless the region is the whole
-    /// screen.
+    /// It also needs `su`, and `decstbm` unless the rows that moved are the
+    /// whole screen.
     scroll_detection: bool = false,
     /// Mode 8452: after a sixel, the cursor is left to the right of the
     /// graphic rather than below it, so a picture can reach the bottom row

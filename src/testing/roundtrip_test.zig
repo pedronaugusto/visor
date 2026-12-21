@@ -145,6 +145,8 @@ const Harness = struct {
             .truecolor = true,
             .sync = true,
             .scroll_detection = true,
+            .su = true,
+            .decstbm = true,
             .rep = true,
             .explicit_width = measure.method == .explicit,
             .scaled_text = true,

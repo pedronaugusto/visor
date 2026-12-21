@@ -184,6 +184,7 @@ test "a frame in which one row scrolled is a scroll, not a repaint" {
     var b: Bench = try .init(testing.allocator, 120, 40);
     defer b.deinit();
     b.renderer.caps.scroll_detection = true;
+    b.renderer.caps.su = true;
     try b.paint(0);
     _ = try b.draw();
 

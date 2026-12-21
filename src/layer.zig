@@ -1190,7 +1190,7 @@ pub const Layers = struct {
                 const bottom = @min(@as(u32, was.rect.row) + was.rect.rows, l.size.cells.rows);
                 while (row < bottom) : (row += 1) {
                     try morse.cursorTo(w, .{ .row = row + 1, .col = @as(u32, was.rect.col) + 1 });
-                    try morse.eraseChars(w, cols);
+                    if (caps.ech) try morse.eraseChars(w, cols) else try w.splatByteAll(' ', cols);
                 }
             }
             l.inline_dirty = true;

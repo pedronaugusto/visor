@@ -1387,7 +1387,7 @@ pub const Renderer = struct {
             cost += r.moveCost(state, col, row);
             if (erase_tail and col == erase_from) {
                 const blanks = to - col + 1;
-                if (erases(blanks)) {
+                if (erases(blanks, caps)) {
                     cost += setStyleCost(r, state, .{});
                     cost += setLinkCost(state, s, .none, caps);
                     return cost + morse.cost.eraseChars(blanks);
@@ -1642,7 +1642,7 @@ pub const Renderer = struct {
             try r.moveTo(out, col, row, stats);
             if (erase_tail and col == erase_from) {
                 const blanks = to - col + 1;
-                if (erases(blanks)) {
+                if (erases(blanks, caps)) {
                     try r.setStyle(out, .{}, stats);
                     try r.setLink(out, s, .none, stats);
                     try morse.eraseChars(out, blanks);
@@ -1660,7 +1660,7 @@ pub const Renderer = struct {
                 var bytes: [256]u8 = undefined;
                 var n: usize = 0;
                 while (col <= to and n < bytes.len) {
-                    if (erase_tail and col == erase_from and erases(to - col + 1)) break;
+                    if (erase_tail and col == erase_from and erases(to - col + 1, caps)) break;
                     const next = visibleAs(fit, cells[col], caps);
                     if (next.shape.kind != .narrow or next.isScaled() or !next.text.isAscii() or
                         next.link != c.link or !cellmod.sameBytes(Style, &next.style, &c.style)) break;
@@ -1910,16 +1910,16 @@ pub const Renderer = struct {
 
         const cost: usize = if (r.region != null) region: {
             const origin: Point = .{ .col = 0, .row = 0 };
-            const from_origin = plan(origin, there, .region);
+            const from_origin = plan(origin, there, .region, r.caps.hpa);
             const via_origin = morse.cost.cursorRestore() + if (col == 0 and row == 0) 0 else from_origin.cost;
             if (state.cursor) |at| {
-                const direct = plan(at, there, .region);
+                const direct = plan(at, there, .region, r.caps.hpa);
                 if (direct.cost <= via_origin) break :region direct.cost;
             }
             state.style = .{};
             break :region via_origin;
         } else if (state.cursor) |at|
-            plan(at, there, .screen).cost
+            plan(at, there, .screen, r.caps.hpa).cost
         else
             absoluteCost(there);
         state.cursor = there;
@@ -1935,7 +1935,7 @@ pub const Renderer = struct {
         if (r.region != null) {
             try r.moveWithin(out, there);
         } else if (r.own_cursor) |at| {
-            try writeMove(out, at, there);
+            try writeMove(out, at, there, r.caps.hpa);
         } else {
             try morse.cursorTo(out, .{ .row = row + 1, .col = col + 1 });
         }
@@ -1948,10 +1948,10 @@ pub const Renderer = struct {
     /// restore to the saved origin followed by a relative move from there.
     fn moveWithin(r: *Renderer, out: *Writer, to: Point) Error!void {
         const origin: Point = .{ .col = 0, .row = 0 };
-        const from_origin = plan(origin, to, .region);
+        const from_origin = plan(origin, to, .region, r.caps.hpa);
         const via_origin = morse.cost.cursorRestore() + if (to.col == 0 and to.row == 0) 0 else from_origin.cost;
         if (r.own_cursor) |at| {
-            const direct = plan(at, to, .region);
+            const direct = plan(at, to, .region, r.caps.hpa);
             if (direct.cost <= via_origin) {
                 try emitMove(out, at, to, direct.choice);
                 return;
@@ -2136,10 +2136,10 @@ fn linkParams(params: []const u8) ?[]const u8 {
     return if (params.len == 0) null else params;
 }
 
-/// Whether a run of `blanks` default blanks is shorter erased, `CSI n X`,
-/// than written a byte a blank.
-fn erases(blanks: u32) bool {
-    return blanks > morse.cost.eraseChars(blanks);
+/// Whether a run of `blanks` default blanks goes out erased, `CSI n X`: the
+/// terminal has it, and it is shorter than a byte a blank.
+fn erases(blanks: u32, caps: Caps) bool {
+    return caps.ech and blanks > morse.cost.eraseChars(blanks);
 }
 
 /// Whether `same` more copies of a one-byte-or-more glyph are shorter as
@@ -2411,28 +2411,31 @@ fn absoluteCost(to: Point) usize {
 ///
 /// Every candidate is costed in bytes and the shortest wins; an absolute move
 /// is the tie-break, because it is the one that is right whatever the
-/// terminal did with the last one.
-fn writeMove(out: *Writer, at: Point, to: Point) Writer.Error!void {
-    try emitMove(out, at, to, plan(at, to, .screen).choice);
+/// terminal did with the last one. `hpa` says a move may name a column alone.
+fn writeMove(out: *Writer, at: Point, to: Point, hpa: bool) Writer.Error!void {
+    try emitMove(out, at, to, plan(at, to, .screen, hpa).choice);
 }
 
 /// What the cursor's rows are counted against.
 const Addressing = enum {
     /// The terminal's own rows, so an absolute move is available.
     screen,
-    /// A saved origin, so only relative moves and absolute columns are.
+    /// A saved origin, so only relative moves, and absolute columns where
+    /// the terminal has them.
     region,
 };
 
-/// The cheapest move from `at` to `to`, and what it costs.
-fn plan(at: Point, to: Point, addressing: Addressing) struct { choice: Move, cost: usize } {
+/// The cheapest move from `at` to `to`, and what it costs. Without `hpa` no
+/// move names a column alone, and every pair of places still has one that
+/// does not.
+fn plan(at: Point, to: Point, addressing: Addressing, hpa: bool) struct { choice: Move, cost: usize } {
     var best: usize = std.math.maxInt(usize);
     var choice: Move = .absolute;
     if (addressing == .screen) best = absoluteCost(to);
 
     if (at.row == to.row) {
         if (to.col == 0) best = pick(&choice, .carriage_return, 1, best);
-        best = pick(&choice, .column, morse.cost.cursorColumn(@as(u32, to.col) + 1), best);
+        if (hpa) best = pick(&choice, .column, morse.cost.cursorColumn(@as(u32, to.col) + 1), best);
         if (to.col > at.col) {
             best = pick(&choice, .right, morse.cost.cursorRight(to.col - at.col), best);
         } else if (to.col < at.col) {
@@ -2462,7 +2465,7 @@ fn plan(at: Point, to: Point, addressing: Addressing) struct { choice: Move, cos
         const next = if (down) morse.cost.cursorNextLine(to.row - at.row) else morse.cost.cursorPrevLine(at.row - to.row);
         const column = morse.cost.cursorColumn(@as(u32, to.col) + 1);
         const right = morse.cost.cursorRight(to.col);
-        best = pick(&choice, if (down) .down_then_column else .up_then_column, vertical + column, best);
+        if (hpa) best = pick(&choice, if (down) .down_then_column else .up_then_column, vertical + column, best);
         best = pick(&choice, if (down) .next_line_then_right else .prev_line_then_right, next + right, best);
     }
     return .{ .choice = choice, .cost = best };
@@ -3327,6 +3330,41 @@ test "arithmetic row prices match emitted rows" {
     f.renderer.style = .{ .bold = true, .fg = .ansi(.cyan) };
     try Check.row(&f, false);
     try Check.row(&f, true);
+
+    // The same on a terminal without ECH or HPA.
+    f.caps.ech = false;
+    f.renderer.hpa = false;
+    try Check.row(&f, false);
+    try Check.row(&f, true);
+    f.renderer.region = null;
+    try Check.row(&f, false);
+    try Check.row(&f, true);
+}
+
+test "a terminal without ECH or HPA is given neither" {
+    var f: Fixture = try .init(testing.allocator, 60, 3);
+    defer f.deinit();
+    var t: Term = try .init(testing.allocator, f.screen.dimensions());
+    defer t.deinit();
+    t.setMethod(.unicode);
+    f.caps.ech = false;
+    f.caps.hpa = false;
+    for (0..3) |row| {
+        for (0..60) |col| try f.screen.write(@intCast(col), @intCast(row), "x", .{ .bold = true }, .none);
+    }
+    _ = try f.draw();
+    try t.feed(f.written());
+
+    // Twenty blanks inside a row are written as blanks, and a change far
+    // along the same row is reached without naming its column.
+    try f.screen.fill(.{ .col = 4, .row = 1, .cols = 20, .rows = 1 }, .blank(.{}));
+    try f.screen.write(50, 1, "y", .{}, .none);
+    try f.screen.write(2, 2, "z", .{}, .none);
+    _ = try f.draw();
+    try testing.expect(std.mem.find(u8, f.written(), "X") == null);
+    try testing.expect(std.mem.find(u8, f.written(), "G") == null);
+    try t.feed(f.written());
+    try term_mod.expectScreensEqual(&f.screen, t.screen());
 }
 
 test "a row the diff writes as one run from the first column is the paint, byte for byte" {
@@ -4001,6 +4039,8 @@ test "inline mode never writes a scrolling region" {
     var f: Fixture = try .init(testing.allocator, 10, 12);
     defer f.deinit();
     f.renderer.caps.scroll_detection = true;
+    f.renderer.caps.su = true;
+    f.renderer.caps.decstbm = true;
     f.out.clearRetainingCapacity();
     try f.renderer.enter(&f.out.writer, .@"inline", .{});
     for (0..12) |row| {
@@ -4363,8 +4403,47 @@ test "the shortest cursor move is the one written" {
     for (cases) |case| {
         var buffer: [32]u8 = undefined;
         var out: Writer = .fixed(&buffer);
-        try writeMove(&out, case.from, case.to);
+        try writeMove(&out, case.from, case.to, true);
         try testing.expectEqualStrings(case.bytes, out.buffered());
+    }
+}
+
+test "without HPA no move names a column alone, and every move still lands" {
+    // The bytes on a screen whose rows are known by number.
+    const cases = [_]struct { from: Point, to: Point, bytes: []const u8 }{
+        .{ .from = .{ .col = 9, .row = 0 }, .to = .{ .col = 1, .row = 0 }, .bytes = "\x1b[8D" },
+        .{ .from = .{ .col = 1, .row = 0 }, .to = .{ .col = 40, .row = 0 }, .bytes = "\x1b[39C" },
+        .{ .from = .{ .col = 4, .row = 1 }, .to = .{ .col = 40, .row = 9 }, .bytes = "\x1b[10;41H" },
+    };
+    for (cases) |case| {
+        var buffer: [32]u8 = undefined;
+        var out: Writer = .fixed(&buffer);
+        try writeMove(&out, case.from, case.to, false);
+        try testing.expectEqualStrings(case.bytes, out.buffered());
+    }
+
+    // Every pair of places, from a saved origin too: written, priced and
+    // read back.
+    const size: Size = .{ .cols = 12, .rows = 5 };
+    for ([_]Addressing{ .screen, .region }) |addressing| {
+        for (0..size.area()) |a| for (0..size.area()) |b| {
+            if (a == b) continue;
+            const at: Point = .{ .col = @intCast(a % size.cols), .row = @intCast(a / size.cols) };
+            const to: Point = .{ .col = @intCast(b % size.cols), .row = @intCast(b / size.cols) };
+            var buffer: [32]u8 = undefined;
+            var out: Writer = .fixed(&buffer);
+            try morse.cursorTo(&out, @as(u32, at.row) + 1, @as(u32, at.col) + 1);
+            const start = out.buffered().len;
+            const planned = plan(at, to, addressing, false);
+            try emitMove(&out, at, to, planned.choice);
+            const move = out.buffered()[start..];
+            try expect.equal(planned.cost, move.len);
+            try testing.expect(std.mem.find(u8, move, "G") == null);
+            var t: Term = try .init(testing.allocator, size);
+            defer t.deinit();
+            try t.feed(out.buffered());
+            try expect.equal(to, t.position());
+        };
     }
 }
 

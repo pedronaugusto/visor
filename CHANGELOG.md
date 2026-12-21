@@ -68,6 +68,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `Input.nextWithin` settles a lone `ESC` (or `ESC [`, `ESC O`) once `Options.escape` has passed since it was held, however many calls that takes: a program that polls at a frame's deadline, shorter than the escape timeout, gets the Escape key. A resize or a console record that is no key does not start the timeout again. Bytes already waiting are read first, so a sequence whose rest came between two calls is still that sequence.
 - A frame written as a scroll (`Caps.scroll_detection`) places every kitty picture again after it: the terminal moves its pictures with the rows, and each stays where the program declared it.
+- `Caps.su`, `Caps.decstbm`, `Caps.ech` and `Caps.hpa` decide what a frame is made of, as their docs say: without `su` no frame is written as a scroll, and without `decstbm` only one of the whole screen; without `ech` a run of blanks inside a row, and the cells `Layers.clear` blanks, are written as blanks; without `hpa` a move is relative or names the row as well. `su` and `decstbm` are off until the program sets them, so a program that turns `scroll_detection` on sets them too, for a terminal that has the sequences.
 
 ## [0.6.0] - 2026-12-20
 

@@ -35,7 +35,7 @@ const Fixture = struct {
         var s: Screen = try .init(gpa, size);
         errdefer s.deinit();
         s.measure = .unicode;
-        var r: Renderer = try .init(gpa, size, .{ .width_method = .unicode, .osc8 = true, .scroll_detection = true });
+        var r: Renderer = try .init(gpa, size, .{ .width_method = .unicode, .osc8 = true, .su = true, .decstbm = true, .scroll_detection = true });
         errdefer r.deinit();
         r.shown = false;
         r.own_cursor = .{ .col = 0, .row = 0 };
@@ -139,6 +139,43 @@ test "the detector is off unless the caller asks for it" {
     f.screen.scroll(.fromSize(f.screen.dimensions()), 1);
     const stats = try f.draw();
     try expect.equal(@as(u32, 0), stats.scrolled);
+}
+
+test "a scroll is written only with the sequences the terminal has" {
+    // Without DECSTBM the whole screen still scrolls and a band inside it
+    // is drawn; without SU nothing scrolls. Each way the terminal ends up
+    // holding the screen.
+    const cases = [_]struct { su: bool, decstbm: bool, whole: bool, scrolls: bool }{
+        .{ .su = true, .decstbm = true, .whole = false, .scrolls = true },
+        .{ .su = true, .decstbm = false, .whole = false, .scrolls = false },
+        .{ .su = true, .decstbm = false, .whole = true, .scrolls = true },
+        .{ .su = false, .decstbm = true, .whole = false, .scrolls = false },
+        .{ .su = false, .decstbm = true, .whole = true, .scrolls = false },
+    };
+    for (cases) |case| {
+        var f: Fixture = try .init(testing.allocator, 10, 12);
+        defer f.deinit();
+        var t: term.Term = try .init(testing.allocator, f.screen.dimensions());
+        defer t.deinit();
+        t.setMethod(.unicode);
+        f.renderer.shown = null;
+        f.renderer.own_cursor = null;
+        f.caps.su = case.su;
+        f.caps.decstbm = case.decstbm;
+        try f.number();
+        _ = try f.draw();
+        try t.feed(f.out.written());
+
+        f.screen.scroll(if (case.whole) .fromSize(f.screen.dimensions()) else .{ .col = 0, .row = 2, .cols = 10, .rows = 8 }, 1);
+        const stats = try f.draw();
+        try expect.equal(case.scrolls, stats.scrolled != 0);
+        if (!case.scrolls) {
+            try testing.expect(std.mem.find(u8, f.out.written(), "S") == null);
+            try testing.expect(std.mem.find(u8, f.out.written(), "\x1b[r") == null);
+        }
+        try t.feed(f.out.written());
+        try term.expectScreensEqual(&f.screen, t.screen());
+    }
 }
 
 test "a scroll the rows do not really make is refused" {

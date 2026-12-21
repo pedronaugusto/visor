@@ -1173,6 +1173,22 @@ test "inline pictures golden bytes use morse's single writers with clipped cells
     try testing.expectEqualStrings("\x1b[3;8H\x1b]1337;MultipartFile=size=7;width=1;height=2;preserveAspectRatio=0;inline=1;doNotMoveCursor=1\x1b\\\x1b]1337;FilePart=UE5H\x1b\\\x1b]1337;FilePart=bW9y\x1b\\\x1b]1337;FilePart=ZQ==\x1b\\\x1b]1337;FileEnd\x1b\\", f.written());
 }
 
+test "clearing inline pictures blanks their cells, erased where the terminal has ECH" {
+    for ([_]struct { ech: bool, bytes: []const u8 }{
+        .{ .ech = true, .bytes = "\x1b[1;2H\x1b[2X\x1b[2;2H\x1b[2X" },
+        .{ .ech = false, .bytes = "\x1b[1;2H  \x1b[2;2H  " },
+    }) |case| {
+        var f = try inlineFixture(.sixel);
+        defer f.deinit();
+        f.caps.ech = case.ech;
+        try f.layers.declare(.{ .image = .fromRaw(7), .rect = .{ .col = 1, .row = 0, .cols = 2, .rows = 2 } });
+        _ = try f.draw();
+        f.out.clearRetainingCapacity();
+        try f.layers.clear(&f.out.writer, f.caps);
+        try testing.expectEqualStrings(case.bytes, f.written());
+    }
+}
+
 test "inline pictures reject malformed pixels before replacing a usable image" {
     var f = try inlineFixture(.sixel);
     defer f.deinit();
