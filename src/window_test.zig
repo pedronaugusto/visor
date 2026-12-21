@@ -139,6 +139,51 @@ test "print wrapping by word breaks at a space" {
     try testing.expectEqualStrings("brown fox ", rowText(&s, 1, &buf));
 }
 
+test "a word that ends at the window's edge breaks at the space after it, which takes no row" {
+    const Case = struct { cols: u16, segments: []const Window.Segment, rows: []const []const u8 };
+    const cases = [_]Case{
+        .{ .cols = 5, .segments = &.{.{ .text = "hello world" }}, .rows = &.{ "hello", "world", "" } },
+        .{ .cols = 5, .segments = &.{.{ .text = "hello   world" }}, .rows = &.{ "hello", "world", "" } },
+        .{ .cols = 5, .segments = &.{ .{ .text = "hello" }, .{ .text = " " }, .{ .text = " world" } }, .rows = &.{ "hello", "world", "" } },
+        .{ .cols = 5, .segments = &.{.{ .text = "hello \nworld" }}, .rows = &.{ "hello", "world", "" } },
+        .{ .cols = 5, .segments = &.{.{ .text = "hello abcdefg" }}, .rows = &.{ "hello", "abcde", "fg" } },
+        .{ .cols = 12, .segments = &.{.{ .text = "hello world! foo" }}, .rows = &.{ "hello world!", "foo", "" } },
+    };
+    var buf: [64]u8 = undefined;
+    for (cases) |case| {
+        var s = try made(case.cols, 3);
+        defer s.deinit();
+        const at = try s.window().print(case.segments, .{ .wrap = .word });
+        try testing.expect(!at.overflow);
+        for (case.rows, 0..) |want, row| try testing.expectEqualStrings(want, std.mem.trimEnd(u8, rowText(&s, @intCast(row), &buf), " "));
+    }
+
+    // Spaces alone past the last row's edge are nothing that did not fit; a
+    // word after them is.
+    var s = try made(5, 1);
+    defer s.deinit();
+    const at = try s.window().printSegment(.{ .text = "hello  " }, .{ .wrap = .word });
+    try expect.equal(Window.Print{ .col = 5, .row = 0, .overflow = false }, at);
+    try testing.expect((try s.window().printSegment(.{ .text = "hello  w" }, .{ .wrap = .word })).overflow);
+}
+
+test "print by word fills the rows wrap measures, at every width that holds the words" {
+    const text = "hello world! foo bar  baz qux";
+    var rows: [text.len]textmod.Row = undefined;
+    var buf: [64]u8 = undefined;
+    for (6..text.len + 2) |cols| {
+        var s = try made(@intCast(cols), 8);
+        defer s.deinit();
+        const at = try s.window().printSegment(.{ .text = text }, .{ .wrap = .word });
+        const n = textmod.wrap(text, @intCast(cols), .word, .unicode, &rows);
+        try expect.equal(n, @as(usize, at.row) + 1);
+        for (rows[0..n], 0..) |row, i| {
+            const want = std.mem.trimEnd(u8, text[row.start..row.end], " ");
+            try testing.expectEqualStrings(want, std.mem.trimEnd(u8, rowText(&s, @intCast(i), &buf), " "));
+        }
+    }
+}
+
 test "print not wrapping drops what does not fit and says so" {
     var s = try made(4, 2);
     defer s.deinit();

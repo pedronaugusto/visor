@@ -451,8 +451,9 @@ pub fn WindowApi(comptime screen_module: type) type {
             /// With `commit = false`, only measures and never allocates. Committed
             /// printing can allocate when it interns a previously unseen grapheme
             /// longer than six bytes, by the same rule as `Screen.write`. A newline
-            /// always ends a row; a word break looks ahead within one segment, so a
-            /// word split across two segments breaks at the join.
+            /// always ends a row; a word break swallows the spaces it broke at, and
+            /// looks ahead within one segment, so a word split across two segments
+            /// breaks at the join.
             pub fn print(w: Window, segments: []const Segment, options: PrintOptions) Screen.DrawError!Print {
                 var at: Print = .{ .col = options.col, .row = options.row };
                 if (w.own_rect.isEmpty()) {
@@ -580,7 +581,11 @@ pub fn WindowApi(comptime screen_module: type) type {
                         }
                         continue;
                     }
-                    if (options.wrap == .word and g.len == 1 and g[0] == ' ' and at.col == 0) continue;
+                    // A space where the row is full is the break itself, as in
+                    // `wrap`: it takes no cell, and neither do the spaces
+                    // that begin a row. The row ends when something else does
+                    // not fit in it.
+                    if (options.wrap == .word and g.len == 1 and g[0] == ' ' and (at.col == 0 or at.col >= w.own_rect.cols)) continue;
                     if (options.wrap == .word and atWordStart(segment.text, found.start)) {
                         const word = wordWidth(w, segment.text, found.start);
                         if (@as(u32, at.col) + word > w.own_rect.cols and word <= w.own_rect.cols) {
