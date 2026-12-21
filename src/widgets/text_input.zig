@@ -524,19 +524,21 @@ pub const TextInput = struct {
 
         /// Replaces the whole text, as one edit that can be undone.
         pub fn replaceAll(b: *Buffer, bytes: []const u8) std.mem.Allocator.Error!void {
-            b.anchor = null;
             try b.replace(0, b.own_text.items.len, bytes, .other);
         }
 
         /// Replaces the whole text and forgets every edit: a fresh input,
-        /// after the text was sent, say.
+        /// after the text was sent, say. Nothing changes when the allocation
+        /// fails.
         pub fn reset(b: *Buffer, bytes: []const u8) std.mem.Allocator.Error!void {
+            try b.own_text.ensureTotalCapacity(b.gpa, bytes.len);
             b.own_text.clearRetainingCapacity();
-            try b.own_text.appendSlice(b.gpa, bytes);
+            b.own_text.appendSliceAssumeCapacity(bytes);
             b.own_cursor = bytes.len;
             b.anchor = null;
             b.goal = null;
             b.clearHistory();
+            b.assertState();
         }
 
         /// Ends the edit being made, so the next starts an undo step of its
@@ -1251,6 +1253,36 @@ test "a failed edit leaves the text, the cursor and the history as they were" {
         try testing.expect(try b.undo());
         try testing.expectEqualStrings("abc", b.text());
     }
+}
+
+test "a reset or a whole replacement that cannot allocate changes nothing" {
+    var failing: std.testing.FailingAllocator = .init(testing.allocator, .{});
+    var b: Edited = try .initText(failing.allocator(), "abc");
+    defer b.deinit();
+    try b.insert("d");
+    b.move(.left, true);
+    failing.fail_index = failing.alloc_index;
+    failing.resize_fail_index = failing.resize_index;
+    const long = shakedown.corpus.repeat("a much longer text than any capacity held ", 100);
+    for (0..2) |which| {
+        try expect.failure(error.OutOfMemory, if (which == 0) b.reset(long) else b.replaceAll(long));
+        try testing.expectEqualStrings("abcd", b.text());
+        try expect.equal(@as(usize, 3), b.cursor());
+        try testing.expectEqualStrings("d", b.selectedText());
+        try testing.expect(b.canUndo());
+    }
+    try testing.expect(try b.undo());
+    try testing.expectEqualStrings("abc", b.text());
+}
+
+test "undoing a whole replacement puts the selection back" {
+    var b: Edited = try .initText(testing.allocator, "one two");
+    defer b.deinit();
+    b.move(.word_left, true);
+    try b.replaceAll("three");
+    try expect.equal(@as(?TextInput.Range, null), b.selection());
+    try testing.expect(try b.undo());
+    try testing.expectEqualStrings("two", b.selectedText());
 }
 
 /// Edits of every kind, at random, held to what undo and redo must give

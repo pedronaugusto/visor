@@ -72,6 +72,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On Linux a picture's shared memory is had whole before any of it is written: one that `/dev/shm` has no room for goes in the escape code, from `Layers.transmit` and `Layers.prepare` alike, and leaves no object behind.
 - `Window.print` and `printSegment` under `.word` break where a word ends at the window's edge: the spaces after it are the break, as in `visor.wrap`, and take no cell of the next row, no row of their own, and are not an overflow.
 - `Term` passes over a device control string (a sixel, `ESC P ... ST`), and the two other strings it does not act on (`ESC X`, `ESC ^`), whole, where it is fed: a frame with a sixel picture reads back equal to the screen it drew.
+- `TextInput.Buffer.reset` and `replaceAll` change nothing when their allocation fails: the text, the cursor, the selection and the history stay as they were. Undoing a `replaceAll` puts back the selection it replaced, as undoing any other edit does.
 
 ## [0.6.0] - 2026-12-20
 
