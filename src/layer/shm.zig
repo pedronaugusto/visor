@@ -123,7 +123,8 @@ pub const Mapping = struct {
 /// A new object named `name`, `len` bytes long, mapped for the caller to
 /// fill: a picture written there is in the object, with no copy. Fails
 /// when one of the name exists (never overwritten: it may be one the
-/// terminal has not read).
+/// terminal has not read), and on Linux when `/dev/shm` has no room for all
+/// of it, so that every byte of a mapping it returns can be written.
 ///
 /// The object is memory, as `shm_open` makes it, so it takes no
 /// `std.Io`: with libc through `shm_open`, on Linux without it through
@@ -139,6 +140,7 @@ pub fn create(name: Name, len: usize) PutError!Mapping {
     // an object is sized once, and a zero-sized one cannot be mapped
     const size = @max(len, 1);
     try truncate(fd, size);
+    try reserve(fd, size);
     const map = std.posix.mmap(null, size, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED }, fd, 0) catch return error.SharedMemory;
     return .{ .memory = map, .len = len, .held = {} };
 }
@@ -258,6 +260,27 @@ fn truncate(fd: std.posix.fd_t, size: usize) PutError!void {
     if (linux.errno(linux.ftruncate(fd, @intCast(size))) != .SUCCESS) return error.SharedMemory;
 }
 
+/// Takes the memory of a sized object now, on Linux: `/dev/shm` is a file
+/// system with a limit of its own, sizing a file there takes nothing from
+/// it, and a write through a mapping has no way to say there is none left.
+fn reserve(fd: std.posix.fd_t, size: usize) PutError!void {
+    if (builtin.target.os.tag != .linux) return;
+    const linux = std.os.linux;
+    // The whole at once, which a size past the limit fails without taking
+    // any. A signal gives back what the call had taken, so what it cuts
+    // short goes on in smaller pieces, each kept once it is had.
+    var piece = size;
+    var had: usize = 0;
+    while (had < size) {
+        const len = @min(piece, size - had);
+        switch (linux.errno(linux.fallocate(fd, 0, @intCast(had), @intCast(len)))) {
+            .SUCCESS => had += len,
+            .INTR => piece = @max(len / 2, std.heap.page_size_min),
+            else => return error.SharedMemory,
+        }
+    }
+}
+
 fn closeFd(fd: std.posix.fd_t) void {
     if (builtin.link_libc) _ = std.c.close(fd) else _ = std.os.linux.close(fd);
 }
@@ -288,6 +311,30 @@ test "a picture written where an object is mapped is the object's" {
     var back: [64]u8 = @splat(0);
     try expect.equalSlices(u8, "pixels", try readBack(&back, name, 6));
     try expect.failure(error.SharedMemory, create(name, 6));
+}
+
+test "an object there is no room for is refused, and nothing of it is left" {
+    if (builtin.target.os.tag != .linux) return error.SkipZigTest;
+    if (builtin.target.cpu.arch != .x86_64 and builtin.target.cpu.arch != .aarch64) return error.SkipZigTest;
+    const linux = std.os.linux;
+    // `struct statfs`: the file system's type, a block's size, and how many
+    // blocks it may hold.
+    var about: [32]u64 = @splat(0);
+    if (linux.errno(linux.syscall2(.statfs, @intFromPtr("/dev/shm"), @intFromPtr(&about))) != .SUCCESS) return error.SkipZigTest;
+    const tmpfs = 0x01021994;
+    // One with no limit counts no blocks, and has no size it would refuse.
+    if (about[0] != tmpfs or about[2] == 0) return error.SkipZigTest;
+    const over: usize = @intCast((about[2] + 1) * about[1]);
+
+    const name = nextName();
+    defer release(name, {});
+    const refused: PutError!void = if (create(name, over)) |map| map.unmap() else |err| err;
+    try expect.failure(error.SharedMemory, refused);
+
+    // The name is free again, and an object that fits is had whole.
+    const map = try create(name, 1 << 16);
+    defer map.unmap();
+    @memset(map.bytes(), 0xa5);
 }
 
 test "a name is a slash and no other, and fits every system" {

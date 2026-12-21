@@ -547,7 +547,9 @@ picture that cost a frame costs a copy (a full-screen picture on a 4K display,
 from about 15 ms to under 3). The first one asks for an answer; an error, or no
 answer within the grace period, turns the medium off for this configuration, and that picture
 is refused so the program sends it again in the escape code, which is what a
-terminal on another machine, over ssh, gets from then on. An object the
+terminal on another machine, over ssh, gets from then on. A picture the system
+has no room for there (a full `/dev/shm`, on Linux) goes in the escape code,
+and so do the ones after it. An object the
 terminal did not read is unlinked, never left behind. On Windows the object
 is a named file mapping, as the kitty protocol names it there: the terminal
 opens, reads and closes it, and `Layers` keeps the handle that made it until
