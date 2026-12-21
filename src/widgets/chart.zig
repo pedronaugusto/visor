@@ -30,7 +30,9 @@ pub const Axis = struct {
     /// sits at the low end and the last at the high end, and any in between
     /// are spread evenly.
     labels: []const []const u8 = &.{},
-    /// A name for the side, drawn at its high end.
+    /// A name for the side, drawn at its high end: the x axis's where its
+    /// line ends, the y axis's on a row above the plot, left out when that
+    /// row is the only one the plot has.
     title: ?[]const u8 = null,
     /// The style the axis line draws in.
     style: Style = .{ .dim = true },
@@ -87,28 +89,45 @@ pub const Chart = struct {
         const axis_col = gutter;
         if (win.cols() <= @as(u32, axis_col) + 1 or win.rows() <= @as(u32, label_row) + 1) return;
         const axis_row = win.rows() - 1 - label_row;
+        const top: u16 = if (c.y.title != null and axis_row > 1) 1 else 0;
         const plot = win.child(.{
             .col = axis_col + 1,
-            .row = 0,
+            .row = top,
             .cols = win.cols() - axis_col - 1,
-            .rows = axis_row,
+            .rows = axis_row - top,
         });
 
         const measure = win.screen().measure;
         const up = visor.fallback(axis_up, &.{axis_up}, "|", measure);
         const corner = visor.fallback(axis_corner, &.{axis_corner}, "+", measure);
         const along = visor.fallback(axis_along, &.{axis_along}, "-", measure);
-        var row: u16 = 0;
+        var row: u16 = top;
         while (row < axis_row) : (row += 1) {
             try win.write(axis_col, row, up, c.y.style, .none);
         }
         try win.write(axis_col, axis_row, corner, c.x.style, .none);
+        // The x title stands at the end of its line, a column kept clear
+        // between them.
+        const room = win.cols() - axis_col - 1;
+        const title: u16 = if (c.x.title) |t| @min(win.width(t), room) else 0;
+        const kept: u16 = if (title == 0) 0 else @min(title + 1, room);
         var col: u16 = axis_col + 1;
-        while (col < win.cols()) : (col += 1) {
+        while (col < win.cols() - kept) : (col += 1) {
             try win.write(col, axis_row, along, c.x.style, .none);
         }
+        if (c.x.title) |t| _ = try win.printSegment(
+            .{ .text = t, .style = c.x.label_style },
+            .{ .col = win.cols() - title, .row = axis_row, .wrap = .none },
+        );
+        // The y title stands over its line, moved left as far as it needs.
+        if (top != 0) if (c.y.title) |t| {
+            _ = try win.printSegment(
+                .{ .text = t, .style = c.y.label_style },
+                .{ .col = @min(axis_col, win.cols() -| win.width(t)), .row = 0, .wrap = .none },
+            );
+        };
 
-        try c.drawYLabels(win, gutter, axis_row);
+        try c.drawYLabels(win, gutter, top, axis_row - top);
         try c.drawXLabels(win, axis_col + 1, axis_row + 1, label_row);
 
         for (c.datasets) |d| {
@@ -126,22 +145,16 @@ pub const Chart = struct {
         if (c.legend) try c.drawLegend(plot);
     }
 
-    /// The y labels, right-aligned in the gutter, the first at the bottom.
-    fn drawYLabels(c: Chart, win: visor.Window, gutter: u16, axis_row: u16) visor.DrawError!void {
-        if (gutter == 0 or c.y.labels.len == 0) return;
+    /// The y labels, right-aligned in the gutter beside the plot's `rows`
+    /// rows from `top`, the first at the bottom.
+    fn drawYLabels(c: Chart, win: visor.Window, gutter: u16, top: u16, rows: u16) visor.DrawError!void {
+        if (gutter == 0) return;
         for (c.y.labels, 0..) |text, i| {
-            const row = rowFor(i, c.y.labels.len, axis_row);
+            const row = top + rowFor(i, c.y.labels.len, rows);
             const taken = @min(win.width(text), gutter);
             _ = try win.printSegment(
                 .{ .text = text, .style = c.y.label_style },
                 .{ .col = gutter - taken, .row = row, .wrap = .none },
-            );
-        }
-        if (c.y.title) |t| {
-            const taken = @min(win.width(t), gutter);
-            _ = try win.printSegment(
-                .{ .text = t, .style = c.y.label_style },
-                .{ .col = gutter - taken, .row = 0, .wrap = .none },
             );
         }
     }
@@ -207,11 +220,11 @@ pub const Chart = struct {
         }
     }
 
-    /// Which row the `i`th of `n` y labels sits on, counting up from the
-    /// axis.
-    fn rowFor(i: usize, n: usize, axis_row: u16) u16 {
-        if (n <= 1) return axis_row -| 1;
-        const span: u32 = axis_row -| 1;
+    /// Which of the plot's `rows` rows the `i`th of `n` y labels sits on,
+    /// counting up from the axis.
+    fn rowFor(i: usize, n: usize, rows: u16) u16 {
+        if (n <= 1) return rows -| 1;
+        const span: u32 = rows -| 1;
         const up: u32 = span * @as(u32, @intCast(i)) / @as(u32, @intCast(n - 1));
         return @intCast(span - up);
     }
@@ -235,6 +248,52 @@ test "a chart draws its axes and its labels around the plot" {
         \\0│
         \\ └──────────
         \\  0       10
+        \\
+    );
+}
+
+test "a chart names each axis at its high end, clear of the labels and the plot" {
+    var h: Harness = try .init(testing.allocator, 14, 6);
+    defer h.deinit();
+    try (Chart{
+        .datasets = &.{.{ .points = &.{.{ 10, 4 }}, .marker = .block, .graph = .scatter }},
+        .x = .{ .bounds = .{ 0, 10 }, .labels = &.{ "0", "10" }, .title = "sec" },
+        .y = .{ .bounds = .{ 0, 4 }, .labels = &.{ "0", "4" }, .title = "MB" },
+        .legend = false,
+    }).draw(h.window());
+    try h.expectFrame(
+        \\ MB
+        \\4│           █
+        \\ │
+        \\0│
+        \\ └──────── sec
+        \\  0         10
+        \\
+    );
+}
+
+test "a chart names axes that have no labels" {
+    var h: Harness = try .init(testing.allocator, 10, 4);
+    defer h.deinit();
+    try (Chart{ .datasets = &.{}, .x = .{ .title = "sec" }, .y = .{ .title = "MB" } }).draw(h.window());
+    try h.expectFrame(
+        \\MB
+        \\│
+        \\│
+        \\└───── sec
+        \\
+    );
+}
+
+test "axis titles give way to a plot that has no room for them" {
+    var h: Harness = try .init(testing.allocator, 5, 2);
+    defer h.deinit();
+    // One row of plot is the plot's, and a title wider than its line takes
+    // the line, cut at the window's edge.
+    try (Chart{ .datasets = &.{}, .x = .{ .title = "seconds" }, .y = .{ .title = "MB" } }).draw(h.window());
+    try h.expectFrame(
+        \\│
+        \\└seco
         \\
     );
 }
