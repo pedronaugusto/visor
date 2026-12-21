@@ -871,11 +871,13 @@ iteration allocates nothing. Code rows remain verbatim and unwrapped.
 `source()`, `text()`, `spans()` and `blocks()` return const slices borrowed
 until `deinit`; span and block ranges index `text()`. `init` fails with
 `Document.InitError`: memory, or one of datapad's limits on what a document
-may hold, each named. A widget borrows the document, takes a `Theme`, and
-draws to the window's width. `rowCount(cols, measure)` uses the same rows as
-`draw`, without allocation. Keep the document until its widgets are finished,
-then call `deinit`. Drawing can allocate for screen links and long graphemes,
-but never for parsing or layout.
+may hold, each named; `ExpansionTooLarge` is also a document whose short
+table rows, filled out to their headers' columns, take its cells more than
+524,288 past its length in bytes. A widget borrows the document, takes a
+`Theme`, and draws to the window's width. `rowCount(cols, measure)` uses the
+same rows as `draw`, without allocation. Keep the document until its widgets
+are finished, then call `deinit`. Drawing can allocate for screen links and
+long graphemes, but never for parsing or layout.
 
 `Markdown.Quoted.init(source)` reads a source line by line by quote and fence
 rules of its own, for a program that shows it line by line: `next()` gives

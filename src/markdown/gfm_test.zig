@@ -497,6 +497,21 @@ test "two tables one after the other are measured each on its own" {
     );
 }
 
+test "the cells short rows lack are bounded, and the bound is a named error" {
+    const row = shakedown.corpus.repeat;
+    // A hundred columns over a thousand rows of one cell reads whole.
+    const wide = row("|a", 100) ++ "\n" ++ row("|-", 100) ++ "\n" ++ row("b\n", 1000);
+    var doc = try Document.init(t.allocator, wide);
+    defer doc.deinit();
+    const table = doc.blocks()[0].table.?;
+    try expect.equal(@as(u16, 100), table.columns);
+    try expect.equal(@as(usize, 1001), table.rows);
+    try expect.equal(@as(usize, 1001 * 100), doc.cells().len);
+    // Six kilobytes that ask for more than six hundred thousand cells.
+    const wider = row("|a", 1024) ++ "\n" ++ row("|-", 1024) ++ "\n" ++ row("b\n", 600);
+    try expect.failure(error.ExpansionTooLarge, Document.init(t.allocator, wider));
+}
+
 /// Pieces Markdown sources are made of, tables and tasks in particular.
 const pieces = [_][]const u8{
     "|",              " | ", "---", ":--", "--:",  ":-:",  "\\|", "`",        "**",       "a", "word ",
