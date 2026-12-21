@@ -80,6 +80,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Markdown.Document.init` bounds the empty cells it fills short table rows with, as cmark-gfm does: a document whose cells pass its length in bytes by more than 524,288 fails with `ExpansionTooLarge`, so the cells a document holds are bounded by its size.
 - `TextInput.Buffer.reset` and `replaceAll` change nothing when their allocation fails: the text, the cursor, the selection and the history stay as they were. Undoing a `replaceAll` puts back the selection it replaced, as undoing any other edit does.
 
+## [0.6.1] - 2026-12-20
+
+### Changed
+
+- Pins morse 0.9.1 and conduit 0.11.3 and reactor 0.10.3 and warp 0.5.2 and xenoglyph 0.6.3 and datapad 0.1.1 and aperture 0.1.2 and aegis 0.5.1.
+- Development on preflight 0.23.1, the workflow generated for it; `site` in ci/preflight.json says what the package
+  is in a release's `site.json`.
+- Development on preflight 0.21.1, the workflow generated for it. ci/workflow.json gives the Linux release legs' measured seconds (`legs_seconds`, from the latest nightly) in place of `release_legs`, which preflight 0.21 refuses; each tier folds the legs into the fewest jobs they fit.
+
 ## [0.6.0] - 2026-12-20
 
 ### Added
