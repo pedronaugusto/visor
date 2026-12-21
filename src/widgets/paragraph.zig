@@ -60,8 +60,11 @@ pub const Paragraph = struct {
         if (cols == 0) return 0;
         var total: usize = 0;
         for (p.lines) |line| {
-            var it: Rows = .init(skipColumns(line.text, p.scroll_columns, measure), cols, p.wrap, measure);
-            while (it.next()) |_| total += 1;
+            var ended: Ended = .init(line.text, p.scroll_columns, measure);
+            while (ended.next()) |body| {
+                var it: Rows = .init(body, cols, p.wrap, measure);
+                while (it.next()) |_| total += 1;
+            }
         }
         return total;
     }
@@ -71,34 +74,64 @@ pub const Paragraph = struct {
         if (win.rect().isEmpty()) return;
         var produced: usize = 0;
         var row: u16 = 0;
+        const measure = win.screen().measure;
         for (p.lines) |line| {
             // The columns come off before the wrap, because a row that was
             // cut to the window's width and then shifted left would be a
             // window on a window.
-            const measure = win.screen().measure;
-            const body = skipColumns(line.text, p.scroll_columns, measure);
-            var it: Rows = .init(body, win.cols(), p.wrap, measure);
-            while (it.next()) |r| {
-                if (produced < p.scroll) {
+            var ended: Ended = .init(line.text, p.scroll_columns, measure);
+            while (ended.next()) |body| {
+                var it: Rows = .init(body, win.cols(), p.wrap, measure);
+                while (it.next()) |r| {
+                    if (produced < p.scroll) {
+                        produced += 1;
+                        continue;
+                    }
                     produced += 1;
-                    continue;
+                    if (row >= win.rows()) return;
+                    const text = body[r.start..r.end];
+                    const taken = @min(visor.width(text, measure), win.cols());
+                    _ = try win.printSegment(.{
+                        .text = text,
+                        .style = line.style,
+                        .link = line.link,
+                    }, .{
+                        .col = layout.offset(win.cols(), taken, p.where),
+                        .row = row,
+                        .wrap = .none,
+                    });
+                    row += 1;
                 }
-                produced += 1;
-                if (row >= win.rows()) return;
-                const text = body[r.start..r.end];
-                const taken = @min(visor.width(text, measure), win.cols());
-                _ = try win.printSegment(.{
-                    .text = text,
-                    .style = line.style,
-                    .link = line.link,
-                }, .{
-                    .col = layout.offset(win.cols(), taken, p.where),
-                    .row = row,
-                    .wrap = .none,
-                });
-                row += 1;
             }
         }
+    }
+};
+
+/// A line's text cut at the newlines that end its rows, each piece without
+/// its line break and with the skipped columns off its left. Never empty: a
+/// text with no newline is one piece, and so is an empty one.
+const Ended = struct {
+    /// What is left of the text, or null after the last piece.
+    rest: ?[]const u8,
+    /// How many columns come off each piece.
+    skip: u16,
+    /// What clusters are measured by.
+    measure: visor.Measure,
+
+    fn init(text: []const u8, skip: u16, measure: visor.Measure) Ended {
+        return .{ .rest = text, .skip = skip, .measure = measure };
+    }
+
+    fn next(e: *Ended) ?[]const u8 {
+        const text = e.rest orelse return null;
+        const newline = std.mem.findScalar(u8, text, '\n') orelse {
+            e.rest = null;
+            return skipColumns(text, e.skip, e.measure);
+        };
+        e.rest = text[newline + 1 ..];
+        // A carriage return before the newline is part of the line break.
+        const end = if (newline > 0 and text[newline - 1] == '\r') newline - 1 else newline;
+        return skipColumns(text[0..end], e.skip, e.measure);
     }
 };
 
@@ -162,7 +195,8 @@ pub const RowIterator = struct {
     }
 };
 
-/// What is left of a row after `n` columns are skipped off its left.
+/// What is left of a row after `n` columns are skipped off its left. `text`
+/// holds no newline.
 fn skipColumns(text: []const u8, n: u16, measure: visor.Measure) []const u8 {
     if (n == 0) return text;
     var used: u32 = 0;
@@ -245,6 +279,27 @@ test "a paragraph scrolled sideways drops the columns off its left" {
         \\efghi
         \\
     );
+}
+
+test "a paragraph scrolled sideways drops the columns off every row a newline begins" {
+    var h: Harness = try .init(testing.allocator, 6, 4);
+    defer h.deinit();
+    try (Paragraph{
+        .lines = &.{ .{ .text = "abcdef\nghijkl\r\nm" }, .{ .text = "nopq" } },
+        .scroll_columns = 2,
+    }).draw(h.window());
+    try h.expectFrame(
+        \\cdef
+        \\ijkl
+        \\
+        \\pq
+        \\
+    );
+    // However far it is scrolled, a row stays a row.
+    for (0..8) |columns| {
+        const p: Paragraph = .{ .lines = &.{.{ .text = "ab\ncdef\nghij" }}, .scroll_columns = @intCast(columns) };
+        try expect.equal(@as(usize, 3), p.rowCount(6, .unicode));
+    }
 }
 
 test "a line keeps its own style and its own link" {
