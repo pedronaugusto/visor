@@ -77,56 +77,61 @@ const Utf8 = xenoglyph.utf8.Iterator;
 
 /// An iterator over the grapheme clusters of a string.
 ///
+/// The string is read as it is walked, never far ahead of the next cluster,
+/// so walking a part of a long string costs that part.
+///
 /// Bytes that are not UTF-8 are clusters of their own, one a maximal
 /// subpart, which is what a terminal draws a replacement character for.
 pub const Graphemes = struct {
     /// Private: the string walked.
     bytes: []const u8,
-    /// Private: the cluster iterator for text that is not plain ASCII.
+    /// Private: where the next cluster starts.
+    own_at: usize = 0,
+    /// Private: every byte from `own_at` to here is a cluster of its own.
+    ascii_end: usize = 0,
+    /// Private: the cluster iterator for text that is not plain ASCII, put
+    /// at `own_at` when a run of ASCII has passed it.
     inner: xenoglyph.grapheme.Iterator(cluster_rules),
-    /// Private: for printable ASCII, the next byte, each one a cluster.
-    ascii_at: ?usize = null,
+
+    /// The most bytes `readAscii` looks at.
+    const ascii_block = 64;
 
     /// The clusters of `bytes`, in order.
     pub fn init(bytes: []const u8) Graphemes {
-        return .{
-            .bytes = bytes,
-            .inner = .init(bytes),
-            .ascii_at = if (printableAscii(bytes)) 0 else null,
-        };
+        return .{ .bytes = bytes, .inner = .init(bytes) };
     }
 
-    /// The clusters from `at` on, which must be where one starts, counted
-    /// from `at`. Keeps the ASCII path without scanning the rest again.
-    fn restart(g: Graphemes, at: usize) Graphemes {
-        const rest = g.bytes[at..];
-        return .{
-            .bytes = rest,
-            .inner = .init(rest),
-            .ascii_at = if (g.ascii_at != null) 0 else null,
-        };
+    /// Finds the printable ASCII at `own_at` whose bytes are clusters of
+    /// their own: all of a run but its last byte, which what follows may
+    /// combine with unless the string ends there.
+    fn readAscii(g: *Graphemes) void {
+        const limit = @min(g.bytes.len - g.own_at, ascii_block);
+        var end = g.own_at;
+        for (g.bytes[g.own_at..][0..limit]) |b| {
+            if (!printable(b)) break;
+            end += 1;
+        }
+        g.ascii_end = if (end == g.bytes.len) end else @max(end, g.own_at + 1) - 1;
     }
 
     /// The next cluster, or null at the end.
     pub fn next(g: *Graphemes) ?[]const u8 {
-        if (g.ascii_at) |at| {
-            if (at == g.bytes.len) return null;
-            g.ascii_at = at + 1;
-            return g.bytes[at .. at + 1];
-        }
-        const found = g.inner.nextSpan() orelse return null;
-        return found.of(g.bytes);
+        const found = g.nextAt() orelse return null;
+        return found.bytes;
     }
 
     /// The next cluster and where it starts, or null at the end.
     pub fn nextAt(g: *Graphemes) ?struct { bytes: []const u8, start: usize } {
-        if (g.ascii_at) |at| {
-            if (at == g.bytes.len) return null;
-            g.ascii_at = at + 1;
+        const at = g.own_at;
+        if (at >= g.ascii_end) g.readAscii();
+        if (at < g.ascii_end) {
+            g.own_at = at + 1;
             return .{ .bytes = g.bytes[at .. at + 1], .start = at };
         }
+        if (g.inner.offset().raw() != at) g.inner = .initAt(g.bytes, .fromRaw(at));
         const found = g.inner.nextSpan() orelse return null;
-        return .{ .bytes = found.of(g.bytes), .start = found.start.raw() };
+        g.own_at = found.end.raw();
+        return .{ .bytes = found.of(g.bytes), .start = at };
     }
 };
 
@@ -344,7 +349,7 @@ pub fn fallback(glyph: []const u8, defaults: []const []const u8, ascii: []const 
 }
 
 fn printableAscii(str: []const u8) bool {
-    for (str) |b| if (b < 0x20 or b >= 0x7f) return false;
+    for (str) |b| if (!printable(b)) return false;
     return true;
 }
 
@@ -396,8 +401,8 @@ pub fn wrap(str: []const u8, cols: u16, mode: Wrap, measure: Measure, rows_out: 
     var break_columns: u16 = 0;
     // Whether the spaces ahead are the ones the last break swallowed.
     var swallowing = false;
-    // Where in `str` the iterator's string starts: a break rewinds it to
-    // the start of the next row.
+    // Where in `str` the iterator's string starts: a break begins it again
+    // at the start of the next row.
     var base: usize = 0;
     var it: Graphemes = .init(str);
 
@@ -461,7 +466,7 @@ pub fn wrap(str: []const u8, cols: u16, mode: Wrap, measure: Measure, rows_out: 
             // The next row is read again from the cut: the word between an
             // earlier break and this cluster may not fit beside it either,
             // and the spaces at the cut, however many, are swallowed.
-            it = it.restart(cut - base);
+            it = .init(str[cut..]);
             base = cut;
             row = .{ .start = cut, .end = cut, .columns = 0 };
             break_at = null;
@@ -586,6 +591,44 @@ test "the clusters come out whole" {
     try testing.expectEqualStrings("\u{1f469}\u{200d}\u{1f680}", it.next().?);
     try testing.expectEqualStrings("\u{4e2d}", it.next().?);
     try expect.equal(@as(?[]const u8, null), it.next());
+}
+
+test "the clusters are the break rules' whatever lies beside a run of ASCII" {
+    // Runs of every length round the block the iterator reads ASCII by, with
+    // what may combine with a run's last byte, or not, on either side.
+    const beside = [_][]const u8{
+        "",         "\u{301}", "\r\n", "\t",                         "\u{200d}",
+        "\u{4e2d}", "\u{600}", "\xff", "\u{1f469}\u{200d}\u{1f680}", "\u{1f1e6}",
+    };
+    const run = corpus.repeat("a ", Graphemes.ascii_block);
+    var buffer: [run.len + 32]u8 = undefined;
+    for (beside) |before| for (beside) |after| for (0..run.len + 1) |len| {
+        var text: std.ArrayList(u8) = .initBuffer(&buffer);
+        text.appendSliceAssumeCapacity(before);
+        text.appendSliceAssumeCapacity(run[0..len]);
+        text.appendSliceAssumeCapacity(after);
+        var it: Graphemes = .init(text.items);
+        var want: xenoglyph.grapheme.Iterator(cluster_rules) = .init(text.items);
+        while (want.nextSpan()) |span| {
+            const found = it.nextAt().?;
+            try expect.equal(span.start.raw(), found.start);
+            try expect.equal(span.end.raw(), found.start + found.bytes.len);
+        }
+        try testing.expect(it.nextAt() == null);
+        try testing.expect(it.next() == null);
+    };
+}
+
+test "a string is read as its clusters are reached, not before" {
+    // The string's end is written once the walk has begun: an iterator that
+    // had already read it would take the mark for text of its own.
+    var bytes: [1024]u8 = @splat('a');
+    var it: Graphemes = .init(&bytes);
+    for (0..8) |i| try expect.equal(i, it.nextAt().?.start);
+    @memcpy(bytes[bytes.len - 3 ..], "e\u{301}");
+    var last: []const u8 = "";
+    while (it.next()) |g| last = g;
+    try testing.expectEqualStrings("e\u{301}", last);
 }
 
 test "bytes that are not UTF-8 are a replacement each maximal subpart, and the next codepoint is whole" {
