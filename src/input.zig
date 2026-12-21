@@ -27,6 +27,8 @@ const std = @import("std");
 const aegis = @import("dependencies.zig").aegis;
 /// A span of std's clock, in aegis's units.
 const Span = aegis.units.Duration(.nanosecond, i96);
+/// A reading of the clock the escape timeout runs on.
+const Reading = aegis.units.Instant(.awake, .nanosecond, i96);
 const builtin = @import("builtin");
 const morse = @import("dependencies.zig").morse;
 
@@ -64,6 +66,9 @@ pub const Input = struct {
     /// Private: how long a lone `ESC` waits for the rest of a sequence before it is
     /// the Escape key.
     escape: Io.Duration,
+    /// Private: when what the parser holds undecided is the key it also is, set at the
+    /// first wait that finds it held and kept across calls; null while nothing is.
+    settles: ?Reading = null,
     /// Private: the stream ended with this call's events still to hand over.
     ended: bool = false,
     /// Private: the resize pipe woke a wait, and the size has not been handed over.
@@ -115,7 +120,8 @@ pub const Input = struct {
     /// What was read already is handed over first, even past the deadline,
     /// so a deadline that has gone by still empties what is buffered. A lone
     /// `ESC` whose own timeout ends first is the key it also is; one still
-    /// waiting at the caller's deadline stays held for the next call.
+    /// waiting at the caller's deadline stays held for the next call, which
+    /// waits only what is left of that timeout.
     ///
     /// Anything the event borrows — `text`, `unhandled`, the bytes a reply
     /// carries — is valid until the next call. SGR mouse reports are read in
@@ -155,7 +161,11 @@ pub const Input = struct {
             }
 
             switch (try in.wait(io, until)) {
-                .bytes => |n| in.fresh = in.read_buffer[0..n],
+                .bytes => |n| {
+                    in.fresh = in.read_buffer[0..n];
+                    // What is held after these is timed from here.
+                    in.settles = null;
+                },
                 .ended => in.ended = true,
                 .quiet => if (in.parser.flush()) |e| return e,
                 .expired => return null,
@@ -187,15 +197,23 @@ pub const Input = struct {
     /// says a timeout is the caller's deadline, not the escape's.
     const Limit = struct { timeout: Io.Timeout, expires: bool };
 
-    fn limit(in: *const Input, io: Io, until: Io.Timeout) Limit {
+    fn limit(in: *Input, io: Io, until: Io.Timeout) Limit {
         const left = until.toDurationFromNow(io);
         // What the parser holds is a key as well as the start of a
         // sequence: the one case the escape timeout settles, by `flush`.
         if (in.parser.undecided()) {
-            const escape: Io.Clock.Duration = .{ .raw = in.escape, .clock = .awake };
-            if (left) |l| if (Span.fromIoDuration(l.raw, .exact).compare(.fromIoDuration(in.escape, .exact)) == .lt) return .{ .timeout = .{ .duration = l }, .expires = true };
-            return .{ .timeout = .{ .duration = escape }, .expires = false };
+            const now: Reading = .fromTimestamp(.now(io, .awake), .exact);
+            const settles = in.settles orelse now.saturatingAdd(.fromIoDuration(in.escape, .exact));
+            in.settles = settles;
+            const escape = now.saturatingDurationTo(settles);
+            // Once its time has passed it is the key, however short the
+            // caller's deadline; the wait still looks for bytes first.
+            if (escape.compare(.fromRaw(0)) == .gt) {
+                if (left) |l| if (Span.fromIoDuration(l.raw, .exact).compare(escape) == .lt) return .{ .timeout = .{ .duration = l }, .expires = true };
+            }
+            return .{ .timeout = .{ .duration = .{ .raw = escape.toIoDuration(), .clock = .awake } }, .expires = false };
         }
+        in.settles = null;
         const l = left orelse return .{ .timeout = .none, .expires = false };
         return .{ .timeout = .{ .duration = l }, .expires = true };
     }
@@ -476,6 +494,41 @@ test "a read within a deadline hands over what came, and null once the deadline 
     var quick = try inputOver(&p.tty, &parser, &read, 10);
     p.send("\x1b");
     try expect.equal(morse.Key.escape, (try quick.next(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(2_000), .clock = .awake } })).?.key.key);
+}
+
+test "a lone escape polled at deadlines shorter than its own timeout is the Escape key once that has passed" {
+    if (is_windows) return error.SkipZigTest;
+    var p: Piped = try .init();
+    defer p.deinit();
+    var parser: [64]u8 = undefined;
+    var read: [16]u8 = undefined;
+    var in = try inputOver(&p.tty, &parser, &read, 25);
+    const tick: Io.Timeout = .{ .duration = .{ .raw = .fromMilliseconds(5), .clock = .awake } };
+
+    // Every poll is shorter than the timeout, which runs across them.
+    p.send("\x1b");
+    const e = for (0..100) |_| {
+        if (try in.next(testing.io, tick)) |event| break event;
+    } else return error.TestUnexpectedResult;
+    try expect.equal(morse.Key.escape, e.key.key);
+
+    // A poll that waits for nothing settles it as well.
+    p.send("\x1b[");
+    const none: Io.Timeout = .{ .duration = .{ .raw = .zero, .clock = .awake } };
+    const b = for (0..100) |_| {
+        if (try in.next(testing.io, none)) |event| break event;
+        try Io.sleep(testing.io, .fromMilliseconds(5), .awake);
+    } else return error.TestUnexpectedResult;
+    try expect.equal(morse.Key{ .char = '[' }, b.key.key);
+    try testing.expect(b.key.mods.alt);
+
+    // The rest of a sequence that came between two polls is read before the
+    // timeout settles anything, however long the caller was away.
+    p.send("\x1b");
+    try expect.equal(null, try in.next(testing.io, tick));
+    p.send("[A");
+    try Io.sleep(testing.io, .fromMilliseconds(40), .awake);
+    try expect.equal(morse.Key.up, (try in.next(testing.io, tick)).?.key.key);
 }
 
 test "a resize wakes the wait and carries the size and pixels the system has now" {

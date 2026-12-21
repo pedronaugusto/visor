@@ -64,6 +64,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   is in a release's `site.json`.
 - Development on preflight 0.21.1, the workflow generated for it. ci/workflow.json gives the Linux release legs' measured seconds (`legs_seconds`, from the latest nightly) in place of `release_legs`, which preflight 0.21 refuses; each tier folds the legs into the fewest jobs they fit.
 
+### Fixed
+
+- `Input.nextWithin` settles a lone `ESC` (or `ESC [`, `ESC O`) once `Options.escape` has passed since it was held, however many calls that takes: a program that polls at a frame's deadline, shorter than the escape timeout, gets the Escape key. A resize or a console record that is no key does not start the timeout again. Bytes already waiting are read first, so a sequence whose rest came between two calls is still that sequence.
+
 ## [0.6.0] - 2026-12-20
 
 ### Added
