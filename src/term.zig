@@ -9,7 +9,8 @@
 //! It is as complete as the renderer's output and no more: the cursor
 //! movements, the erases, the scrolls, the repeat, SGR, OSC 8, the width a
 //! cluster is told through OSC 66, and the modes this package writes. A graphics command is recorded rather than drawn, which is what
-//! lets the rule that the text pass never deletes a placement be a test.
+//! lets the rule that the text pass never deletes a placement be a test. A sixel
+//! or an iTerm2 picture is passed over whole: it draws nothing in the grid.
 //!
 //! The bytes are morse's, and so is reading them: sequences are framed by
 //! `morse.parseCsi` and `morse.parseControlString`, a style change is
@@ -458,6 +459,7 @@ pub const Term = struct {
             '[' => try t.controlSequence(bytes),
             ']' => try t.operatingSystemCommand(bytes),
             '_' => try t.applicationCommand(bytes),
+            'P', 'X', '^' => skipString(bytes),
             '7' => blk: {
                 t.saved = .{ .col = t.col, .row = t.own_row, .style = t.style };
                 break :blk 2;
@@ -474,6 +476,14 @@ pub const Term = struct {
             // this package.
             else => 2,
         };
+    }
+
+    /// `ESC P`, `ESC X` or `ESC ^` up to its terminator: DCS, where a sixel
+    /// travels, SOS and PM. What it carries is not text and changes no
+    /// cell.
+    fn skipString(bytes: []const u8) usize {
+        const string = morse.parseControlString(bytes) orelse return 0;
+        return string.len.raw();
     }
 
     /// `CSI ... final`, framed by morse.
@@ -1451,6 +1461,36 @@ test "a graphics command is recorded and draws nothing" {
     try expect.equal(@as(usize, 1), t.own_graphics.items.len);
     try testing.expectEqualStrings("Ga=p,i=1,p=1", t.own_graphics.items[0]);
     try testing.expectEqualStrings("c", textAt(&t, 2, 0));
+}
+
+test "a control string this emulator does not act on is passed over whole, however it is fed" {
+    const strings = [_][]const u8{
+        "\x1bP0;1;0q\"1;1;1;1#0;2;0;0;0#0@\x1b\\", // a sixel
+        "\x1bP1+r5463\x07",
+        "\x1bXa string\x1b\\",
+        "\x1b^a message\x1b\\",
+        "\x1b]1337;File=inline=1:UE5H\x1b\\",
+    };
+    for (strings) |string| {
+        for (0..string.len + 1) |cut| {
+            var t = try made(4, 1);
+            defer t.deinit();
+            try t.feed("ab");
+            try t.feed(string[0..cut]);
+            try t.feed(string[cut..]);
+            try t.feed("c");
+            var buf: [16]u8 = undefined;
+            try testing.expectEqualStrings("abc ", rowText(&t, 0, &buf));
+            try expect.equal(@as(usize, 0), t.graphics().len);
+        }
+    }
+    // One an escape abandons ends in front of it, and that escape is read.
+    var t = try made(4, 1);
+    defer t.deinit();
+    try t.feed("ab\x1bP0;1;0q#0\x1b[1mc");
+    var buf: [16]u8 = undefined;
+    try testing.expectEqualStrings("abc ", rowText(&t, 0, &buf));
+    try testing.expect(t.screen().readCell(2, 0).?.style.bold);
 }
 
 test "a sequence split across two feeds is held until the rest arrives" {

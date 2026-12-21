@@ -4,6 +4,7 @@ const morse = @import("dependencies.zig").morse;
 const geom = @import("geom.zig");
 const Caps = @import("caps.zig").Caps;
 const shm = @import("layer/shm.zig");
+const term = @import("term.zig");
 const Allocator = std.mem.Allocator;
 const Rect = geom.Rect;
 const Writer = std.Io.Writer;
@@ -1150,6 +1151,27 @@ test "inline pictures redraw after text damage, moves, removals and repaint, but
         _ = try f.draw();
         try expect.equal(@as(usize, 0), f.layers.images().len);
         try testing.expect(std.mem.find(u8, f.written(), "\x1b_G") == null);
+    }
+}
+
+test "a frame with an inline picture reads back as the screen it drew" {
+    inline for (.{ Caps.Pictures.sixel, Caps.Pictures.iterm }) |protocol| {
+        var f = try inlineFixture(protocol);
+        defer f.deinit();
+        var t: term.Term = try .init(testing.allocator, f.screen.dimensions());
+        defer t.deinit();
+        t.setMethod(.unicode);
+        f.renderer.shown = null;
+        const picture: Layer = .{ .image = .fromRaw(7), .rect = .{ .col = 1, .row = 0, .cols = 2, .rows = 2 } };
+        try f.screen.write(0, 1, "a", .{ .bold = true }, .none);
+        try f.screen.write(5, 1, "b", .{}, .none);
+        for (0..2) |_| {
+            try f.layers.declare(picture);
+            try expect.equal(@as(u32, 1), (try f.draw()).placements);
+            try t.feed(f.written());
+            try term.expectScreensEqual(&f.screen, t.screen());
+            try f.screen.write(0, 0, "c", .{}, .none);
+        }
     }
 }
 
