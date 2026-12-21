@@ -157,13 +157,17 @@ pub const TextInput = struct {
     }
 
     /// The byte offset at a row and a column: the cluster there, or the
-    /// row's end when the row is shorter. A row past the last is the last.
+    /// row's end when the row is shorter. The end of a row that ends on a
+    /// soft break is the next row's start, so past such a row it is the
+    /// row's last cluster: the answer is always a place in the row. A row
+    /// past the last is the last.
     pub fn at(text: []const u8, cols: u16, measure: visor.Measure, row: usize, col: usize) usize {
         var it = rows(text, cols, measure);
         var r = it.next().?;
         var n: usize = 0;
         while (n < row) : (n += 1) r = it.next() orelse break;
         var x: usize = 0;
+        var last: usize = r.from;
         var g: visor.Graphemes = .init(text[r.from..r.to]);
         while (g.nextAt()) |found| {
             const w = visor.graphemeWidth(found.bytes, measure);
@@ -171,8 +175,9 @@ pub const TextInput = struct {
             // a cluster that takes no columns is somewhere a cursor can be.
             if (x + w > col or x >= col) return r.from + found.start;
             x += w;
+            last = r.from + found.start;
         }
-        return r.to;
+        return if (r.hard or r.to == text.len) r.to else last;
     }
 
     /// The start of the cluster before `cursor`.
@@ -974,6 +979,16 @@ fn layoutHolds(gpa: std.mem.Allocator, src: *Source, tally: ?*Tally) !void {
         c += found.len;
     }
 
+    // A column of any row, past its end too, leads to a place in that row
+    // and no further right.
+    for (0..count) |row| {
+        for ([_]usize{ 0, cols / 2, cols, cols + 1 }) |col| {
+            const p = TextInput.place(t, cols, measure, TextInput.at(t, cols, measure, row, col));
+            try expect.equal(row, p.row);
+            try testing.expect(p.col <= col);
+        }
+    }
+
     // Drawn into a small window with the cursor anywhere, the cursor shows
     // inside it.
     var h: Harness = try .init(gpa, cols, 3);
@@ -1193,6 +1208,23 @@ test "up and down a row keep to the column the first move started at" {
     b.moveTo(0, false);
     b.moveRows(1, 7, .unicode, false);
     try expect.equal(@as(usize, 7), b.cursor());
+}
+
+test "up and down stop on a wrapped row shorter than the column they keep to" {
+    // "one two " · "three " · "abcdefgh"
+    var b: Edited = try .initText(testing.allocator, "one two three abcdefgh");
+    defer b.deinit();
+    b.moveTo(21, false); // the last row, column 7
+    b.moveRows(-1, 8, .unicode, false);
+    try expect.equal(@as(usize, 13), b.cursor()); // the space "three" ends on
+    b.moveRows(-1, 8, .unicode, false);
+    try expect.equal(@as(usize, 7), b.cursor());
+    b.moveRows(1, 8, .unicode, false);
+    try expect.equal(@as(usize, 13), b.cursor());
+    b.moveRows(1, 8, .unicode, false);
+    try expect.equal(@as(usize, 21), b.cursor());
+    // A click right of the short row is on the short row.
+    try expect.equal(@as(usize, 13), TextInput.at(b.text(), 8, .unicode, 1, 7));
 }
 
 test "the input draws its selection in the selected style" {
