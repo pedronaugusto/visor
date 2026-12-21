@@ -3339,6 +3339,16 @@ test "arithmetic row prices match emitted rows" {
     f.renderer.region = null;
     try Check.row(&f, false);
     try Check.row(&f, true);
+
+    // And a run that ends in blanks inside the row, the one place ECH goes:
+    // the unchanged cells after it are too many to write across.
+    f.caps.rep = false;
+    try f.screen.fill(.{ .col = 8, .row = 0, .cols = 12, .rows = 1 }, .blank(.{}));
+    for ([_]bool{ true, false }) |ech| {
+        f.caps.ech = ech;
+        try Check.row(&f, false);
+        try Check.row(&f, true);
+    }
 }
 
 test "a terminal without ECH or HPA is given neither" {
