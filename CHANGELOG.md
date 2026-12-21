@@ -75,6 +75,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `TextInput.at` answers with a place in the row it is asked for: past the end of a row that ends on a soft break it is the row's last cluster, where it was the next row's start. `TextInput.Buffer.moveRows` moves up past a wrapped row shorter than the column it keeps to, and down onto it; a click right of such a row lands on it.
 - `Graphemes` reads its string as it is walked, where `init` read all of it, so laying out one long line of ASCII costs its length: `TextInput` (its rows, `place`, `at`, `moveRows` and `draw`) and `Paragraph.Rows` read the rest of the text again for every row, or every 32 rows, they broke.
 - `Paragraph.scroll_columns` comes off every row, the ones a newline inside a `Line` begins included, where it came off the line's first row alone and could take whole rows with it; `rowCount` is the same however far the paragraph is scrolled sideways.
+- `Canvas.draw` draws cells on a sixel terminal when its `Picture` has no `sixel_palette`, as it does on an iTerm2 one, where it failed with `InvalidImage`.
 - `TextInput.Buffer.reset` and `replaceAll` change nothing when their allocation fails: the text, the cursor, the selection and the history stay as they were. Undoing a `replaceAll` puts back the selection it replaced, as undoing any other edit does.
 
 ## [0.6.0] - 2026-12-20

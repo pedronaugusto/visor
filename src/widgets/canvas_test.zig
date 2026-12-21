@@ -145,3 +145,20 @@ test "canvas pictures follow the caller's sixel choice and retain the raster thr
     try expect.equal(@as(usize, 1), try layers.emit(&out.writer, caps));
     try t.expect(std.mem.find(u8, out.written(), "\x1bP0;1;0q") != null);
 }
+
+test "a canvas with a picture and no sixel palette draws cells on a sixel terminal" {
+    var h = try Harness.init(t.allocator, 2, 1);
+    defer h.deinit();
+    var surface = try Canvas.Surface.init(t.allocator, 8, 8);
+    defer surface.deinit();
+    var layers: visor.Layers = .init(t.allocator);
+    defer layers.deinit();
+    var out: std.Io.Writer.Allocating = .init(t.allocator);
+    defer out.deinit();
+    const caps: visor.Caps = .{ .sixel = true };
+    try expect.equal(visor.Caps.Pictures.sixel, caps.pictures());
+    const shapes: []const Canvas.Shape = &.{.{ .geometry = .{ .line = .{ 0, 0.5, 1, 0.5 } } }};
+    try (Canvas{}).draw(h.window(), shapes, .{ .caps = caps, .picture = .{ .surface = &surface, .layers = &layers, .writer = &out.writer, .image = .fromRaw(7) } });
+    try h.expectFrame("⠒⠒\n");
+    try t.expect(layers.image(.fromRaw(7)) == null);
+}

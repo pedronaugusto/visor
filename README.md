@@ -510,8 +510,9 @@ cursor-right mode is unavailable. With reported mode 8452 support,
 `Renderer.enter` enables it and `leave` undoes it. Inline files request
 `doNotMoveCursor`; the renderer restores its own cursor after either path.
 `Canvas.Picture.sixel_palette` supplies the palette when a canvas chooses
-sixel. An iTerm2 canvas uses the cell fallback; an application with an image
-file places it through `storeIterm`.
+sixel; without one the canvas draws cells there. An iTerm2 canvas uses the
+cell fallback; an application with an image file places it through
+`storeIterm`.
 
 **The text pass never writes a graphics command and never deletes a
 kitty placement.** A picture that moves is re-placed under the same image and
@@ -832,9 +833,10 @@ try canvas.draw(window, shapes, .{
 });
 ```
 
-With kitty or sixel graphics and picture resources, `draw` clears the surface,
-rasterizes antialiased shapes and transmits and declares a picture beneath
-text through `Layers`. Without them it draws the same shapes as cells.
+With kitty graphics and picture resources, or sixel graphics and a
+`sixel_palette` among them, `draw` clears the surface, rasterizes
+antialiased shapes and transmits and declares a picture beneath text through
+`Layers`. Without them it draws the same shapes as cells.
 Paint width is in output pixels; cell marks remain binary and use paint's
 RGB foreground. Pixel blending is straight-alpha source-over (`normal`)
 or saturated RGB light and alpha sums (`additive`). No glow or colour

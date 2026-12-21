@@ -98,7 +98,8 @@ pub const Canvas = struct {
         image: visor.ImageId,
         placement: visor.PlacementId = .fromRaw(1),
         order: visor.Layer.Order = .{},
-        /// Palette for sixel output. The caller chooses the quantization.
+        /// Palette for sixel output. The caller chooses the quantization;
+        /// without a palette a sixel terminal gets cells.
         sixel_palette: []const visor.morse.Rgb = &.{},
     };
     pub const DrawOptions = struct {
@@ -111,14 +112,15 @@ pub const Canvas = struct {
     /// pixels that do not fit their size.
     pub const DrawError = visor.DrawError || visor.Layers.TransmitError || visor.Layers.StoreSixelError;
 
-    /// Paint to pictures when supported and supplied; otherwise use marker.
+    /// Paint to pictures when supported and supplied, a sixel with its
+    /// palette; otherwise use marker.
     /// A picture surface is cleared and fitted to the window. Pixels use
     /// straight alpha; empty cell marks leave the window's contents alone.
     pub fn draw(c: Canvas, win: visor.Window, shapes: []const Shape, options: DrawOptions) DrawError!void {
         if (win.rect().isEmpty()) return;
         const protocol = options.caps.pictures();
-        if (protocol == .kitty or protocol == .sixel) {
-            if (options.picture) |pic| {
+        if (options.picture) |pic| {
+            if (protocol == .kitty or (protocol == .sixel and pic.sixel_palette.len != 0)) {
                 pic.surface.clear();
                 const p = c.raster(pic.surface);
                 for (shapes) |shape| drawShape(p, shape.geometry, shape.paint);
