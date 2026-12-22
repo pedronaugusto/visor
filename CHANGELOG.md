@@ -98,6 +98,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Canvas` lines and polylines whose points are inside the plane are drawn from the points as they are, with no clipping arithmetic.
 - A line on a `Canvas` pixel surface visits in each row the pixels beside it, where it visited the whole box around it: a slanted line costs its length and not its area.
 - A sixel picture stored as indexed pixels is sent in the registers its pixels name, with no color looked up a pixel; one with more registers than the terminal has finds the nearest of each once.
+- `Layers` keeps one buffer to cut sixel pictures in, as long as the largest one's pixels, where it kept one of four bytes a pixel for every picture.
 
 ## [0.6.1] - 2026-12-20
 

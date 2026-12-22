@@ -1,5 +1,6 @@
 const std = @import("std");
 const NoResize = @import("shakedown").alloc.NoResize;
+const Counting = @import("shakedown").alloc.Counting;
 const morse = @import("dependencies.zig").morse;
 const geom = @import("geom.zig");
 const Caps = @import("caps.zig").Caps;
@@ -1275,6 +1276,27 @@ test "inline pictures use source cropping, probe geometry and palette limits" {
     f.layers.configureSize(.{ .cells = .{ .cols = 8, .rows = 4 } });
     try f.layers.declare(.{ .image = .fromRaw(7), .rect = .{ .col = 0, .row = 0, .cols = 2, .rows = 2 } });
     try expect.equal(@as(u32, 0), (try f.draw()).placements);
+}
+
+test "sixel pictures are kept as their own pixels and one more of the largest, and a frame allocates nothing" {
+    var counting: Counting = .init(testing.allocator);
+    var layers: Layers = .init(counting.allocator());
+    defer layers.deinit();
+    layers.configureSize(.{ .cells = .{ .cols = 80, .rows = 40 }, .cell = .{ .width = 1, .height = 1 } });
+    const pixels: [64 * 32 * 4]u8 = @splat(255);
+    const picture: morse.Sixel = .{ .width = 64, .height = 32, .pixels = .{ .rgba = &pixels }, .palette = &inline_palette };
+    for (1..5) |id| try layers.storeSixel(.fromRaw(@intCast(id)), picture);
+    // The lists of images and the palettes are small beside one picture.
+    try testing.expect(counting.live_bytes >= 5 * pixels.len);
+    try testing.expect(counting.live_bytes < 6 * pixels.len);
+
+    // Whole, and cut on the right by the window.
+    try layers.declare(.{ .image = .fromRaw(1), .rect = .{ .col = 0, .row = 0, .cols = 64, .rows = 32 } });
+    try layers.declare(.{ .image = .fromRaw(2), .rect = .{ .col = 40, .row = 0, .cols = 64, .rows = 32 } });
+    var sink: Writer.Discarding = .init(&.{});
+    const before = counting.allocations + counting.resizes + counting.remaps;
+    try expect.equal(@as(usize, 2), try layers.emit(&sink.writer, .{ .picture_protocol = .sixel }));
+    try expect.equal(before, counting.allocations + counting.resizes + counting.remaps);
 }
 
 /// What `emit` writes for `picture` placed over cells enough for all of it,

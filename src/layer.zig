@@ -476,14 +476,12 @@ const under_base: i32 = -1_000_000;
 const InlineImage = struct {
     id: ImageId,
     data: []u8,
-    scratch: []u8 = &.{},
     palette: []morse.Rgb = &.{},
     sixel: ?morse.Sixel = null,
     part_bytes: usize = 0,
 
     fn deinit(image: InlineImage, gpa: Allocator) void {
         gpa.free(image.data);
-        gpa.free(image.scratch);
         gpa.free(image.palette);
     }
 };
@@ -535,6 +533,9 @@ pub const Layers = struct {
     staged: std.ArrayList(u8) = .empty,
     /// Private: the sixel and iTerm2 pictures kept to draw again.
     own_inline: std.ArrayList(InlineImage) = .empty,
+    /// Private: where the part of a sixel picture shown is put together, as
+    /// long as the pixels of the largest stored and reused for each.
+    cropped: std.ArrayList(u8) = .empty,
     /// Private: the grid and cell size inline pictures are clipped to.
     size: Winsize = .{},
     /// Private: whether an inline picture changed since the last frame.
@@ -573,12 +574,14 @@ pub const Layers = struct {
         };
         var held: InlineImage = .{ .id = id, .data = try l.gpa.dupe(u8, pixels) };
         errdefer held.deinit(l.gpa);
-        held.scratch = try l.gpa.alloc(u8, pixels.len);
         held.palette = try l.gpa.dupe(morse.Rgb, image_data.palette);
         var copied = image_data;
         copied.pixels = if (channels == 4) .{ .rgba = held.data } else .{ .indexed = held.data };
         copied.palette = held.palette;
         held.sixel = copied;
+        // Before the image is replaced, so a frame has the room and never
+        // fails for it.
+        try l.cropped.ensureTotalCapacityPrecise(l.gpa, pixels.len);
         try l.storeInline(held, .{ .id = id, .width = .fromRaw(copied.width), .height = .fromRaw(copied.height), .protocol = .sixel });
     }
 
@@ -667,6 +670,7 @@ pub const Layers = struct {
         l.shared_objects.deinit(gpa);
         for (l.own_inline.items) |held| held.deinit(gpa);
         l.own_inline.deinit(gpa);
+        l.cropped.deinit(gpa);
         l.own_images.deinit(gpa);
         l.declared.deinit(gpa);
         l.shown.deinit(gpa);
@@ -1229,7 +1233,7 @@ pub const Layers = struct {
                     const width = @min(@min(original.width - x, if (layer.source.width.eql(.fromRaw(0))) original.width else layer.source.width.raw()), @min(max_width, if (caps.sixel_max_width == 0) max_width else caps.sixel_max_width));
                     const height = @min(@min(original.height - y, if (layer.source.height.eql(.fromRaw(0))) original.height else layer.source.height.raw()), @min(max_height, if (caps.sixel_max_height == 0) max_height else caps.sixel_max_height));
                     if (width == 0 or height == 0) continue;
-                    const image_data = sixelPart(original, .{ .x = x, .y = y, .width = width, .height = height }, caps.sixel_registers, held.scratch);
+                    const image_data = sixelPart(original, .{ .x = x, .y = y, .width = width, .height = height }, caps.sixel_registers, l.cropped.allocatedSlice());
                     try morse.cursorTo(w, .{ .row = @as(u32, layer.rect.row) + 1, .col = @as(u32, layer.rect.col) + 1 });
                     try morse.sixel(w, image_data);
                 } else {
