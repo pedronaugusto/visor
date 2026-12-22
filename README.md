@@ -347,13 +347,22 @@ capability output fails; a later event retries that output without replaying
 the input. Drain the batch, call `resize(w)` once, paint `screen()`, then
 `draw(w)` and flush your writer. Both grids follow
 the last resize; an unchanged in-band report repaints too, and each resize
-asks for the cell's pixel size again. `setModes(w, parser, modes)` keeps pixel
-mouse parsing in step with the requested encoding. `setCaps` sets the
-caller's whole policy; a probe answer arriving later changes only the
-fields it learned, so overrides such as `osc8` survive it. With `Input`, use
-`renderer().setModes` and `Input.setMousePixels` together; `Session.setModes`
-is the convenience for a caller-owned morse parser. Input keeps its parser,
-buffers and unread bytes internal.
+asks for the cell's pixel size again. `setRows(rows)` gives an inline screen
+that many rows of the terminal, at most all of them, from the next `resize`.
+`setCaps` sets the caller's whole policy; a probe answer arriving later changes
+only the fields it learned, so overrides such as `osc8` survive it. Input keeps
+its parser, buffers and unread bytes internal.
+
+**A terminal is asked only for modes it has, and the mouse is read in the unit
+it was asked for.** `Session.enter(w, input, mode, modes)` and
+`Session.setModes(w, input, modes)` leave out keyboard flags a terminal without
+the kitty protocol would not understand, and ask for the mouse in pixels only
+where the terminal reports them and a cell's size is known, in cells otherwise.
+The same call sets the unit the `Input` reads reports in, since a report's bytes
+do not say. Only differences are written, so asking for the same modes again
+after an answer turns on what the terminal turned out to have. `input` is null
+for a program with no `Tty`, serving a screen over a connection, which gives its
+own `morse.KeyParser` the unit: `parser.mouse_pixels = session.mousePixels()`.
 
 `ProbeWait.init(now, timeout, quiet).remaining(probe, now)` gives the next
 read's budget as a `std.Io.Duration`, or null when done; `now` is a
@@ -645,8 +654,9 @@ blocks on the caller's `std.Io`, and cancelling the task it runs in is what
 stops it. `next(io, timeout)` is null
 when the timeout passes in silence, which is how a probe's quiet period is
 waited out without a second task or a cancelled read; with `.none` it waits as
-long as it takes and is never null. `setMousePixels` may be called from
-another task while one is in `next`.
+long as it takes and is never null. `Session.setModes` may change the mouse's
+unit while another task is in `next`: the reports parsed after it are read in
+the new one.
 
 `Input.init` borrows both buffers and refuses an empty read buffer with
 `error.EmptyReadBuffer`; use `try` when constructing it. The parser buffer
@@ -695,7 +705,7 @@ its own.
 | The render pass | `Renderer` — `init`, `deinit`, `dimensions`, `capabilities`, `entered`, `resize`, `draw`, `printAbove`, `repaint`, `repaintRow`, `enter`, `setCaps`, `setModes`, `untrustCursor`, `leave`. `Renderer.Stats`, `Renderer.PrintError`, `Mode`, `Modes`. |
 | What the terminal can do | `Caps`, `Caps.measure`, `Caps.Pictures`, `Caps.pictures`, `Caps.termProgram`, `Caps.Probe` — `init`, `questions`, `capabilities`, `hasAnswered`, `lastAnswer`, `write`, `feed`, `complete`, `settled`. |
 | Pictures | `Image`, `Image.State`, `Image.state`, `Layer`, `Layer.Order`, `Layers` — `init`, `deinit`, `images`, `declarations`, `placements`, `hasFrameWork`, `answerPolicy`, `fallbackCount`, `configureSharedMemory`, `configureSize`, `storeSixel`, `storeIterm`, `inlineChanged`, `transmit`, `prepare`, `transmitPrepared`, `discardPrepared`, `ready`, `ack`, `deleteImage`, `deleteAll`, `retire`, `declare`, `undeclare`, `image`, `clear`, `repaint`, `count`, `emit`, `commitFrame` — `Transmit`, `Replacement` — `send`, `prepare`, `sendPrepared`, `Sent`, `settle`, `declare`, `canSend`, `current`, `pending`, `takeDirty`, `retire` — `ImageIds`. |
-| This program's terminal | `Tty` — `open`, `adopt`, `close`, `raw`, `restore`, `enter`, `leave`, `size`, `writer`, `read`, `inputFile`, `watchResize`, `unwatchResize`, `resized`, `resizeWake`, `drainResize`. `restoreGlobal`, `Panic`. `Input` — `init`, `next`, `mousePixels`, `setMousePixels`, `Input.Options`. `Winsize` — `cellSize`, `locate`, `update`, `resized` — `Pixels`, `CellSize`, `MouseLocation`. `Session`, `ProbeWait`. |
+| This program's terminal | `Tty` — `open`, `adopt`, `close`, `raw`, `restore`, `enter`, `leave`, `size`, `writer`, `read`, `inputFile`, `watchResize`, `unwatchResize`, `resized`, `resizeWake`, `drainResize`. `restoreGlobal`, `Panic`. `Input` — `init`, `next`, `Input.Options`. `Winsize` — `cellSize`, `locate`, `update`, `resized` — `Pixels`, `CellSize`, `MouseLocation`. `Session` — `init`, `deinit`, `screen`, `renderer`, `layers`, `windowSize`, `capabilities`, `probe`, `setCaps`, `enter`, `setModes`, `mousePixels`, `setRows`, `leave`, `handle`, `resize`, `draw` — `ProbeWait`. |
 | Testing your own screens | `Term` — `init`, `deinit`, `setMeasure`, `feed`, `screen`, `position`, `savedCursor`, `graphics`, `resize`, `dump`, `dumpStyles`, `DumpStylesError`. `expectScreensEqual`, `dumpScreen` and `DumpOptions`, `dumpScreenStyles`, `firstDifference`. |
 | Everything under it | `visor.morse`, whole. |
 

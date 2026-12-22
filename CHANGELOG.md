@@ -13,6 +13,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Caps.measure()`, the `Measure` a screen drawn for these capabilities holds.
 - `Renderer.capabilities()`, what every frame is drawn for. The renderer holds the only copy, so a frame cannot be drawn for others than were entered.
 - Widgets keep their shape on a terminal whose ambiguous characters are wide: a default glyph that is wider than its place there is drawn in ASCII (`|`, `-` and `+` for lines and corners, `#` and `.` for full and empty blocks, `*` for a bullet, `>` and `v` for arrows), and a canvas, a chart and `Sextants` draw braille in place of blocks. A glyph the program gives is drawn as given.
+- `Session.setRows(rows)`, how many rows an inline screen takes, at most the terminal's; null is all of them. The next `resize` applies it.
+- `Session.mousePixels()`, whether the terminal was asked for mouse reports in pixels: `parser.mouse_pixels = session.mousePixels()` for a program that feeds its own `morse.KeyParser`.
 - `Input.Options.escape` is 20 ms unless the program says otherwise.
 
 ### Breaking
@@ -32,10 +34,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Renderer.Error` has `MeasureMismatch`: `draw` and `printAbove` refuse a screen measured otherwise than the renderer's capabilities, before writing anything.
 - `Input.next(io, timeout)` returns an optional: null when the timeout passes before an event is framed, and never null with `.none`. Write `(try input.next(io, .none)).?` for `try input.next(io)`.
 - `Input.nextWithin` is gone; use `next`.
+- `Session.enter` and `Session.setModes` take a `?*Input` in place of a `*morse.KeyParser`, and set the unit it reads the mouse in. Pass null when the program feeds its own parser, and set `parser.mouse_pixels = session.mousePixels()` after the call.
+- `Session.enter` and `Session.setModes` ask the terminal only for modes it has: keyboard flags need `Caps.kitty_keyboard`, and `.sgr_pixels` needs `Caps.sgr_pixels` and a known cell size and is `.sgr` otherwise. Call `setModes` with the same modes once more is known.
+- `Input.setMousePixels` and `Input.mousePixels` are gone; `Session.enter` and `Session.setModes` set the unit.
 
 ### Fixed
 
-- `Input.setMousePixels` can be called while another task is in `Input.next`: the unit is atomic, and the reports parsed after the call are read in it.
+- The mouse's unit can change while another task is in `Input.next`: it is atomic, and the reports parsed after the change are read in it.
 
 ## [0.6.1] - 2026-12-20
 

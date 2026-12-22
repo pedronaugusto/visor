@@ -7,9 +7,12 @@ const aegis = @import("dependencies.zig").aegis;
 const Screen = @import("screen.zig").Screen;
 const render = @import("render.zig");
 const Renderer = render.Renderer;
+const input_mod = @import("input.zig");
+const Input = input_mod.Input;
 const Caps = @import("caps.zig").Caps;
 const layer_mod = @import("layer.zig");
 const Layers = layer_mod.Layers;
+const geom = @import("geom.zig");
 const winsize = @import("winsize.zig");
 const textmod = @import("text.zig");
 const Winsize = winsize.Winsize;
@@ -82,11 +85,15 @@ pub const Session = struct {
     own_layers: Layers,
     /// Private: last size of a drained batch, applied by `resize` before painting.
     own_pending: ?Winsize = null,
+    /// Private: how many rows the program asked an inline screen to take, or
+    /// null for all of the terminal's.
+    own_rows: ?u16 = null,
     /// Private: an in-band report also confirms a size already seen by a signal.
     resize_report: bool = false,
 
     /// The grid borrowed for painting. Its storage lives until resize or deinit.
-    /// Resize this session through resize so both grids follow the same size.
+    /// Resize this session through `resize` and `setRows`, so both grids
+    /// follow the same size.
     pub fn screen(s: *Session) *Screen {
         return &s.own_screen;
     }
@@ -106,6 +113,7 @@ pub const Session = struct {
     }
 
     /// Current terminal geometry, by value; reports are applied by resize.
+    /// The screen has fewer rows when `setRows` asked for fewer.
     pub fn windowSize(s: *const Session) Winsize {
         return s.ws;
     }
@@ -162,25 +170,76 @@ pub const Session = struct {
         return true;
     }
 
-    /// Takes a screen and input modes, keeping pixel mouse parsing in step.
+    /// Takes a screen and the input modes this terminal has, and sets the
+    /// unit `input` reads the mouse in, in the one call.
+    ///
+    /// A mode the terminal lacks is not asked for: keyboard flags need
+    /// `Caps.kitty_keyboard`, and mouse reports in pixels need
+    /// `Caps.sgr_pixels` and a known cell size, and are in cells otherwise.
+    /// Call `setModes` with the same modes when more is known.
+    ///
+    /// `input` is null for a program that feeds a `morse.KeyParser` of its
+    /// own, which sets `parser.mouse_pixels = session.mousePixels()` after
+    /// this call and after `setModes`.
+    ///
     /// Raw mode and restoration are the caller's (`Tty.enter` can do them).
-    /// A live or partial entry returns `AlreadyEntered` before parser changes.
-    pub fn enter(s: *Session, w: *Writer, parser: *morse.KeyParser, mode: render.Mode, modes: render.Modes) Error!void {
+    /// A live or partial entry returns `AlreadyEntered` and changes nothing,
+    /// the unit included.
+    pub fn enter(s: *Session, w: *Writer, input: ?*Input, mode: render.Mode, modes: render.Modes) Error!void {
         if (s.own_renderer.entered() != null) return error.AlreadyEntered;
-        parser.mouse_pixels = pixelMouse(modes);
-        try s.own_renderer.enter(w, mode, modes);
+        const had = s.fitted(modes);
+        if (input) |in| input_mod.internal.setMousePixels(in, pixelMouse(had));
+        try s.own_renderer.enter(w, mode, had);
     }
 
-    /// Changes modes and the parser's flag together. Pixel reports are
-    /// byte-identical to cell reports; the requested encoding decides.
-    pub fn setModes(s: *Session, w: *Writer, parser: *morse.KeyParser, modes: render.Modes) Renderer.ModesError!void {
+    /// Changes the input modes, fitted to the terminal as `enter` fits them,
+    /// and the unit `input` reads the mouse in. Only what differs is written,
+    /// so asking again for the same modes once the terminal has answered
+    /// turns on what it turned out to have. When the write fails the same
+    /// call again writes what is missing.
+    pub fn setModes(s: *Session, w: *Writer, input: ?*Input, modes: render.Modes) Renderer.ModesError!void {
         if (s.own_renderer.entered() == null) return error.NotEntered;
-        parser.mouse_pixels = pixelMouse(modes);
-        try s.own_renderer.setModes(w, modes);
+        const had = s.fitted(modes);
+        if (input) |in| input_mod.internal.setMousePixels(in, pixelMouse(had));
+        try s.own_renderer.setModes(w, had);
+    }
+
+    /// Whether the terminal was asked for mouse reports in pixels, which are
+    /// byte for byte what reports in cells are. False until entered.
+    pub fn mousePixels(s: *const Session) bool {
+        const now = s.own_renderer.entered() orelse return false;
+        return pixelMouse(now.modes);
+    }
+
+    /// `modes` without what this terminal lacks. An encoding asked for in
+    /// vain would turn off the one that works, so pixels fall back to cells.
+    fn fitted(s: *const Session, modes: render.Modes) render.Modes {
+        const caps = s.capabilities();
+        var had = modes;
+        if (!caps.kitty_keyboard) had.keyboard = null;
+        if (had.mouse) |*mouse| if (mouse.encoding == .sgr_pixels) {
+            const cell = (s.own_pending orelse s.ws).cellSize();
+            if (!caps.sgr_pixels or cell == null) mouse.encoding = .sgr;
+        };
+        return had;
     }
 
     fn pixelMouse(modes: render.Modes) bool {
         return if (modes.mouse) |mouse| mouse.encoding == .sgr_pixels else false;
+    }
+
+    /// How many rows an inline screen takes, at most the terminal's; null for
+    /// all of them. The next `resize` applies it. The alternate screen is the
+    /// whole terminal, and while it is entered this is not read.
+    pub fn setRows(s: *Session, rows: ?u16) void {
+        s.own_rows = rows;
+    }
+
+    /// The size both grids take on a terminal `terminal` cells big.
+    fn gridSize(s: *const Session, terminal: geom.Size) geom.Size {
+        const asked = s.own_rows orelse return terminal;
+        if (s.own_renderer.entered()) |now| if (now.mode == .alt) return terminal;
+        return .{ .cols = terminal.cols, .rows = @min(asked, terminal.rows) };
     }
 
     /// Frees pictures and gives the screen back. Raw mode is the caller's.
@@ -249,36 +308,39 @@ pub const Session = struct {
         return next;
     }
 
-    /// Applies the last size once, before the caller paints. Both grids
-    /// follow it. An unchanged report with in-band resize enabled repaints:
+    /// Applies the last size, and the rows `setRows` asked for, once, before
+    /// the caller paints. Both grids follow them. An unchanged report with in-band resize enabled repaints:
     /// the signal may have drawn before the terminal's own size changed.
-    /// Ask the cell's pixel size again after either case, since a font
+    /// Either report asks for the cell's pixel size again, since a font
     /// change also looks like a resize. Returns whether a repaint is due.
     pub fn resize(s: *Session, w: *Writer) Error!bool {
-        const next = s.own_pending orelse return false;
+        const next = s.own_pending orelse s.ws;
+        const grid = s.gridSize(next.cells);
+        const regrid = !std.meta.eql(s.own_screen.dimensions(), grid) or !std.meta.eql(s.own_renderer.dimensions(), grid);
+        if (s.own_pending == null and !regrid) return false;
         const changed = !std.meta.eql(s.ws.cells, next.cells) or !std.meta.eql(s.ws.area, next.area);
         const confirmed = s.resize_report and s.capabilities().in_band_resize;
-        if (changed) {
+        if (regrid) {
             // Reserve the renderer first, then let Screen's atomic resize
             // commit. The remaining storage swap cannot fail, so allocation
             // failure cannot split the two grids or invalidate old borrows.
-            var prepared: ?Renderer = if (!std.meta.eql(s.own_renderer.dimensions(), next.cells))
-                try render.internal.prepare(s.gpa, next.cells)
+            var prepared: ?Renderer = if (!std.meta.eql(s.own_renderer.dimensions(), grid))
+                try render.internal.prepare(s.gpa, grid)
             else
                 null;
             defer if (prepared) |*r| r.deinit();
-            if (!std.meta.eql(s.own_screen.dimensions(), next.cells)) try s.own_screen.resize(next.cells);
+            if (!std.meta.eql(s.own_screen.dimensions(), grid)) try s.own_screen.resize(grid);
             if (prepared) |*r| render.internal.resizePrepared(&s.own_renderer, r);
         }
-        if (changed or confirmed) {
+        if (changed or confirmed or regrid) {
             s.own_renderer.repaint();
             s.own_layers.repaint();
-            try morse.queryWindowSize(w, .cell_pixels);
         }
+        if (changed or confirmed) try morse.queryWindowSize(w, .cell_pixels);
         s.ws = next;
         s.own_pending = null;
         s.resize_report = false;
-        return changed or confirmed;
+        return changed or confirmed or regrid;
     }
 
     /// Writes one frame, after `resize` and application painting. No flush.
@@ -289,6 +351,8 @@ pub const Session = struct {
 };
 
 const testing = std.testing;
+const builtin = @import("builtin");
+const Tty = @import("tty.zig").Tty;
 const expect = @import("shakedown").expect;
 
 test "a session coalesces sizes, resizes both grids, and asks for cell pixels again" {
@@ -336,22 +400,129 @@ test "a session repaints an unchanged in-band size, including pictures" {
     try expect.equal(@as(u32, 1), drawn.placements);
 }
 
-test "session modes keep pixel mouse parsing in step and caps change without re-entering" {
-    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 8, .rows = 3 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
-    defer s.deinit();
-    var buffer: [256]u8 = undefined;
-    var parser = morse.KeyParser.init(&buffer);
+/// A mouse report, whose unit is not in its bytes.
+const mouse_report = "\x1b[<0;36;51M";
+
+/// A terminal nothing is read from: what these tests read is in the input already.
+fn unreadable() Tty {
+    return .adopt(.{ .handle = if (builtin.os.tag == .windows) std.os.windows.INVALID_HANDLE_VALUE else -1, .flags = .{ .nonblocking = false } });
+}
+
+/// Whether `in` reads a mouse report in pixels.
+fn readsPixels(in: *Input) !bool {
+    in.fresh = mouse_report;
+    return (try in.next(testing.io, .none)).?.mouse.pixels;
+}
+
+test "the mouse unit follows the modes, with an input and without" {
+    var tty = unreadable();
+    var parser_buffer: [256]u8 = undefined;
+    var read_buffer: [1]u8 = undefined;
+    var in: Input = try .init(&tty, .{ .parser_buffer = &parser_buffer, .read_buffer = &read_buffer });
+    var own_buffer: [256]u8 = undefined;
+    var own: morse.KeyParser = .init(&own_buffer);
     var out: Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try s.enter(&out.writer, &parser, .alt, .{});
-    try s.setModes(&out.writer, &parser, .{ .mouse = .{ .motion = .drag, .encoding = .sgr_pixels } });
-    var events = parser.feed("\x1b[<0;36;51M");
-    try testing.expect(events.next().?.mouse.pixels);
-    try s.setModes(&out.writer, &parser, .{ .mouse = .{ .motion = .press } });
-    events = parser.feed("\x1b[<0;36;51M");
-    try testing.expect(!events.next().?.mouse.pixels);
-    try s.setModes(&out.writer, &parser, .{});
-    try testing.expect(!parser.mouse_pixels);
+
+    const cells: render.Modes = .{ .mouse = .{ .motion = .press } };
+    const pixels: render.Modes = .{ .mouse = .{ .motion = .drag, .encoding = .sgr_pixels } };
+    for ([_]?*Input{ &in, null }) |input| {
+        var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 8, .rows = 3 }, .cell = .{ .width = 9, .height = 20 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+        defer s.deinit();
+        _ = try s.setCaps(&out.writer, .{ .sgr_pixels = true });
+        try testing.expect(!s.mousePixels());
+        try s.enter(&out.writer, input, .alt, pixels);
+        for ([_]render.Modes{ pixels, cells, pixels, .{} }, 0..) |modes, i| {
+            // The first is what was entered with.
+            if (i != 0) try s.setModes(&out.writer, input, modes);
+            const want = std.meta.eql(modes, pixels);
+            try expect.equal(want, s.mousePixels());
+            if (input) |given| {
+                try expect.equal(want, try readsPixels(given));
+            } else {
+                own.mouse_pixels = s.mousePixels();
+                var events = own.feed(mouse_report);
+                try expect.equal(want, events.next().?.mouse.pixels);
+            }
+        }
+        try s.setModes(&out.writer, input, pixels);
+        try s.leave(&out.writer);
+        try testing.expect(!s.mousePixels());
+    }
+}
+
+test "a mode the terminal lacks is not asked for, and is once it is learned" {
+    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 8, .rows = 3 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+    defer s.deinit();
+    var out: Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    const flags = "\x1b[>1u";
+    const in_cells = "\x1b[?1006h";
+    const in_pixels = "\x1b[?1016h";
+    const modes: render.Modes = .{
+        .keyboard = .{ .disambiguate_escape_codes = true },
+        .mouse = .{ .motion = .drag, .encoding = .sgr_pixels },
+    };
+    try s.enter(&out.writer, null, .alt, modes);
+    try testing.expect(std.mem.find(u8, out.written(), flags) == null);
+    try testing.expect(std.mem.find(u8, out.written(), in_pixels) == null);
+    try testing.expect(std.mem.find(u8, out.written(), in_cells) != null);
+    try testing.expect(!s.mousePixels());
+
+    // The terminal has both, but nobody has said how big a cell is, so a
+    // report in pixels could not be placed.
+    _ = try s.handle(&out.writer, .{ .reply = morse.Reply.parse("\x1b[?0u").? }, ms(1));
+    _ = try s.handle(&out.writer, .{ .reply = morse.Reply.parse("\x1b[?1016;2$y").? }, ms(2));
+    out.clearRetainingCapacity();
+    try s.setModes(&out.writer, null, modes);
+    try testing.expectEqualStrings(flags, out.written());
+    try testing.expect(!s.mousePixels());
+
+    _ = try s.handle(&out.writer, .{ .reply = morse.Reply.parse("\x1b[6;20;9t").? }, ms(3));
+    out.clearRetainingCapacity();
+    try s.setModes(&out.writer, null, modes);
+    try testing.expect(std.mem.find(u8, out.written(), in_pixels) != null);
+    try testing.expect(s.mousePixels());
+
+    // Nothing more is known, so nothing more is written.
+    out.clearRetainingCapacity();
+    try s.setModes(&out.writer, null, modes);
+    try expect.equal(@as(usize, 0), out.written().len);
+}
+
+test "a second session entry leaves the mouse unit as it was" {
+    for ([_]bool{ false, true }) |partial| {
+        var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 4, .rows = 2 }, .cell = .{ .width = 9, .height = 20 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+        defer s.deinit();
+        var tty = unreadable();
+        var parser_buffer: [256]u8 = undefined;
+        var read_buffer: [1]u8 = undefined;
+        var in: Input = try .init(&tty, .{ .parser_buffer = &parser_buffer, .read_buffer = &read_buffer });
+        var out: Writer.Allocating = .init(testing.allocator);
+        defer out.deinit();
+        _ = try s.setCaps(&out.writer, .{ .sgr_pixels = true });
+        const modes: render.Modes = .{ .mouse = .{ .motion = .drag, .encoding = .sgr_pixels }, .paste = true };
+        if (partial) {
+            var refused: Writer = .fixed(&.{});
+            try expect.failure(error.WriteFailed, s.enter(&refused, &in, .alt, modes));
+        } else try s.enter(&out.writer, &in, .alt, modes);
+        out.clearRetainingCapacity();
+        try expect.failure(error.AlreadyEntered, s.enter(&out.writer, &in, .alt, .{}));
+        try expect.equal(@as(usize, 0), out.written().len);
+        try testing.expect(s.mousePixels());
+        try testing.expect(try readsPixels(&in));
+        try s.leave(&out.writer);
+        try testing.expect(std.mem.find(u8, out.written(), "\x1b[?1016l") != null);
+        try testing.expect(std.mem.find(u8, out.written(), "\x1b[?2004l") != null);
+    }
+}
+
+test "capabilities change without entering again" {
+    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 8, .rows = 3 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+    defer s.deinit();
+    var out: Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try s.enter(&out.writer, null, .alt, .{});
     out.clearRetainingCapacity();
     try testing.expect(try s.handle(&out.writer, .{ .reply = morse.Reply.parse("\x1b[?2048;2$y").? }, ms(0)));
     try testing.expectEqualStrings("\x1b[?2048h", out.written());
@@ -359,30 +530,51 @@ test "session modes keep pixel mouse parsing in step and caps change without re-
     try s.leave(&out.writer);
 }
 
-test "a second session entry preserves pixel mouse parsing" {
-    for ([_]bool{ false, true }) |partial| {
-        var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 4, .rows = 2 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
-        defer s.deinit();
-        var buffer: [256]u8 = undefined;
-        var parser = morse.KeyParser.init(&buffer);
-        var out: Writer.Allocating = .init(testing.allocator);
-        defer out.deinit();
-        const modes: render.Modes = .{ .mouse = .{ .motion = .drag, .encoding = .sgr_pixels }, .paste = true };
-        if (partial) {
-            var refused: Writer = .fixed(&.{});
-            try expect.failure(error.WriteFailed, s.enter(&refused, &parser, .alt, modes));
-        } else try s.enter(&out.writer, &parser, .alt, modes);
-        out.clearRetainingCapacity();
-        const result = s.enter(&out.writer, &parser, .alt, .{});
-        try testing.expect(parser.mouse_pixels);
-        try expect.failure(error.AlreadyEntered, result);
-        try expect.equal(@as(usize, 0), out.written().len);
-        var events = parser.feed("\x1b[<0;36;51M");
-        try testing.expect(events.next().?.mouse.pixels);
-        try s.leave(&out.writer);
-        try testing.expect(std.mem.find(u8, out.written(), "\x1b[?1016l") != null);
-        try testing.expect(std.mem.find(u8, out.written(), "\x1b[?2004l") != null);
+test "an inline screen takes the rows asked for at the next resize, and never more than the terminal has" {
+    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 8, .rows = 6 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+    defer s.deinit();
+    var out: Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    s.setRows(2);
+    try expect.equal(@as(u16, 6), s.screen().dimensions().rows);
+    try testing.expect(try s.resize(&out.writer));
+    try expect.equal(geom.Size{ .cols = 8, .rows = 2 }, s.screen().dimensions());
+    try expect.equal(geom.Size{ .cols = 8, .rows = 2 }, s.renderer().dimensions());
+    try expect.equal(geom.Size{ .cols = 8, .rows = 6 }, s.windowSize().cells);
+    // The terminal did not change, so it is asked nothing.
+    try expect.equal(@as(usize, 0), out.written().len);
+    try testing.expect(!try s.resize(&out.writer));
+
+    try s.enter(&out.writer, null, .@"inline", .{});
+    _ = try s.draw(&out.writer);
+    for ([_]struct { asked: ?u16, rows: u16 }{
+        .{ .asked = 4, .rows = 4 },
+        .{ .asked = 9, .rows = 6 },
+        .{ .asked = 3, .rows = 3 },
+        .{ .asked = null, .rows = 6 },
+        .{ .asked = 2, .rows = 2 },
+    }) |case| {
+        s.setRows(case.asked);
+        try testing.expect(try s.resize(&out.writer));
+        try expect.equal(case.rows, s.screen().dimensions().rows);
+        _ = try s.draw(&out.writer);
     }
+
+    // A terminal that shrinks below them takes the screen with it, and the
+    // rows asked for come back with its own.
+    for ([_][2]u16{ .{ 1, 1 }, .{ 5, 2 } }) |case| {
+        _ = try s.handle(&out.writer, .{ .resize = .{ .cols = 8, .rows = case[0] } }, ms(1));
+        try testing.expect(try s.resize(&out.writer));
+        try expect.equal(case[1], s.screen().dimensions().rows);
+        try expect.equal(case[1], s.renderer().dimensions().rows);
+        _ = try s.draw(&out.writer);
+    }
+    try s.leave(&out.writer);
+
+    // The alternate screen is the whole terminal.
+    try s.enter(&out.writer, null, .alt, .{});
+    try testing.expect(try s.resize(&out.writer));
+    try expect.equal(@as(u16, 5), s.screen().dimensions().rows);
 }
 
 test "the probe wait keeps DA1 quiet time and the overall deadline on caller time" {

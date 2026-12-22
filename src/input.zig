@@ -38,6 +38,15 @@ const Tty = tty_mod.Tty;
 const Io = std.Io;
 const is_windows = builtin.target.os.tag == .windows;
 
+// Cooperation inside the package; this namespace is not exported by visor.
+pub const internal = struct {
+    /// Reads the mouse reports parsed from now on in pixels, or in cells. Any
+    /// task may, while another is in `Input.next`.
+    pub fn setMousePixels(in: *Input, pixels: bool) void {
+        in.pixels.store(pixels, .monotonic);
+    }
+};
+
 /// The terminal's input, read and framed, one event at a time.
 pub const Input = struct {
     /// Private: the terminal read from.
@@ -100,19 +109,6 @@ pub const Input = struct {
         };
     }
 
-    /// Whether SGR mouse reports are read as pixels. Any task may ask.
-    pub fn mousePixels(in: *const Input) bool {
-        return in.pixels.load(.monotonic);
-    }
-
-    /// Match parsing to the encoding requested from the terminal.
-    /// Set this alongside enter or setModes, including a partial mode change.
-    /// Any task may, while another is in `next`: the reports parsed after it
-    /// are read in the new unit.
-    pub fn setMousePixels(in: *Input, pixels: bool) void {
-        in.pixels.store(pixels, .monotonic);
-    }
-
     /// The next event, or null when `timeout` passes before one is framed.
     /// With `.none` it waits as long as it takes and never returns null.
     ///
@@ -122,15 +118,17 @@ pub const Input = struct {
     /// waiting at the caller's deadline stays held for the next call.
     ///
     /// Anything the event borrows — `text`, `unhandled`, the bytes a reply
-    /// carries — is valid until the next call. Whether SGR mouse reports
-    /// are in pixels is `mousePixels()`, which a program that asked for them
-    /// sets through `setMousePixels`. A resize, when `Tty.watchResize` is on,
+    /// carries — is valid until the next call. SGR mouse reports are read in
+    /// cells, or in pixels once `Session.enter` or `Session.setModes` has
+    /// asked the terminal for them with this input: a report parsed after
+    /// that call is in the new unit, whichever task the call was made on.
+    /// A resize, when `Tty.watchResize` is on,
     /// comes back as the same `resize` event an in-band report is, with the
     /// size and the pixels the operating system has now.
     pub fn next(in: *Input, io: Io, timeout: Io.Timeout) Error!?morse.Event {
         const until = timeout.toDeadline(io);
         while (true) {
-            in.parser.mouse_pixels = in.mousePixels();
+            in.parser.mouse_pixels = in.pixels.load(.monotonic);
             // What was read already comes first, including the repeats a
             // console sequence can stand for.
             var events = in.parser.feed(in.fresh);
@@ -600,15 +598,14 @@ test "modes change while another task reads" {
         }
     }.run, .{&in});
     for (0..reports) |i| {
-        in.setMousePixels(i % 2 == 0);
+        internal.setMousePixels(&in, i % 2 == 0);
         p.send("\x1b[<0;10;5M");
     }
     try expect.equal(@as(usize, reports), try reader.await(testing.io));
 
     // What was set last is the unit the next report is read in.
     for ([_]bool{ true, false }) |pixels| {
-        in.setMousePixels(pixels);
-        try expect.equal(pixels, in.mousePixels());
+        internal.setMousePixels(&in, pixels);
         p.send("\x1b[<0;10;5M");
         try expect.equal(pixels, (try in.next(testing.io, .none)).?.mouse.pixels);
     }

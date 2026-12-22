@@ -35,12 +35,14 @@ pub const layers: []const gantry.rules.Layer = &.{
     .{ .name = "rendering", .patterns = &.{
         "src/render.zig",
     } },
-    .{ .name = "session and terminal", .patterns = &.{
-        "src/session.zig",
+    .{ .name = "terminal", .patterns = &.{
         "src/tty.zig",
     } },
     .{ .name = "input", .patterns = &.{
         "src/input.zig",
+    } },
+    .{ .name = "session", .patterns = &.{
+        "src/session.zig",
     } },
     // The widgets, on the base. They look down at the base through one file,
     // and the root names them last, so the base never reaches them. What

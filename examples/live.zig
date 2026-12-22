@@ -50,10 +50,10 @@ fn run(io: std.Io, tty: *visor.Tty, session: *visor.Session) !void {
         _ = try session.handle(w, event, now(io));
         try w.flush();
     }
-    input.setMousePixels(false);
-    try session.renderer().setModes(w, .{
+    // What the terminal turned out to lack is left out.
+    try session.setModes(w, &input, .{
         .paste = true,
-        .keyboard = if (session.capabilities().kitty_keyboard) .{ .disambiguate_escape_codes = true } else null,
+        .keyboard = .{ .disambiguate_escape_codes = true },
     });
     while (true) {
         _ = try session.resize(w);
