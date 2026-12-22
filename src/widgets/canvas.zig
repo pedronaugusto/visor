@@ -466,6 +466,8 @@ fn clipSegment(x1: f64, y1: f64, x2: f64, y2: f64, xb: [2]f64, yb: [2]f64) ?[4]f
     const ymin = @min(yb[0], yb[1]);
     const ymax = @max(yb[0], yb[1]);
     if (xmax <= xmin or ymax <= ymin) return null;
+    // Nothing to cut when both ends are inside, as most of a plot's are.
+    if (@min(x1, x2) >= xmin and @max(x1, x2) <= xmax and @min(y1, y2) >= ymin and @max(y1, y2) <= ymax) return .{ x1, y1, x2, y2 };
     // Intermediates must hold the difference of any two finite f64 values.
     const dx = @as(f128, x2) - x1;
     const dy = @as(f128, y2) - y1;
@@ -483,6 +485,7 @@ fn clipSegment(x1: f64, y1: f64, x2: f64, y2: f64, xb: [2]f64, yb: [2]f64) ?[4]f
 }
 
 fn clipEdge(p: f128, q: f128, interval: *[2]f128) bool {
+    if (builtin.is_test) _ = test_access.cuts.fetchAddWrapping(.fromRaw(1), .monotonic);
     if (p == 0) return q >= 0;
     const r = q / p;
     if (p < 0) {
@@ -509,11 +512,12 @@ fn place(value: f64, bounds: [2]f64, marks: u32) ?u32 {
     return @min(scaled, marks - 1);
 }
 
-/// How many marks have been tested against an ellipse, for the tests that
-/// bound it.
+/// How many marks have been tested against an ellipse, and segments against
+/// an edge to be cut there, for the tests that bound them.
 const test_access = if (builtin.is_test) struct {
     const Count = aegis.units.Count(struct {}, usize);
     var tested: aegis.Atomic(Count) = .init(.fromRaw(0));
+    var cuts: aegis.Atomic(Count) = .init(.fromRaw(0));
 } else struct {};
 
 const testing = std.testing;
@@ -757,6 +761,38 @@ test "a circle and a disc draw what a test of every mark of the window draws" {
             };
         }
     }.body, .{});
+}
+
+test "a line inside the plane is cut at none of its edges, and one that leaves it is" {
+    var h: Harness = try .init(testing.allocator, 8, 4);
+    defer h.deinit();
+    const c: Canvas = .{ .x_bounds = .{ 0, 100 }, .y_bounds = .{ 10, 0 } };
+    var series: [101][2]f64 = undefined;
+    for (&series, 0..) |*at, i| at.* = .{ @floatFromInt(i), @floatFromInt(i % 11) };
+    var surface: Canvas.Surface = try .init(testing.allocator, 16, 16);
+    defer surface.deinit();
+
+    const before = test_access.cuts.load(.monotonic).raw();
+    // Both ends of the plane are points of the series: an edge is inside.
+    try c.painter(h.window()).polyline(&series, .{});
+    c.raster(&surface).polyline(&series, .{});
+    try expect.equal(before, test_access.cuts.load(.monotonic).raw());
+
+    try c.painter(h.window()).line(50, 5, 101, 5, .{});
+    try testing.expect(test_access.cuts.load(.monotonic).raw() > before);
+}
+
+test "a segment inside the bounds is kept as it is, and one across them ends on them" {
+    const xb: [2]f64 = .{ -1, 1 };
+    const yb: [2]f64 = .{ 4, 2 };
+    for ([_][4]f64{
+        .{ -1, 2, 1, 4 },
+        .{ 0.1, 3, 0.1, 3 },
+        .{ 1, 4, 1e-30, 2.5 },
+    }) |segment| try expect.equal(segment, clipSegment(segment[0], segment[1], segment[2], segment[3], xb, yb).?);
+    try expect.equal([4]f64{ -1, 3, 1, 3 }, clipSegment(-3, 3, 3, 3, xb, yb).?);
+    try expect.equal([4]f64{ 0, 3, 1, 4 }, clipSegment(0, 3, 2, 5, xb, yb).?);
+    try testing.expect(clipSegment(-1, 5, 1, 5, xb, yb) == null);
 }
 
 /// A plot coordinate: most of the time a small one with a fraction, and
