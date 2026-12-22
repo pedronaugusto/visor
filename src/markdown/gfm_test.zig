@@ -12,6 +12,7 @@
 const std = @import("std");
 const NoResize = @import("shakedown").alloc.NoResize;
 const widgets = @import("markdown.zig");
+const cells = @import("cells.zig");
 const Harness = @import("harness.zig").Harness;
 const shakedown = @import("shakedown");
 const gen = shakedown.gen;
@@ -419,6 +420,51 @@ test "a table too wide for the window shares the room out and wraps its cells" {
         \\
     );
     try expect.equal(@as(usize, 7), md(&doc).rowCount(18, .unicode));
+}
+
+test "drawing a wrapped cell wraps each of its lines a fixed number of times, however many there are" {
+    inline for (.{ 10, 100 }) |words| {
+        var doc = try Document.init(t.allocator, "| a | b |\n| - | - |\n| " ++ shakedown.corpus.repeat("lengthy ", words) ++ "| x |");
+        defer doc.deinit();
+        var h = try Harness.init(t.allocator, 14, words + 4);
+        defer h.deinit();
+        const before = cells.test_access.wrapped;
+        try md(&doc).draw(h.window());
+        // The header's two cells and the short cell beside the long one are
+        // a line each, wrapped for its height and to be drawn; the long
+        // one's lines once for its height, and each again with the next.
+        try expect.equal(@as(usize, 6 + words + 2 * words - 1), cells.test_access.wrapped - before);
+        try expect.equal(@as(usize, words + 2), md(&doc).rowCount(14, .unicode));
+    }
+}
+
+test "a table scrolled to any of its lines draws the rows it draws from the top" {
+    var doc = try Document.init(t.allocator,
+        \\| id | description of the thing |
+        \\| -- | --- |
+        \\| 1 | a fairly long sentence that wraps   over 中文中文中文中 rows |
+        \\| two words | short |
+    );
+    defer doc.deinit();
+    const total = md(&doc).rowCount(18, .unicode);
+    var whole = try Harness.init(t.allocator, 18, @intCast(total));
+    defer whole.deinit();
+    try md(&doc).draw(whole.window());
+    _ = try whole.frame();
+    for (0..total) |scroll| {
+        var h = try Harness.init(t.allocator, 18, 3);
+        defer h.deinit();
+        var from = md(&doc);
+        from.scroll = scroll;
+        try from.draw(h.window());
+        _ = try h.frame();
+        for (0..@min(3, total - scroll)) |row| {
+            for (0..18) |col| try t.expectEqualStrings(
+                whole.screen.textAt(@intCast(col), @intCast(scroll + row)),
+                h.screen.textAt(@intCast(col), @intCast(row)),
+            );
+        }
+    }
 }
 
 test "a task list draws its marks and hangs wrapped text under the item's text" {

@@ -93,6 +93,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Fixed
 - `fit` reads a string only as far as the columns it has, however long the string is.
 - `List` and `Tree` read a run and an aside, `Table` a cell and `Block` a title, only as far as the columns they are drawn in, however long the text is.
+- Changed
+- Fixed
+- Fixed
+- `Markdown` reads a wrapped table cell once more to draw it, each line from where the one above it ended, so a table row costs its lines and not their square.
 
 ## [0.6.1] - 2026-12-20
 

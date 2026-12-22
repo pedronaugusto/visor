@@ -92,6 +92,9 @@ pub const layers: []const gantry.rules.Layer = &.{
     .{ .name = "markdown reader", .patterns = &.{
         "src/markdown/reader.zig",
     } },
+    .{ .name = "markdown layout", .patterns = &.{
+        "src/markdown/cells.zig",
+    } },
     .{ .name = "markdown widget", .patterns = &.{
         "src/markdown/markdown.zig",
     } },

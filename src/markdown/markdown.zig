@@ -3,6 +3,7 @@
 const std = @import("std");
 const visor = @import("visor");
 const reader = @import("reader.zig");
+const cells = @import("cells.zig");
 const Paragraph = visor.widgets.Paragraph;
 const Rule = visor.widgets.Rule;
 const layout = visor.widgets;
@@ -66,6 +67,8 @@ pub const Markdown = struct {
         var rows = Rows.init(m.document, win.cols(), win.screen().measure);
         var skipped: usize = 0;
         while (skipped < m.scroll) : (skipped += 1) _ = rows.next() orelse return;
+        // Where the table row being drawn is in each of its cells.
+        var reading: [table_columns]cells.Lines = undefined;
         var y: u16 = 0;
         while (y < win.rows()) : (y += 1) {
             const row = rows.next() orelse return;
@@ -84,7 +87,7 @@ pub const Markdown = struct {
                 continue;
             }
             if (row.table) |line| {
-                try m.drawTableLine(win, y, prefix, row, line, rows.columns(), lines);
+                try m.drawTableLine(win, y, prefix, row, line, rows.columns(), lines, &reading);
                 continue;
             }
             if (row.first and block.marker.len > 0) _ = try win.printSegment(.{ .text = block.marker, .style = m.theme.list }, .{ .col = prefix, .row = y, .wrap = .none });
@@ -101,8 +104,9 @@ pub const Markdown = struct {
     }
 
     /// One row of a table: its cells' lines side by side, or the rule under
-    /// the header.
-    fn drawTableLine(m: Markdown, win: visor.Window, y: u16, prefix: u16, row: VisualRow, line: VisualTableLine, widths: []const u16, lines: Lines) visor.DrawError!void {
+    /// the header. `reading` is where the row before it left each column's
+    /// cell, for a row that is not its table row's first line.
+    fn drawTableLine(m: Markdown, win: visor.Window, y: u16, prefix: u16, row: VisualRow, line: VisualTableLine, widths: []const u16, lines: Lines, reading: *[table_columns]cells.Lines) visor.DrawError!void {
         const table = row.block.table.?;
         const doc = m.document;
         var x: u32 = prefix;
@@ -123,7 +127,13 @@ pub const Markdown = struct {
             }
             const cell = doc.cells()[table.first_cell + line.row * table.columns + c];
             const text = doc.text()[cell.start..cell.end];
-            if (cellLine(text, w, win.screen().measure, line.line)) |part| {
+            const measure = win.screen().measure;
+            // The window's first row may be part way down a cell.
+            if (line.line == 0 or y == 0) {
+                reading[c] = .{};
+                for (0..line.line) |_| _ = reading[c].next(text, w, measure);
+            }
+            if (reading[c].next(text, w, measure)) |part| {
                 const content = text[part.start..part.end];
                 const where: layout.Align = switch (doc.alignments()[table.first_align + c]) {
                     .none, .left => .left,
@@ -221,27 +231,6 @@ const Lines = struct {
 
 /// Columns a task's mark and the space after it take.
 const task_width = 4;
-
-/// The `line`th row of a cell's text wrapped at `cols`, or null past its
-/// last.
-fn cellLine(text: []const u8, cols: u16, measure: visor.Measure, line: usize) ?visor.Row {
-    if (cols == 0) return null;
-    var rows: Paragraph.Rows = .init(text, cols, .word, measure);
-    var n: usize = 0;
-    while (rows.next()) |r| : (n += 1) {
-        if (n == line) return r;
-    }
-    return null;
-}
-
-/// How many rows a cell's text takes wrapped at `cols`: one at least.
-fn cellHeight(text: []const u8, cols: u16, measure: visor.Measure) usize {
-    if (cols == 0) return 1;
-    var rows: Paragraph.Rows = .init(text, cols, .word, measure);
-    var n: usize = 0;
-    while (rows.next()) |_| n += 1;
-    return @max(n, 1);
-}
 
 /// Which line of which row of a table a visual row is.
 const VisualTableLine = struct {
@@ -362,7 +351,7 @@ pub const RowIterator = struct {
         var tallest: usize = 1;
         for (0..state.shown) |c| {
             const cell = doc.cells()[table.first_cell + r * table.columns + c];
-            tallest = @max(tallest, cellHeight(doc.text()[cell.start..cell.end], state.widths[c], it.measure));
+            tallest = @max(tallest, cells.height(doc.text()[cell.start..cell.end], state.widths[c], it.measure));
         }
         return tallest;
     }
