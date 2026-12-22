@@ -83,14 +83,10 @@ pub const Sparkline = struct {
                     break :blk @as(u64, @intFromFloat(@round(t * steps))) + 1;
                 },
             };
-            var row: u16 = rows;
-            var left = scaled;
-            while (row > 0) : (row -= 1) {
-                const here = @min(left, 8);
-                if (here == 0) break;
-                try win.write(col, row - 1, visor.eighth(&eighths, here, measure), s.style, .none);
-                left -= here;
-            }
+            const whole: u16 = @intCast(scaled / 8);
+            const part: u16 = @intCast(scaled % 8);
+            try visor.writeOver(win, .{ .col = col, .row = rows - whole, .cols = 1, .rows = whole }, visor.eighth(&eighths, 8, measure), s.style);
+            if (part != 0) try visor.writeOver(win, .{ .col = col, .row = rows - whole - 1, .cols = 1, .rows = 1 }, visor.eighth(&eighths, part, measure), s.style);
         }
     }
 };

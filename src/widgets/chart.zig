@@ -101,20 +101,14 @@ pub const Chart = struct {
         const up = visor.fallback(axis_up, &.{axis_up}, "|", measure);
         const corner = visor.fallback(axis_corner, &.{axis_corner}, "+", measure);
         const along = visor.fallback(axis_along, &.{axis_along}, "-", measure);
-        var row: u16 = top;
-        while (row < axis_row) : (row += 1) {
-            try win.write(axis_col, row, up, c.y.style, .none);
-        }
+        try visor.writeOver(win, .{ .col = axis_col, .row = top, .cols = 1, .rows = axis_row - top }, up, c.y.style);
         try win.write(axis_col, axis_row, corner, c.x.style, .none);
         // The x title stands at the end of its line, a column kept clear
         // between them.
         const room = win.cols() - axis_col - 1;
         const title: u16 = if (c.x.title) |t| @min(win.width(t), room) else 0;
         const kept: u16 = if (title == 0) 0 else @min(title + 1, room);
-        var col: u16 = axis_col + 1;
-        while (col < win.cols() - kept) : (col += 1) {
-            try win.write(col, axis_row, along, c.x.style, .none);
-        }
+        try visor.writeOver(win, .{ .col = axis_col + 1, .row = axis_row, .cols = room - kept, .rows = 1 }, along, c.x.style);
         if (c.x.title) |t| _ = try win.printSegment(
             .{ .text = t, .style = c.x.label_style },
             .{ .col = win.cols() - title, .row = axis_row, .wrap = .none },

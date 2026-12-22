@@ -86,6 +86,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An unwrapped `Paragraph` reads only the rows it draws, as far as the window's edge: a row above `scroll` costs the search for its newline, and `rowCount` counts newlines, so a long log costs the same wherever it is scrolled to but for that search. `wrap` under `.none` passes over what it drops the same way.
 - `Screen.write`, `Window.write`, `Window.print`, `writeScaled` and a cell handed to a screen check a grapheme that is not ASCII once and measure it once by each width model; `Term` measures what it prints once as well.
 - A border checks each of its glyphs once, however long its sides are, and `Window.fill` its cell once where it lays wide or scaled cells or draws in an ink.
+- `Rule`, `Gauge`, `LineGauge`, `BarChart`, `Sparkline`, `Scrollbar`, a chart's axes and the rules of a Markdown document check a glyph once for each run of it they draw, and a `Gauge` writes each cell under its label once: one that has no label and has not moved marks no damage, and an ink sees a cell of the bar as the bar alone, not as a blank before it.
 
 ## [0.6.1] - 2026-12-20
 

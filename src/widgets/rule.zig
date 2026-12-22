@@ -47,20 +47,19 @@ pub const Rule = struct {
             .horizontal => {
                 const glyph = visor.fallback(r.glyph orelse solid, &.{ solid, dashed, heavy, double }, "-", measure);
                 const step = @max(visor.graphemeWidth(glyph, measure), 1);
-                var col: u16 = 0;
-                while (@as(u32, col) + step <= win.cols()) : (col +|= step +| r.gap) try win.write(col, 0, glyph, r.style, .none);
+                if (step > win.cols()) return;
+                // The last glyph begins where the whole of it still fits.
+                try visor.writeEvery(win, .{ .cols = win.cols() - step + 1, .rows = 1 }, .{ .cols = step +| r.gap, .rows = 1 }, glyph, r.style);
             },
-            .vertical => {
-                const glyph = visor.fallback(r.glyph orelse vertical, &.{vertical}, "|", measure);
-                var row: u16 = 0;
-                while (row < win.rows()) : (row +|= 1 +| r.gap) try win.write(0, row, glyph, r.style, .none);
-            },
+            .vertical => try visor.writeEvery(win, .{ .cols = 1, .rows = win.rows() }, .{ .cols = 1, .rows = 1 +| r.gap }, visor.fallback(r.glyph orelse vertical, &.{vertical}, "|", measure), r.style),
         }
     }
 };
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const Harness = @import("../testing/widget_harness.zig").Harness;
+const text_access = @import("../testing/widget_harness.zig").text_access;
 
 test "a rule runs the width of its window, in the glyph it was given" {
     var h: Harness = try .init(testing.allocator, 8, 3);
@@ -75,6 +74,20 @@ test "a rule runs the width of its window, in the glyph it was given" {
         \\
     );
     try testing.expect(h.styleAt(0, 1).dim);
+}
+
+test "a rule checks its glyph once, however long it runs" {
+    var h: Harness = try .init(testing.allocator, 200, 40);
+    defer h.deinit();
+    for ([_]Direction{ .horizontal, .vertical }) |direction| for ([_]u16{ 0, 1 }) |gap| {
+        const rule: Rule = .{ .direction = direction, .gap = gap };
+        var before = text_access.reads();
+        try rule.draw(h.window().child(.{ .cols = 1, .rows = 1 }));
+        const one = text_access.since(before);
+        before = text_access.reads();
+        try rule.draw(h.window());
+        try expect.equal(one, text_access.since(before));
+    };
 }
 
 test "a wide glyph is repeated whole, never half" {

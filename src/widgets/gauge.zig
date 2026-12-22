@@ -49,17 +49,16 @@ pub const Gauge = struct {
         const part: u16 = if (g.partial_cells) @intCast(total % 8) else 0;
 
         const measure = win.screen().measure;
-        try win.fill(.fromSize(win.size()), .blank(g.style));
-        var row: u16 = 0;
-        while (row < win.rows()) : (row += 1) {
-            var col: u16 = 0;
-            while (col < whole) : (col += 1) {
-                try win.write(col, row, visor.eighth(&eighths, 8, measure), g.filled_style, .none);
-            }
-            if (part != 0 and whole < cols) {
-                try win.write(whole, row, visor.eighth(&eighths, part, measure), g.filled_style, .none);
-            }
+        // Each cell is written once, so a gauge that has not moved changes
+        // nothing.
+        const rows = win.rows();
+        try visor.writeOver(win, .{ .cols = whole, .rows = rows }, visor.eighth(&eighths, 8, measure), g.filled_style);
+        var empty = whole;
+        if (part != 0 and whole < cols) {
+            try visor.writeOver(win, .{ .col = whole, .cols = 1, .rows = rows }, visor.eighth(&eighths, part, measure), g.filled_style);
+            empty += 1;
         }
+        try win.fill(.{ .col = empty, .cols = cols - empty, .rows = rows }, .blank(g.style));
 
         if (g.label) |text| {
             const taken = @min(win.width(text), cols);
@@ -114,17 +113,15 @@ pub const LineGauge = struct {
         const measure = win.screen().measure;
         const filled = visor.fallback(g.filled, &.{default_filled}, "#", measure);
         const unfilled = visor.fallback(g.unfilled, &.{default_unfilled}, "-", measure);
-        var i: u16 = 0;
-        while (i < room) : (i += 1) {
-            const glyph = if (i < full) filled else unfilled;
-            const style = if (i < full) g.filled_style else g.unfilled_style;
-            try win.write(col + i, 0, glyph, style, .none);
-        }
+        try visor.writeOver(win, .{ .col = col, .cols = full, .rows = 1 }, filled, g.filled_style);
+        try visor.writeOver(win, .{ .col = col + full, .cols = room - full, .rows = 1 }, unfilled, g.unfilled_style);
     }
 };
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const Harness = @import("../testing/widget_harness.zig").Harness;
+const text_access = @import("../testing/widget_harness.zig").text_access;
 
 test "a gauge fills whole cells and draws the eighth that is left over" {
     var h: Harness = try .init(testing.allocator, 8, 1);
@@ -135,6 +132,43 @@ test "a gauge fills whole cells and draws the eighth that is left over" {
         \\█████▌
         \\
     );
+}
+
+test "a gauge that has not moved changes nothing, and one that has blanks what it left" {
+    var h: Harness = try .init(testing.allocator, 8, 3);
+    defer h.deinit();
+    const gauge: Gauge = .{ .ratio = 5.5 / 8.0, .style = .{ .bg = .ansi(.blue) } };
+    try gauge.draw(h.window());
+    h.screen.damage.clear();
+    try gauge.draw(h.window());
+    try testing.expect(!h.screen.damage.any());
+    try (Gauge{ .ratio = 2.0 / 8.0 }).draw(h.window());
+    try h.expectFrame(
+        \\██
+        \\██
+        \\██
+        \\
+    );
+}
+
+test "a gauge checks the glyphs of its bar once, however many cells they fill" {
+    var h: Harness = try .init(testing.allocator, 200, 10);
+    defer h.deinit();
+    const small = h.window().child(.{ .cols = 4, .rows = 1 });
+    // A bar of whole cells and a part of one, in both.
+    var before = text_access.reads();
+    try (Gauge{ .ratio = 2.5 / 4.0 }).draw(small);
+    const bar = text_access.since(before);
+    before = text_access.reads();
+    try (Gauge{ .ratio = 100.5 / 200.0 }).draw(h.window());
+    try expect.equal(bar, text_access.since(before));
+
+    before = text_access.reads();
+    try (LineGauge{ .ratio = 0.5 }).draw(small);
+    const line = text_access.since(before);
+    before = text_access.reads();
+    try (LineGauge{ .ratio = 0.5 }).draw(h.window());
+    try expect.equal(line, text_access.since(before));
 }
 
 test "a gauge told not to draw partial cells rounds to whole ones" {

@@ -89,17 +89,11 @@ pub const BarChart = struct {
         for (c.bars) |b| {
             if (col >= win.cols()) return;
             const scaled: u64 = @intCast(@as(u128, @min(b.value, top)) * rows * 8 / top);
-            var thick: u16 = 0;
-            while (thick < c.bar_width and col + thick < win.cols()) : (thick += 1) {
-                var row: u16 = rows;
-                var left = scaled;
-                while (row > 0) : (row -= 1) {
-                    const here = @min(left, 8);
-                    if (here == 0) break;
-                    try win.write(col + thick, row - 1, visor.eighth(&heights, here, measure), b.style, .none);
-                    left -= here;
-                }
-            }
+            const whole: u16 = @intCast(scaled / 8);
+            const part: u16 = @intCast(scaled % 8);
+            const thick = @min(c.bar_width, win.cols() - col);
+            try visor.writeOver(win, .{ .col = col, .row = rows - whole, .cols = thick, .rows = whole }, visor.eighth(&heights, 8, measure), b.style);
+            if (part != 0) try visor.writeOver(win, .{ .col = col, .row = rows - whole - 1, .cols = thick, .rows = 1 }, visor.eighth(&heights, part, measure), b.style);
             if (c.show_values) try c.drawValue(win, b, col, rows - 1);
             if (label_row) |r| try c.drawLabel(win, b.label, col, r, c.bar_width);
             col +|= c.bar_width +| c.bar_gap;
@@ -122,16 +116,9 @@ pub const BarChart = struct {
             const scaled: u64 = @intCast(@as(u128, @min(b.value, top)) * cols * 8 / top);
             const whole: u16 = @intCast(@min(scaled / 8, cols));
             const part: u16 = @intCast(scaled % 8);
-            var thick: u16 = 0;
-            while (thick < c.bar_width and row + thick < win.rows()) : (thick += 1) {
-                var col: u16 = 0;
-                while (col < whole) : (col += 1) {
-                    try win.write(label_width + col, row + thick, visor.eighth(&widths, 8, measure), b.style, .none);
-                }
-                if (part != 0 and whole < cols) {
-                    try win.write(label_width + whole, row + thick, visor.eighth(&widths, part, measure), b.style, .none);
-                }
-            }
+            const thick = @min(c.bar_width, win.rows() - row);
+            try visor.writeOver(win, .{ .col = label_width, .row = row, .cols = whole, .rows = thick }, visor.eighth(&widths, 8, measure), b.style);
+            if (part != 0 and whole < cols) try visor.writeOver(win, .{ .col = label_width + whole, .row = row, .cols = 1, .rows = thick }, visor.eighth(&widths, part, measure), b.style);
             if (label_width != 0) {
                 _ = try win.printSegment(
                     .{ .text = b.label, .style = c.label_style },
@@ -175,7 +162,9 @@ pub const BarChart = struct {
 };
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const Harness = @import("../testing/widget_harness.zig").Harness;
+const text_access = @import("../testing/widget_harness.zig").text_access;
 
 test "standing bars grow from the bottom row with their labels under them" {
     var h: Harness = try .init(testing.allocator, 8, 4);
@@ -211,6 +200,21 @@ test "a bar wider than one cell is drawn as many" {
         \\███ ███
         \\
     );
+}
+
+test "a bar checks its glyphs once, however thick and long it is" {
+    var h: Harness = try .init(testing.allocator, 40, 20);
+    defer h.deinit();
+    for ([_]Direction{ .vertical, .horizontal }) |direction| {
+        // Half the room, and an eighth of a cell more.
+        var before = text_access.reads();
+        try (BarChart{ .bars = &.{.{ .value = 9 }}, .max = 16, .direction = direction, .show_values = false }).draw(h.window().child(.{ .cols = 2, .rows = 2 }));
+        const one = text_access.since(before);
+        const length: u64 = if (direction == .vertical) 20 else 40;
+        before = text_access.reads();
+        try (BarChart{ .bars = &.{.{ .value = length * 4 + 1 }}, .max = length * 8, .bar_width = 7, .direction = direction, .show_values = false }).draw(h.window());
+        try expect.equal(one, text_access.since(before));
+    }
 }
 
 test "a maximum u64 bar scales without overflow" {

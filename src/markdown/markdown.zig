@@ -4,6 +4,7 @@ const std = @import("std");
 const visor = @import("visor");
 const reader = @import("reader.zig");
 const Paragraph = visor.widgets.Paragraph;
+const Rule = visor.widgets.Rule;
 const layout = visor.widgets;
 
 pub const Markdown = struct {
@@ -79,8 +80,7 @@ pub const Markdown = struct {
                 else => m.theme.prose,
             };
             if (block.kind == .rule) {
-                var x = prefix;
-                while (x < win.cols()) : (x += 1) try win.write(x, y, lines.horizontal, style, .none);
+                try (Rule{ .style = style }).draw(win.child(.{ .col = prefix, .row = y, .rows = 1 }));
                 continue;
             }
             if (row.table) |line| {
@@ -111,8 +111,7 @@ pub const Markdown = struct {
             const last = c + 1 == widths.len;
             if (line.rule) {
                 const run = @as(u32, w) + @intFromBool(!last);
-                var k: u32 = 0;
-                while (k < run and x + k < win.cols()) : (k += 1) try win.write(@intCast(x + k), y, lines.horizontal, m.theme.table_border, .none);
+                try (Rule{ .style = m.theme.table_border }).draw(win.child(.{ .col = @intCast(x), .row = y, .cols = @as(u16, @intCast(@min(run, win.cols() - x))), .rows = 1 }));
                 x += run;
                 if (!last and x < win.cols()) try win.write(@intCast(x), y, lines.cross, m.theme.table_border, .none);
                 x += 1;

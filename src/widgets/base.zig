@@ -29,6 +29,10 @@ pub const Link = cell.Link;
 pub const Screen = screen.Screen;
 pub const DrawError = screen.Screen.DrawError;
 pub const Window = screen.window_api.Window;
+/// One glyph in every cell of an area, checked once for all of them.
+pub const writeOver = screen.window_api.internal.writeOver;
+/// The same, at every step of the area.
+pub const writeEvery = screen.window_api.internal.writeEvery;
 pub const Rect = geom.Rect;
 pub const Size = geom.Size;
 

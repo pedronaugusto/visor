@@ -74,13 +74,13 @@ pub const Scrollbar = struct {
         var room = len;
         if (b.begin) |g| {
             if (room == 0) return;
-            try b.put(win, 0, g, b.style);
+            try b.put(win, 0, 1, g, b.style);
             from = 1;
             room -= 1;
         }
         if (b.end) |g| {
             if (room == 0) return;
-            try b.put(win, len - 1, g, b.style);
+            try b.put(win, len - 1, 1, g, b.style);
             room -= 1;
         }
         if (room == 0) return;
@@ -89,30 +89,25 @@ pub const Scrollbar = struct {
         const track_glyph = visor.fallback(b.track, &.{default_track}, "|", measure);
         const thumb_glyph = visor.fallback(b.thumb, &.{default_thumb}, "#", measure);
         const thumb = state.thumbIn(room);
-        var i: u16 = 0;
-        while (i < room) : (i += 1) {
-            const on = i >= thumb.start and i < thumb.start + thumb.len;
-            try b.put(
-                win,
-                from + i,
-                if (on) thumb_glyph else track_glyph,
-                if (on) b.thumb_style else b.style,
-            );
-        }
+        const past = thumb.start + thumb.len;
+        try b.put(win, from, thumb.start, track_glyph, b.style);
+        try b.put(win, from + thumb.start, thumb.len, thumb_glyph, b.thumb_style);
+        try b.put(win, from + past, room - past, track_glyph, b.style);
     }
 
-    /// One cell along the bar's axis.
-    fn put(b: Scrollbar, win: visor.Window, at: u16, glyph: []const u8, style: Style) visor.DrawError!void {
-        switch (b.direction) {
-            .vertical => try win.write(0, at, glyph, style, .none),
-            .horizontal => try win.write(at, 0, glyph, style, .none),
-        }
+    /// `len` cells along the bar's axis, from `at`.
+    fn put(b: Scrollbar, win: visor.Window, at: u16, len: u16, glyph: []const u8, style: Style) visor.DrawError!void {
+        try visor.writeOver(win, switch (b.direction) {
+            .vertical => .{ .row = at, .cols = 1, .rows = len },
+            .horizontal => .{ .col = at, .cols = len, .rows = 1 },
+        }, glyph, style);
     }
 };
 
 const testing = std.testing;
 const expect = @import("shakedown").expect;
 const Harness = @import("../testing/widget_harness.zig").Harness;
+const text_access = @import("../testing/widget_harness.zig").text_access;
 
 test "a scrollbar's thumb is as long as the viewport is of the content" {
     var h: Harness = try .init(testing.allocator, 1, 8);
@@ -142,6 +137,19 @@ test "the thumb reaches the far end when the position does" {
         \\█
         \\
     );
+}
+
+test "a scrollbar checks its glyphs once for each run of them, however long it is" {
+    var h: Harness = try .init(testing.allocator, 1, 60);
+    defer h.deinit();
+    // The track above the thumb, the thumb, and the track below it.
+    const state: Scrollbar.State = .{ .content = 30, .viewport = 10, .position = 10 };
+    var before = text_access.reads();
+    try (Scrollbar{}).draw(h.window().child(.{ .rows = 3 }), state);
+    const least = text_access.since(before);
+    before = text_access.reads();
+    try (Scrollbar{}).draw(h.window(), state);
+    try expect.equal(least, text_access.since(before));
 }
 
 test "a scrollbar with nothing to scroll draws nothing" {

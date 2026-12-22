@@ -14,7 +14,9 @@ const Style = cellmod.Style;
 
 const Rect = geom.Rect;
 const Point = geom.Point;
+const Size = geom.Size;
 const Window = @import("screen.zig").window_api.Window;
+const window_internal = @import("screen.zig").window_api.internal;
 const testing = std.testing;
 const expect = @import("shakedown").expect;
 
@@ -586,6 +588,40 @@ test "a border checks each of its glyphs once, however long its sides are" {
         // Six glyphs, each found once and measured once by each width model.
         try expect.equal(textmod.test_access.Reads{ .steps = 6, .lookups = 12 }, textmod.test_access.since(before));
     }
+}
+
+test "a glyph written over an area is the cells writing it place by place gives" {
+    const glyphs = [_][]const u8{ "x", "\u{2500}", "\u{4e2d}", "e\u{301}", "\u{d4e}a", "\u{26a0}\u{fe0f}", "a\u{301}\u{302}\u{303}", "\u{1f469}\u{200d}\u{1f680}", "\xff", "\u{301}", "\x01", "" };
+    const style: Style = .{ .bold = true, .fg = .ansi(.cyan) };
+    const area: Rect = .{ .col = 1, .row = 0, .cols = 6, .rows = 3 };
+    for ([_]textmod.Method{ .wcwidth, .unicode, .explicit }) |method| for (glyphs) |glyph| for ([_]Size{ .{ .cols = 1, .rows = 1 }, .{ .cols = 2, .rows = 1 }, .{ .cols = 3, .rows = 2 } }) |step| for ([_]bool{ false, true }) |inked| {
+        var over = try made(9, 4);
+        defer over.deinit();
+        over.method = method;
+        var each = try made(9, 4);
+        defer each.deinit();
+        each.method = method;
+        var over_ink: Dimmer = .{};
+        var each_ink: Dimmer = .{};
+        const over_look = over_ink.ink();
+        const each_look = each_ink.ink();
+        const over_win = over.window().child(.{ .col = 1, .cols = 6 }).inked(if (inked) &over_look else null);
+        const each_win = each.window().child(.{ .col = 1, .cols = 6 }).inked(if (inked) &each_look else null);
+
+        try window_internal.writeEvery(over_win, area, step, glyph, style);
+        var row = area.row;
+        while (row < area.bottom()) : (row += step.rows) {
+            var col = area.col;
+            while (col < area.right()) : (col += step.cols) try each_win.write(col, row, glyph, style, .none);
+        }
+        for (each.own_cells, over.own_cells) |a, b| try testing.expect(a.eql(b));
+        try expect.equal(each_ink.strokes, over_ink.strokes);
+    };
+    var s = try made(4, 1);
+    defer s.deinit();
+    try expect.failure(error.InvalidCell, window_internal.writeOver(s.window(), .{ .cols = 4, .rows = 1 }, "ab", .{}));
+    try window_internal.writeOver(s.window(), .{ .rows = 1 }, "ab", .{});
+    try testing.expect(!s.damage.any());
 }
 
 test "a fill checks its cell as often for many places as for one" {

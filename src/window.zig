@@ -56,6 +56,38 @@ pub fn WindowApi(comptime screen_module: type) type {
         /// How big something is, in cells.
         pub const Size = geom.Size;
 
+        // Cooperation inside the package; this namespace is not exported by visor.
+        pub const internal = struct {
+            /// `Window.write` of one glyph with no link in every cell of
+            /// `area`, the glyph checked once for all of them.
+            pub fn writeOver(w: Window, area: Rect, glyph: []const u8, style: Style) Screen.DrawError!void {
+                return writeEvery(w, area, .{ .cols = 1, .rows = 1 }, glyph, style);
+            }
+
+            /// `writeOver` at every `step` of `area` from its first cell, the
+            /// cells between left as they are. As with `write`, a glyph is
+            /// clipped by the window and not by the area, and one wider than
+            /// its step is written over by the next.
+            pub fn writeEvery(w: Window, area: Rect, step: Size, glyph: []const u8, style: Style) Screen.DrawError!void {
+                aegis.assert.invariant(!step.isEmpty(), "each glyph is a step past the last");
+                const inside = area.intersect(.fromSize(w.size()));
+                if (inside.isEmpty()) return;
+                const text = (try screen_module.internal.printable(glyph, w.own_screen.method)) orelse return;
+                // One cell serves every place unless an ink styles each apart,
+                // the glyph is pooled, or measured by codepoint it takes a
+                // cell for each part.
+                const whole = text.method != .wcwidth or textmod.combinesOnly(text.bytes);
+                const same: ?Cell = if (w.own_ink == null and whole and text.bytes.len <= Cell.Text.max_inline) Window.inlineCell(text, style) else null;
+                var row = inside.row;
+                while (row < inside.bottom()) : (row +|= step.rows) {
+                    var col = inside.col;
+                    while (col < inside.right()) : (col +|= step.cols) {
+                        if (same) |c| try w.placeChecked(col, row, c) else try w.writePrintable(col, row, text, style, .none);
+                    }
+                }
+            }
+        };
+
         /// An offset, clipped view of a `Screen`.
         pub const Window = struct {
             /// Private: the grid this is a view of.
