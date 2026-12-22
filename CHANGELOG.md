@@ -97,6 +97,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A `Canvas` circle or disc drawn in cells tests the marks around it, where it tested every mark of the window.
 - `Canvas` lines and polylines whose points are inside the plane are drawn from the points as they are, with no clipping arithmetic.
 - A line on a `Canvas` pixel surface visits in each row the pixels beside it, where it visited the whole box around it: a slanted line costs its length and not its area.
+- A sixel picture stored as indexed pixels is sent in the registers its pixels name, with no color looked up a pixel; one with more registers than the terminal has finds the nearest of each once.
 
 ## [0.6.1] - 2026-12-20
 

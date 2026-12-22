@@ -573,7 +573,7 @@ pub const Layers = struct {
         };
         var held: InlineImage = .{ .id = id, .data = try l.gpa.dupe(u8, pixels) };
         errdefer held.deinit(l.gpa);
-        held.scratch = try l.gpa.alloc(u8, (pixel_count.mul(4) catch return error.InvalidImage).raw());
+        held.scratch = try l.gpa.alloc(u8, pixels.len);
         held.palette = try l.gpa.dupe(morse.Rgb, image_data.palette);
         var copied = image_data;
         copied.pixels = if (channels == 4) .{ .rgba = held.data } else .{ .indexed = held.data };
@@ -1229,26 +1229,7 @@ pub const Layers = struct {
                     const width = @min(@min(original.width - x, if (layer.source.width.eql(.fromRaw(0))) original.width else layer.source.width.raw()), @min(max_width, if (caps.sixel_max_width == 0) max_width else caps.sixel_max_width));
                     const height = @min(@min(original.height - y, if (layer.source.height.eql(.fromRaw(0))) original.height else layer.source.height.raw()), @min(max_height, if (caps.sixel_max_height == 0) max_height else caps.sixel_max_height));
                     if (width == 0 or height == 0) continue;
-                    for (0..height) |row| {
-                        for (0..width) |col| {
-                            const from = (row + y) * original.width + x + col;
-                            const to = (row * width + col) * 4;
-                            switch (original.pixels) {
-                                .rgba => @memcpy(held.scratch[to..][0..4], held.data[from * 4 ..][0..4]),
-                                .indexed => {
-                                    const index = held.data[from];
-                                    const transparent = index == original.transparent;
-                                    const color = original.palette[if (transparent) 0 else index];
-                                    @memcpy(held.scratch[to..][0..4], &[_]u8{ color.r, color.g, color.b, if (transparent) 0 else 255 });
-                                },
-                            }
-                        }
-                    }
-                    var image_data = original;
-                    image_data.width = width;
-                    image_data.height = height;
-                    image_data.palette = original.palette[0..@min(original.palette.len, @max(1, caps.sixel_registers))];
-                    image_data.pixels = .{ .rgba = held.scratch[0 .. @as(usize, width) * height * 4] };
+                    const image_data = sixelPart(original, .{ .x = x, .y = y, .width = width, .height = height }, caps.sixel_registers, held.scratch);
                     try morse.cursorTo(w, .{ .row = @as(u32, layer.rect.row) + 1, .col = @as(u32, layer.rect.col) + 1 });
                     try morse.sixel(w, image_data);
                 } else {
@@ -1300,6 +1281,72 @@ pub const Layers = struct {
         });
     }
 };
+
+/// A rectangle of a picture's own pixels.
+const PixelRect = struct { x: u32, y: u32, width: u32, height: u32 };
+
+/// The part `at` of `original`, inside it, with a palette of `registers`
+/// colours at most, in the shape its pixels are kept in. A part as wide as
+/// the picture is read where it is; `scratch`, as long as the picture's
+/// pixels, holds one that is not.
+fn sixelPart(original: morse.Sixel, at: PixelRect, registers: u16, scratch: []u8) morse.Sixel {
+    const channels: usize = if (original.pixels == .rgba) 4 else 1;
+    const pixels = switch (original.pixels) {
+        .indexed, .rgba => |v| v,
+    };
+    const stride = original.width * channels;
+    const row_len = at.width * channels;
+    const len = row_len * at.height;
+    const first = at.y * stride + at.x * channels;
+    var shown: []const u8 = pixels[first..];
+    if (at.width != original.width) {
+        for (0..at.height) |row| @memcpy(scratch[row * row_len ..][0..row_len], pixels[first + row * stride ..][0..row_len]);
+        shown = scratch;
+    }
+
+    var part = original;
+    part.width = at.width;
+    part.height = at.height;
+    part.palette = original.palette[0..@min(original.palette.len, @max(1, registers))];
+    switch (original.pixels) {
+        .rgba => part.pixels = .{ .rgba = shown[0..len] },
+        .indexed => {
+            // A register the terminal has no room for is drawn in the
+            // nearest colour it has, and the transparent index stays one
+            // that names none of them.
+            if (part.palette.len < original.palette.len) {
+                var register: [morse.sixel_palette_max]u8 = @splat(0);
+                for (original.palette, 0..) |color, i| register[i] = nearest(part.palette, color);
+                if (original.transparent) |index| {
+                    register[index] = @intCast(part.palette.len);
+                    part.transparent = register[index];
+                }
+                for (scratch[0..len], shown[0..len]) |*to, index| to.* = register[index];
+                shown = scratch;
+            }
+            part.pixels = .{ .indexed = shown[0..len] };
+        },
+    }
+    return part;
+}
+
+/// The first of the colours of `palette` nearest `color`, the one morse
+/// draws an RGBA pixel of that colour in.
+fn nearest(palette: []const morse.Rgb, color: morse.Rgb) u8 {
+    var best: u8 = 0;
+    var best_distance: i32 = std.math.maxInt(i32);
+    for (palette, 0..) |c, i| {
+        const dr = @as(i32, color.r) - c.r;
+        const dg = @as(i32, color.g) - c.g;
+        const db = @as(i32, color.b) - c.b;
+        const distance = dr * dr + dg * dg + db * db;
+        if (distance < best_distance) {
+            best_distance = distance;
+            best = @intCast(i);
+        }
+    }
+    return best;
+}
 
 /// The single integer the protocol takes, from the tuple that was sorted.
 fn zOf(layer: Layer, position: usize) i32 {

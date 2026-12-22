@@ -1277,6 +1277,62 @@ test "inline pictures use source cropping, probe geometry and palette limits" {
     try expect.equal(@as(u32, 0), (try f.draw()).placements);
 }
 
+/// What `emit` writes for `picture` placed over cells enough for all of it,
+/// from `source`, on a sixel terminal of so many registers.
+fn sixelWritten(gpa: Allocator, picture: morse.Sixel, source: morse.GraphicsRect, registers: u16) ![]u8 {
+    var layers: Layers = .init(gpa);
+    defer layers.deinit();
+    layers.configureSize(.{ .cells = .{ .cols = 40, .rows = 40 }, .cell = .{ .width = 1, .height = 1 } });
+    try layers.storeSixel(.fromRaw(1), picture);
+    try layers.declare(.{ .image = .fromRaw(1), .rect = .{ .col = 0, .row = 0, .cols = 39, .rows = 39 }, .source = source });
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    try expect.equal(@as(usize, 1), try layers.emit(&out.writer, .{ .picture_protocol = .sixel, .sixel_registers = registers }));
+    return out.toOwnedSlice();
+}
+
+test "an indexed picture is drawn in the registers its pixels name" {
+    // Two registers of one colour: each pixel keeps its own.
+    const palette = [_]morse.Rgb{ .{ .r = 9, .g = 9, .b = 9 }, .{ .r = 9, .g = 9, .b = 9 } };
+    const picture: morse.Sixel = .{ .width = 2, .height = 1, .pixels = .{ .indexed = &.{ 1, 0 } }, .palette = &palette };
+    const written = try sixelWritten(testing.allocator, picture, .{}, 256);
+    defer testing.allocator.free(written);
+    try testing.expect(std.mem.endsWith(u8, written, "#0?@$#1@\x1b\\"));
+}
+
+test "a picture's part is drawn in the colors of its pixels, whatever shape they are kept in and however many registers there are" {
+    const width = 7;
+    const height = 9;
+    // Every colour its own, so the nearest register is the pixel's.
+    var palette: [256]morse.Rgb = undefined;
+    for (&palette, 0..) |*color, i| color.* = .{ .r = @intCast(i), .g = @intCast(i * 7 % 256), .b = @intCast(255 - i) };
+    var indexed: [width * height]u8 = undefined;
+    var rgba: [width * height * 4]u8 = undefined;
+    const clear: u8 = 200;
+    for (&indexed, 0..) |*index, i| {
+        index.* = if (i % 5 == 0) clear else @intCast(i * 37 % 256);
+        const color = palette[index.*];
+        rgba[i * 4 ..][0..4].* = .{ color.r, color.g, color.b, if (index.* == clear) 0 else 255 };
+    }
+    for ([_]morse.GraphicsRect{
+        .{},
+        .{ .y = .fromRaw(3) },
+        .{ .y = .fromRaw(2), .height = .fromRaw(4) },
+        .{ .x = .fromRaw(2) },
+        .{ .x = .fromRaw(1), .y = .fromRaw(1), .width = .fromRaw(5), .height = .fromRaw(7) },
+    }) |source| for ([_]u16{ 256, 255, 16, 2, 1, 0 }) |registers| {
+        const kept: morse.Sixel = .{ .width = width, .height = height, .pixels = .{ .indexed = &indexed }, .palette = &palette, .transparent = clear };
+        var colors = kept;
+        colors.pixels = .{ .rgba = &rgba };
+        colors.transparent = null;
+        const from_indexed = try sixelWritten(testing.allocator, kept, source, registers);
+        defer testing.allocator.free(from_indexed);
+        const from_rgba = try sixelWritten(testing.allocator, colors, source, registers);
+        defer testing.allocator.free(from_rgba);
+        try testing.expectEqualStrings(from_rgba, from_indexed);
+    };
+}
+
 test "inline pictures cursor-right mode is enabled on entry and undone on leave" {
     var f = try inlineFixture(.sixel);
     defer f.deinit();
