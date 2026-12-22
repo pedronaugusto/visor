@@ -104,7 +104,7 @@ fn Fixture(comptime kind: Kind) type {
             errdefer f.screens[0].deinit();
             f.screens[1] = try .init(gpa, size);
             errdefer f.screens[1].deinit();
-            for (&f.screens) |*s| s.method = .unicode;
+            for (&f.screens) |*s| s.measure = .unicode;
             try paint(&f.screens[0], c.cols, c.rows, 0, heavy);
             try paint(&f.screens[1], c.cols, c.rows, if (heavy) 1 else 0, heavy);
             if (diff) for (0..size.area()) |i| {

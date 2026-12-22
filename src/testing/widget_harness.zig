@@ -34,18 +34,18 @@ pub const Harness = struct {
         return initMeasured(gpa, cols, rows, .unicode);
     }
 
-    /// A grid that size, measured `method`'s way, with a terminal that
+    /// A grid that size, measured `measure`'s way, with a terminal that
     /// measures the same way.
-    pub fn initMeasured(gpa: std.mem.Allocator, cols: u16, rows: u16, method: visor.Method) !Harness {
+    pub fn initMeasured(gpa: std.mem.Allocator, cols: u16, rows: u16, measure: visor.Measure) !Harness {
         const size: visor.Size = .{ .cols = cols, .rows = rows };
         var screen: visor.Screen = try .init(gpa, size);
         errdefer screen.deinit();
-        screen.method = method;
+        screen.measure = measure;
         var renderer: visor.Renderer = try .init(gpa, size);
         errdefer renderer.deinit();
         var term: visor.Term = try .init(gpa, size);
         errdefer term.deinit();
-        term.setMethod(method);
+        term.setMeasure(measure);
         return .{
             .gpa = gpa,
             .screen = screen,
@@ -53,7 +53,7 @@ pub const Harness = struct {
             .term = term,
             .out = .init(gpa),
             .text = .init(gpa),
-            .caps = .{ .width_method = method, .truecolor = true, .osc8 = true },
+            .caps = .{ .width_method = measure.method, .ambiguous = measure.ambiguous, .truecolor = true, .osc8 = true },
         };
     }
 

@@ -131,13 +131,13 @@ test "markdown document exposes only borrowed const parsing ranges" {
 test "markdown borrowed rows match drawing and preserve block structure" {
     var doc = try widgets.Markdown.Document.init(t.allocator, "# title\n\n> - one two three four\n> ~~~zig\n> a\tb\n> ~~~\n    code\n---\n中 中 中");
     defer doc.deinit();
-    for ([_]visor.Method{ .unicode, .wcwidth }) |method| {
+    for ([_]visor.Measure{ .unicode, .wcwidth }) |measure| {
         for ([_]u16{ 0, 1, 4, 9, 20 }) |cols| {
             const md: widgets.Markdown = .{ .document = &doc, .theme = .{} };
-            var rows = widgets.Markdown.Rows.init(&doc, cols, method);
-            var whole = try Harness.init(t.allocator, cols, @intCast(md.rowCount(cols, method)));
+            var rows = widgets.Markdown.Rows.init(&doc, cols, measure);
+            var whole = try Harness.init(t.allocator, cols, @intCast(md.rowCount(cols, measure)));
             defer whole.deinit();
-            whole.screen.method = method;
+            whole.screen.measure = measure;
             try md.draw(whole.window());
             var count: usize = 0;
             while (rows.next()) |row| : (count += 1) {
@@ -151,7 +151,7 @@ test "markdown borrowed rows match drawing and preserve block structure" {
                 }
                 var one = try Harness.init(t.allocator, cols, 1);
                 defer one.deinit();
-                one.screen.method = method;
+                one.screen.measure = measure;
                 // An application renders the borrowed row with its own annotations.
                 const b = row.block;
                 const prefix: u16 = @intCast(@min(@as(u32, b.depth) * 2 + b.indent, cols));
@@ -166,7 +166,7 @@ test "markdown borrowed rows match drawing and preserve block structure" {
                     var glyphs = visor.Graphemes.init(row.text);
                     while (glyphs.next()) |g| {
                         const tab = b.kind == .code and std.mem.eql(u8, g, "\t");
-                        const width: u32 = if (tab) 4 - column % 4 else visor.graphemeWidth(g, method);
+                        const width: u32 = if (tab) 4 - column % 4 else visor.graphemeWidth(g, measure);
                         column += width;
                         if (x + width > cols) break;
                         if (tab) {
@@ -177,7 +177,7 @@ test "markdown borrowed rows match drawing and preserve block structure" {
                 }
                 for (0..cols) |x| try expect.equalDeep(whole.screen.readCell(@intCast(x), @intCast(count)), one.screen.readCell(@intCast(x), 0));
             }
-            try expect.equal(md.rowCount(cols, method), count);
+            try expect.equal(md.rowCount(cols, measure), count);
             try expect.equal(null, rows.next());
         }
     }

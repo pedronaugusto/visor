@@ -25,9 +25,14 @@ const textmod = @import("text.zig");
 
 /// What this terminal can do. Every field is safe at its default.
 pub const Caps = struct {
-    /// How the terminal measures text. `wcwidth` until it says otherwise,
-    /// and the one value both the measuring code and the drift rule read.
+    /// Whether the terminal measures text by codepoint or by cluster.
+    /// `wcwidth` until it says otherwise.
     width_method: textmod.Method = .wcwidth,
+    /// How many columns the terminal gives a character of ambiguous width: box
+    /// drawing, bullets, arrows, Greek and Cyrillic. No question asks about
+    /// it, so the probe leaves it as it is: a caller that knows the terminal
+    /// is set to draw them wide says so.
+    ambiguous: textmod.Ambiguous = .narrow,
     /// Whether the terminal takes `38;2;r;g;b`. Without it the renderer
     /// writes each direct colour as the nearest one the terminal has, which
     /// is a better approximation than most terminals make of their own.
@@ -161,6 +166,13 @@ pub const Caps = struct {
         /// above or below the text.
         kitty,
     };
+
+    /// How the terminal measures text, which is how a screen drawn for it must:
+    /// `Screen.measure` is set to it, and the renderer refuses a screen that
+    /// holds another.
+    pub fn measure(c: *const Caps) textmod.Measure {
+        return .{ .method = c.width_method, .ambiguous = c.ambiguous };
+    }
 
     /// The picture protocol a frame uses: `picture_protocol` when the
     /// caller chose one, else the best the terminal has -- kitty, then
@@ -390,6 +402,7 @@ const expect = @import("shakedown").expect;
 test "the defaults are what is safe on the oldest terminal" {
     const c: Caps = .{};
     try expect.equal(textmod.Method.wcwidth, c.width_method);
+    try expect.equal(textmod.Measure.wcwidth, c.measure());
     inline for (.{
         c.truecolor,      c.no_color,       c.legacy_sgr,     c.sync,
         c.osc8,           c.kitty_keyboard, c.kitty_graphics, c.sgr_pixels,

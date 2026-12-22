@@ -34,7 +34,7 @@ pub fn main(init: std.process.Init) !void {
     const size: visor.Size = .{ .cols = 40, .rows = 7 };
     var screen: visor.Screen = try .init(gpa, size);
     defer screen.deinit();
-    screen.method = caps.width_method;
+    screen.measure = caps.measure();
 
     var renderer: visor.Renderer = try .init(gpa, size);
     defer renderer.deinit();
@@ -96,7 +96,7 @@ pub fn main(init: std.process.Init) !void {
     // cell by cell, covered columns included.
     var term: visor.Term = try .init(gpa, size);
     defer term.deinit();
-    term.setMethod(caps.width_method);
+    term.setMeasure(caps.measure());
     try term.feed(buffer.written());
     try visor.expectScreensEqual(&screen, term.screen());
 

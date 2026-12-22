@@ -28,13 +28,13 @@ pub fn main(init: std.process.Init) !void {
     // where a program finds it.
     var term: visor.Term = try .init(gpa, .{ .cols = cols, .rows = 8 });
     defer term.deinit();
-    term.setMethod(caps.width_method);
+    term.setMeasure(caps.measure());
     try term.feed("$ ls\r\nbuild.zig  src\r\n$ build");
 
     var size: visor.Size = .{ .cols = cols, .rows = 2 };
     var screen: visor.Screen = try .init(gpa, size);
     defer screen.deinit();
-    screen.method = caps.width_method;
+    screen.measure = caps.measure();
     var renderer: visor.Renderer = try .init(gpa, size);
     defer renderer.deinit();
     var out: std.Io.Writer.Allocating = .init(gpa);
@@ -59,7 +59,7 @@ pub fn main(init: std.process.Init) !void {
     // the screen moves down under them.
     var steps: visor.Screen = try .init(gpa, .{ .cols = cols, .rows = 2 });
     defer steps.deinit();
-    steps.method = caps.width_method;
+    steps.measure = caps.measure();
     _ = try steps.window().printSegment(.{ .text = "compiled src/visor.zig", .style = .{ .dim = true } }, .{});
     _ = try steps.window().printSegment(.{ .text = "compiled src/render.zig", .style = .{ .dim = true } }, .{ .row = 1 });
     job.done = 9;

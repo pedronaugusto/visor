@@ -10,6 +10,7 @@ const Caps = @import("caps.zig").Caps;
 const layer_mod = @import("layer.zig");
 const Layers = layer_mod.Layers;
 const winsize = @import("winsize.zig");
+const textmod = @import("text.zig");
 const Winsize = winsize.Winsize;
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
@@ -155,7 +156,7 @@ pub const Session = struct {
         s.pending_caps = null;
         if (!changed) return false;
         s.caps = caps;
-        s.own_screen.method = caps.width_method;
+        s.own_screen.measure = caps.measure();
         s.own_layers.repaint();
         return true;
     }
@@ -408,10 +409,10 @@ test "a failed session resize keeps both grids and their borrowed content togeth
         fn run(gpa: Allocator) !void {
             var s = try Session.init(gpa, .{ .cells = .{ .cols = 4, .rows = 1 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
             defer s.deinit();
-            s.own_screen.method = .unicode;
+            var sink: Writer.Discarding = .init(&.{});
+            try testing.expect(try s.setCaps(&sink.writer, .{ .width_method = .unicode }));
             const link = try s.own_screen.link("https://kept.invalid", "id=kept");
             try s.own_screen.write(0, 0, "a\u{301}\u{302}\u{303}", .{}, link);
-            var sink: Writer.Discarding = .init(&.{});
             _ = try s.draw(&sink.writer);
             _ = try s.handle(&sink.writer, .{ .resize = .{ .cols = 5, .rows = 2 } }, ms(0));
             const size = s.own_screen.dimensions();
@@ -571,6 +572,27 @@ test "a late probe answer keeps the caller's capability overrides" {
     try testing.expect(s.capabilities().in_band_resize);
     try testing.expect(!s.capabilities().sync);
     try testing.expect(s.capabilities().osc8);
+}
+
+test "learning mode 2027 keeps the program's ambiguous width" {
+    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 4, .rows = 1 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+    defer s.deinit();
+    var out: Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    var policy = s.capabilities();
+    policy.ambiguous = .wide;
+    try testing.expect(try s.setCaps(&out.writer, policy));
+    try expect.equal(textmod.Measure{ .ambiguous = .wide }, s.screen().measure);
+    try testing.expect(try s.handle(&out.writer, .{ .reply = morse.Reply.parse("\x1b[?2027;2$y").? }, ms(5)));
+    const learned: textmod.Measure = .{ .method = .unicode, .ambiguous = .wide };
+    try expect.equal(learned, s.capabilities().measure());
+    try expect.equal(learned, s.screen().measure);
+    // The next frame is measured that way: the line takes two columns.
+    try s.screen().write(0, 0, "\u{2502}", .{}, .none);
+    try s.screen().write(2, 0, "a", .{}, .none);
+    out.clearRetainingCapacity();
+    _ = try s.draw(&out.writer);
+    try testing.expect(std.mem.find(u8, out.written(), "\u{2502}a") != null);
 }
 
 test "a session is small enough to return and hold by value" {

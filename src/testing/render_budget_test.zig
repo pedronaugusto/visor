@@ -36,7 +36,7 @@ const Bench = struct {
         const size: geom.Size = .{ .cols = cols, .rows = rows };
         var s: Screen = try .init(gpa, size);
         errdefer s.deinit();
-        s.method = .unicode;
+        s.measure = .unicode;
         var r: Renderer = try .init(gpa, size);
         errdefer r.deinit();
         r.shown = false;

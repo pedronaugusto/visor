@@ -20,7 +20,7 @@ const expect = @import("shakedown").expect;
 
 fn made(cols: u16, rows: u16) !Screen {
     var s: Screen = try .init(testing.allocator, .{ .cols = cols, .rows = rows });
-    s.method = .unicode;
+    s.measure = .unicode;
     return s;
 }
 
@@ -183,7 +183,7 @@ test "a link on a segment reaches every cell of it" {
     try expect.equal(Link.none, s.readCell(3, 0).?.link);
 }
 
-test "width measures by the screen's own method" {
+test "width measures by the screen's own measure" {
     var s = try made(8, 1);
     defer s.deinit();
     const w = s.window();
@@ -388,7 +388,7 @@ test "printing measures without allocating and commits only unseen pooled text w
     var fail = testing.FailingAllocator.init(testing.allocator, .{});
     var s = try Screen.init(fail.allocator(), .{ .cols = 8, .rows = 2 });
     defer s.deinit();
-    s.method = .unicode;
+    s.measure = .unicode;
     const long = "a\u{301}\u{302}\u{303}";
     fail.fail_index = fail.alloc_index;
     const measured = try s.window().printSegment(.{ .text = long }, .{ .commit = false });
@@ -420,13 +420,13 @@ test "printing clips word widths and starting rows at the u16 coordinate edge" {
 }
 
 test "window placement clips every glyph extent before touching a neighbour" {
-    for ([_]textmod.Method{ .unicode, .wcwidth, .explicit }) |method| {
+    for ([_]textmod.Measure{ .unicode, .wcwidth, .explicit }) |measure| {
         var s = try made(8, 4);
         defer s.deinit();
-        s.method = method;
+        s.measure = measure;
         var source = try made(8, 4);
         defer source.deinit();
-        source.method = method;
+        source.measure = measure;
         try source.write(0, 0, "中", .{}, .none);
         _ = try source.writeScaled(0, 1, "X", .{}, .none, 3);
         const wide = source.readCell(0, 0).?;

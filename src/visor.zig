@@ -97,7 +97,7 @@ pub const Screen = screen_mod.Screen;
 /// Where the terminal's cursor should end the frame.
 pub const Cursor = screen_mod.Cursor;
 /// A cell a screen refuses: a stale or foreign handle, or a glyph or shape
-/// that is not one printable cluster by the screen's width method.
+/// that is not one printable cluster by the screen's measure.
 pub const CellError = screen_mod.Screen.CellError;
 /// What drawing into a screen, a window or a widget can fail with:
 /// `CellError`, and the allocation interning a new grapheme can need.
@@ -147,6 +147,10 @@ pub const Caps = caps_mod.Caps;
 /// How the terminal measures: by codepoint, by cluster, or because it was
 /// told.
 pub const Method = text_mod.Method;
+/// How wide a character of ambiguous width is: one column or two.
+pub const Ambiguous = text_mod.Ambiguous;
+/// How text is measured: the method, and how wide an ambiguous character is.
+pub const Measure = text_mod.Measure;
 /// How a line that does not fit is broken.
 pub const Wrap = text_mod.Wrap;
 /// An iterator over grapheme clusters.

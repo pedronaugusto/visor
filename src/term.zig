@@ -117,11 +117,11 @@ pub const Term = struct {
         t.* = undefined;
     }
 
-    /// How this terminal measures text. Set it to whatever the renderer was
-    /// told, or the two will disagree about a wide grapheme for good
-    /// reasons.
-    pub fn setMethod(t: *Term, method: textmod.Method) void {
-        t.scr.method = method;
+    /// How this terminal measures text. Set it to the `Caps.measure` of what the
+    /// renderer was told, or the two will disagree about a wide grapheme for
+    /// good reasons.
+    pub fn setMeasure(t: *Term, measure: textmod.Measure) void {
+        t.scr.measure = measure;
     }
 
     /// The screen the terminal now holds.
@@ -241,11 +241,11 @@ pub const Term = struct {
     fn printRun(t: *Term, run: []const u8) Allocator.Error!void {
         var it: textmod.Graphemes = .init(run);
         while (it.next()) |g| {
-            if (t.scr.method != .wcwidth) {
+            if (t.scr.measure.method != .wcwidth) {
                 try t.put(g);
                 continue;
             }
-            var parts: textmod.Parts = .init(g);
+            var parts: textmod.Parts = .init(g, t.scr.measure.ambiguous);
             while (parts.next()) |part| try t.put(part.bytes);
         }
     }
@@ -276,7 +276,7 @@ pub const Term = struct {
     fn place(t: *Term, grapheme: []const u8, told: ?u2) Allocator.Error!void {
         const cols = t.scr.dimensions().cols;
         if (cols == 0 or t.scr.dimensions().rows == 0) return;
-        const w: u16 = told orelse textmod.graphemeWidth(grapheme, t.scr.method);
+        const w: u16 = told orelse textmod.graphemeWidth(grapheme, t.scr.measure);
         if (w == 0 or w > 2) return;
 
         if (t.wrap_pending) {
@@ -303,12 +303,12 @@ pub const Term = struct {
                 .text = text,
                 .style = t.style,
                 .link = t.link,
-                .shape = .{ .kind = if (w == 2) .wide else .narrow, .drift = textmod.disagrees(grapheme) },
+                .shape = .{ .kind = if (w == 2) .wide else .narrow, .drift = textmod.disagrees(grapheme, t.scr.measure.ambiguous) },
             }));
         } else {
             // unreachable: the link is this screen's own and live, and the
             // grapheme is one sanitized cluster, or one part of one, that
-            // takes columns by this method -- which `write` draws and never
+            // takes columns by this measure -- which `write` draws and never
             // refuses.
             t.scr.write(t.col, t.own_row, grapheme, t.style, t.link) catch |err| switch (err) {
                 error.InvalidHandle, error.InvalidCell => unreachable,
@@ -335,7 +335,7 @@ pub const Term = struct {
     /// terminal cannot tell the two apart, and the renderer keeps a mark from
     /// both alike.
     fn join(t: *Term, grapheme: []const u8) Allocator.Error!bool {
-        if (t.scr.method != .unicode or t.clusters_off or t.col == 0) return false;
+        if (t.scr.measure.method != .unicode or t.clusters_off or t.col == 0) return false;
         const cols = t.scr.dimensions().cols;
         var at: u16 = if (t.wrap_pending) t.col else t.col - 1;
         if (t.scr.readCell(at, t.own_row)) |c| {
@@ -351,7 +351,7 @@ pub const Term = struct {
         @memcpy(buf[0..held.len], held);
         @memcpy(buf[held.len..][0..grapheme.len], grapheme);
         const joined = buf[0 .. held.len + grapheme.len];
-        const w: u16 = @max(left.width(), @min(textmod.graphemeWidth(joined, .unicode), 2));
+        const w: u16 = @max(left.width(), @min(textmod.graphemeWidth(joined, t.scr.measure), 2));
         var head = at;
         var row = t.own_row;
         if (@as(u32, head) + w > cols) {
@@ -370,7 +370,7 @@ pub const Term = struct {
             .text = text,
             .style = left.style,
             .link = left.link,
-            .shape = .{ .kind = if (w == 2) .wide else .narrow, .drift = textmod.disagrees(joined) },
+            .shape = .{ .kind = if (w == 2) .wide else .narrow, .drift = textmod.disagrees(joined, t.scr.measure.ambiguous) },
         }));
         t.previous = firstCodepoint(joined);
         t.wrap_pending = false;
@@ -398,7 +398,7 @@ pub const Term = struct {
         var buf: [4]u8 = undefined;
         const len = std.unicode.utf8Encode(cp, &buf) catch aegis.assert.never("the previous codepoint was decoded from UTF-8, so it is a scalar value");
         const copy = buf[0..len];
-        const n = repeatCount(count, t.scr.dimensions(), copy, t.scr.method);
+        const n = repeatCount(count, t.scr.dimensions(), copy, t.scr.measure);
         var i: usize = 0;
         // each copy printed as the codepoint would be, joining what it joins
         while (i < n) : (i += 1) try t.put(copy);
@@ -739,7 +739,7 @@ pub const Term = struct {
         const rows = t.scr.dimensions().rows;
         if (cols == 0 or rows == 0) return;
         const grapheme = screen_internal.sanitized(bytes) orelse return;
-        const w: u16 = told orelse textmod.graphemeWidth(grapheme, t.scr.method);
+        const w: u16 = told orelse textmod.graphemeWidth(grapheme, t.scr.measure);
         if (w == 0 or w > 2) return;
         if (t.wrap_pending) {
             if (!t.autowrap) return;
@@ -755,7 +755,7 @@ pub const Term = struct {
             .link = t.link,
             .shape = .{
                 .kind = if (w == 2) .wide else .narrow,
-                .drift = textmod.disagrees(grapheme),
+                .drift = textmod.disagrees(grapheme, t.scr.measure.ambiguous),
                 .scale = scale,
             },
         }));
@@ -1073,10 +1073,10 @@ fn firstCodepoint(grapheme: []const u8) ?u21 {
 }
 
 /// How many copies of `copy` a repeat of `count` prints (`Term.repeat`).
-fn repeatCount(count: u32, size: Size, copy: []const u8, method: textmod.Method) usize {
-    const w = textmod.graphemeWidth(copy, method);
+fn repeatCount(count: u32, size: Size, copy: []const u8, measure: textmod.Measure) usize {
+    const w = textmod.graphemeWidth(copy, measure);
     if (w == 0 or w > size.cols) return 0;
-    if (method == .unicode and textmod.joinsCell(copy, copy)) return @min(count, 2 * size.area());
+    if (measure.method == .unicode and textmod.joinsCell(copy, copy)) return @min(count, 2 * size.area());
     const per_row: usize = size.cols / w;
     const steady = per_row * (@as(usize, size.rows) + 1);
     if (count <= steady) return count;
@@ -1120,7 +1120,7 @@ const checkInvariants = @import("screen.zig").test_access.checkInvariants;
 /// A terminal of a size, with a helper for feeding it a string.
 fn made(cols: u16, rows: u16) !Term {
     var t: Term = try .init(testing.allocator, .{ .cols = cols, .rows = rows });
-    t.setMethod(.unicode);
+    t.setMeasure(.unicode);
     return t;
 }
 
@@ -1142,7 +1142,7 @@ fn rowText(t: *const Term, row: u16, buf: []u8) []const u8 {
 test "measuring by codepoint, a cluster of wide codepoints is printed a cell each" {
     var t: Term = try .init(testing.allocator, .{ .cols = 6, .rows = 2 });
     defer t.deinit();
-    t.setMethod(.wcwidth);
+    t.setMeasure(.wcwidth);
     try t.feed("\u{1f469}\u{200d}\u{1f680}x");
     try testing.expectEqualStrings("\u{1f469}\u{200d}", t.screen().textAt(0, 0));
     try testing.expectEqualStrings("\u{1f680}", t.screen().textAt(2, 0));
@@ -1530,7 +1530,7 @@ test "a repeat after a cluster repeats the codepoint that began its cell, as the
     // cluster")
     var pair = try made(8, 1);
     defer pair.deinit();
-    pair.setMethod(.unicode);
+    pair.setMeasure(.unicode);
     try pair.feed("\u{1f1e6}\u{1f1e7}\x1b[2b");
     try testing.expectEqualStrings("\u{1f1e6}\u{1f1e7}", textAt(&pair, 0, 0));
     try testing.expectEqualStrings("\u{1f1e6}\u{1f1e6}", textAt(&pair, 2, 0));
@@ -1546,7 +1546,7 @@ test "a repeat with nothing printed yet prints nothing" {
 test "a cluster told its width takes that width whatever this terminal measures" {
     var t = try made(8, 1);
     defer t.deinit();
-    t.setMethod(.wcwidth);
+    t.setMeasure(.wcwidth);
     // Narrow by codepoint, and told it is wide.
     try t.feed("\x1b]66;w=2;\u{26a0}\u{fe0f}\x1b\\a");
     try testing.expectEqualStrings("\u{26a0}\u{fe0f}", textAt(&t, 0, 0));
@@ -1735,7 +1735,7 @@ test "comparing two screens names the first cell that differs" {
 test "the dumps a program keeps its goldens in are these bytes" {
     var screen: Screen = try .init(testing.allocator, .{ .cols = 6, .rows = 2 });
     defer screen.deinit();
-    screen.method = .unicode;
+    screen.measure = .unicode;
     try screen.write(0, 0, "a", .{ .fg = .ansi(.red), .bold = true }, .none);
     try screen.write(1, 0, "b", .{ .fg = .ansi(.bright_red), .bg = .palette(200) }, .none);
     try screen.write(2, 0, "\u{4E2D}", .{ .fg = .rgb(255, 16, 0), .underline = .curly, .underline_color = .palette(3) }, .none);
@@ -1914,10 +1914,10 @@ test "scroll margins normalize zero defaults before checking their region" {
 }
 
 test "bytes that are not UTF-8 are the replacement character, under every width method" {
-    for ([_]textmod.Method{ .wcwidth, .unicode, .explicit }) |method| {
+    for ([_]textmod.Measure{ .wcwidth, .unicode, .explicit }) |measure| {
         var t = try made(10, 3);
         defer t.deinit();
-        t.setMethod(method);
+        t.setMeasure(measure);
         try t.feed("a\xffb\xe4\xb8");
         try t.feed("c");
         try testing.expectEqualStrings("a", textAt(&t, 0, 0));
@@ -1937,12 +1937,12 @@ test "a lone Hangul vowel takes a column only where the terminal is told it" {
     // takes none, as a terminal in mode 2027 measures it; told the width, a
     // terminal draws it in a cell of its own. Either way it is printed, not
     // refused.
-    for ([_]textmod.Method{ .wcwidth, .unicode, .explicit }) |method| {
+    for ([_]textmod.Measure{ .wcwidth, .unicode, .explicit }) |measure| {
         var t = try made(4, 1);
         defer t.deinit();
-        t.setMethod(method);
+        t.setMeasure(measure);
         try t.feed("\u{1161}\u{85}x");
-        try testing.expectEqualStrings("x", textAt(&t, if (method == .explicit) 1 else 0, 0));
+        try testing.expectEqualStrings("x", textAt(&t, if (measure.method == .explicit) 1 else 0, 0));
     }
 }
 
@@ -1980,10 +1980,10 @@ test "arbitrary bytes keep the grid's invariants under every width method" {
     // continuation bytes, marks and wide codepoints.
     const pieces = [_][]const u8{ "\x1b", "[", "]", "8;;", "\x07", "\xc2\x85", "\xc2\x9b", "\x80", "\xff", "\xe4", "\u{301}", "\u{1161}", "\u{4e2d}", "\u{1f1e6}", "\u{200d}", "\u{600}", "b", "66;w=2;", "4294967295", "\r\n", ";" };
     for (0..600) |_| {
-        for ([_]textmod.Method{ .wcwidth, .unicode, .explicit }) |method| {
+        for ([_]textmod.Measure{ .wcwidth, .unicode, .explicit }) |measure| {
             var t = try made(7, 3);
             defer t.deinit();
-            t.setMethod(method);
+            t.setMeasure(measure);
             var buf: [96]u8 = undefined;
             var n: usize = 0;
             while (n < buf.len) {
@@ -1995,5 +1995,20 @@ test "arbitrary bytes keep the grid's invariants under every width method" {
             try t.feed(buf[0..n]);
             try checkInvariants(t.screen());
         }
+    }
+}
+
+test "a terminal that draws ambiguous characters wide moves two columns for one" {
+    for ([_]textmod.Method{ .wcwidth, .unicode }) |method| {
+        var t: Term = try .init(testing.allocator, .{ .cols = 5, .rows = 2 });
+        defer t.deinit();
+        t.setMeasure(.{ .method = method, .ambiguous = .wide });
+        try t.feed("\u{2502}a\u{2502}\u{2502}b");
+        try testing.expectEqualStrings("\u{2502}", textAt(&t, 0, 0));
+        try testing.expectEqualStrings("a", textAt(&t, 2, 0));
+        try testing.expectEqualStrings("\u{2502}", textAt(&t, 3, 0));
+        // The row is full, so the next one wraps.
+        try testing.expectEqualStrings("\u{2502}", textAt(&t, 0, 1));
+        try testing.expectEqualStrings("b", textAt(&t, 2, 1));
     }
 }

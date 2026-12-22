@@ -35,7 +35,7 @@ pub const Size = geom.Size;
 pub const Renderer = render.Renderer;
 pub const Caps = caps.Caps;
 
-pub const Method = text.Method;
+pub const Measure = text.Measure;
 pub const Wrap = text.Wrap;
 pub const Graphemes = text.Graphemes;
 pub const Row = text.Row;

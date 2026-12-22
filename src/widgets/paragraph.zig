@@ -56,11 +56,11 @@ pub const Paragraph = struct {
     /// What a scrollbar's content length is, and what a caller clamps its
     /// own scroll against. Counts every row, which costs one pass over the
     /// text and no memory.
-    pub fn rowCount(p: Paragraph, cols: u16, method: visor.Method) usize {
+    pub fn rowCount(p: Paragraph, cols: u16, measure: visor.Measure) usize {
         if (cols == 0) return 0;
         var total: usize = 0;
         for (p.lines) |line| {
-            var it: Rows = .init(skipColumns(line.text, p.scroll_columns, method), cols, p.wrap, method);
+            var it: Rows = .init(skipColumns(line.text, p.scroll_columns, measure), cols, p.wrap, measure);
             while (it.next()) |_| total += 1;
         }
         return total;
@@ -75,9 +75,9 @@ pub const Paragraph = struct {
             // The columns come off before the wrap, because a row that was
             // cut to the window's width and then shifted left would be a
             // window on a window.
-            const method = win.screen().method;
-            const body = skipColumns(line.text, p.scroll_columns, method);
-            var it: Rows = .init(body, win.cols(), p.wrap, method);
+            const measure = win.screen().measure;
+            const body = skipColumns(line.text, p.scroll_columns, measure);
+            var it: Rows = .init(body, win.cols(), p.wrap, measure);
             while (it.next()) |r| {
                 if (produced < p.scroll) {
                     produced += 1;
@@ -86,7 +86,7 @@ pub const Paragraph = struct {
                 produced += 1;
                 if (row >= win.rows()) return;
                 const text = body[r.start..r.end];
-                const taken = @min(visor.width(text, method), win.cols());
+                const taken = @min(visor.width(text, measure), win.cols());
                 _ = try win.printSegment(.{
                     .text = text,
                     .style = line.style,
@@ -115,8 +115,8 @@ pub const RowIterator = struct {
     cols: u16,
     /// Private: where a row may break.
     mode: visor.Wrap,
-    /// Private: the width method clusters are measured by.
-    method: visor.Method,
+    /// Private: how clusters are measured.
+    measure: visor.Measure,
     /// Private: where in the text the buffered rows start.
     base: usize = 0,
     /// Private: the rows of the last refill, relative to `base`.
@@ -129,15 +129,15 @@ pub const RowIterator = struct {
     last: bool = false,
 
     /// Break `text` into rows `cols` wide, the way `Paragraph.draw` does.
-    pub fn init(text: []const u8, cols: u16, mode: visor.Wrap, method: visor.Method) RowIterator {
-        return .{ .own_text = text, .cols = cols, .mode = mode, .method = method };
+    pub fn init(text: []const u8, cols: u16, mode: visor.Wrap, measure: visor.Measure) RowIterator {
+        return .{ .own_text = text, .cols = cols, .mode = mode, .measure = measure };
     }
 
     /// The next row, as a range of the whole text, or null after the last.
     pub fn next(it: *RowIterator) ?visor.Row {
         if (it.own_at == it.have) {
             if (it.last) return null;
-            it.have = visor.wrap(it.own_text[it.base..], it.cols, it.mode, it.method, &it.buf);
+            it.have = visor.wrap(it.own_text[it.base..], it.cols, it.mode, it.measure, &it.buf);
             it.own_at = 0;
             if (it.have == 0) return null;
             if (it.have < it.buf.len) {
@@ -163,13 +163,13 @@ pub const RowIterator = struct {
 };
 
 /// What is left of a row after `n` columns are skipped off its left.
-fn skipColumns(text: []const u8, n: u16, method: visor.Method) []const u8 {
+fn skipColumns(text: []const u8, n: u16, measure: visor.Measure) []const u8 {
     if (n == 0) return text;
     var used: u32 = 0;
     var it: visor.Graphemes = .init(text);
     while (it.nextAt()) |found| {
         if (used >= n) return text[found.start..];
-        used += visor.graphemeWidth(found.bytes, method);
+        used += visor.graphemeWidth(found.bytes, measure);
     }
     return text[text.len..];
 }
@@ -200,7 +200,7 @@ test "a paragraph scrolls by rows and counts them" {
         .lines = &.{ .{ .text = "one" }, .{ .text = "two" }, .{ .text = "three" }, .{ .text = "four" } },
         .scroll = 2,
     };
-    try expect.equal(@as(usize, 4), p.rowCount(6, h.screen.method));
+    try expect.equal(@as(usize, 4), p.rowCount(6, h.screen.measure));
     try p.draw(h.window());
     try h.expectFrame(
         \\three
@@ -223,10 +223,10 @@ test "a paragraph aligns each row in the window's width" {
     );
 }
 
-test "a paragraph measures with its screen's width method" {
+test "a paragraph measures with its screen's measure" {
     var h: Harness = try .init(testing.allocator, 3, 1);
     defer h.deinit();
-    h.screen.method = .wcwidth;
+    h.screen.measure = .wcwidth;
     try (Paragraph{
         .lines = &.{.{ .text = "\u{26a0}\u{fe0f}" }},
         .where = .right,

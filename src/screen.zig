@@ -60,12 +60,12 @@ pub const Cursor = struct {
 
 // Cooperation inside the package; this namespace is not exported by visor.
 pub const internal = struct {
-    pub fn printable(text: []const u8, method: textmod.Method) Screen.PrintableError!?[]const u8 {
-        return Screen.printable(text, method);
+    pub fn printable(text: []const u8, measure: textmod.Measure) Screen.PrintableError!?[]const u8 {
+        return Screen.printable(text, measure);
     }
     /// Whether `bytes` are one cluster `s` draws in at least one column, as a cell's text must be.
     pub fn isGlyph(s: *const Screen, bytes: []const u8) bool {
-        return Screen.isGlyph(bytes, s.method);
+        return Screen.isGlyph(bytes, s.measure);
     }
     pub fn placeCell(s: *Screen, col: u16, row_n: u16, checked: Cell) void {
         s.placeOwnedCell(col, row_n, cellmod.internal.store(checked));
@@ -156,9 +156,11 @@ pub const Screen = struct {
     /// The shape the terminal should draw under the mouse, or null to leave
     /// it as the user set it.
     pointer: ?morse.PointerShape = null,
-    /// How this screen measures text. The caller sets it from `Caps`; this
-    /// package never guesses and never reads an environment variable.
-    method: textmod.Method = .wcwidth,
+    /// How this screen measures text. The caller sets it from `Caps.measure`;
+    /// this package never guesses and never reads an environment variable. A
+    /// renderer refuses a screen measured otherwise than the capabilities it
+    /// draws for.
+    measure: textmod.Measure = .wcwidth,
 
     /// The grid, sized once. Everything after this writes into it.
     pub fn init(gpa: Allocator, size: Size) Allocator.Error!Screen {
@@ -335,7 +337,7 @@ pub const Screen = struct {
     /// cells. Equality is Cell.eql: inline text compares by value; pooled text
     /// and links compare handles and issuing pool generations, even when their
     /// contents match across pools. A position present in only one screen is
-    /// changed. Cursor, damage and width method are not compared.
+    /// changed. Cursor, damage and measure are not compared.
     /// The iterator borrows both screens; do not change, compact, resize or
     /// destroy either screen until iteration ends. Returned points are copies.
     pub fn diff(s: *const Screen, other: *const Screen) Diff {
@@ -388,25 +390,25 @@ pub const Screen = struct {
 
     /// Checks an imported value and canonicalizes its style and drift flag.
     /// InvalidCell means the bytes are not one printable cluster, the shape
-    /// does not describe it in this screen's width method, or reserved bytes
+    /// does not describe it as this screen measures it, or reserved bytes
     /// are set. InvalidHandle means a pool handle is stale, foreign or out of bounds.
     pub fn cell(s: *const Screen, c: Cell) CellError!Cell {
         const bytes = try s.checkedText(&c);
-        return validateCell(c, bytes, s.method);
+        return validateCell(c, bytes, s.measure);
     }
 
-    fn validateCell(c: Cell, bytes: []const u8, method: textmod.Method) error{InvalidCell}!Cell {
-        try checkGlyph(bytes, method);
+    fn validateCell(c: Cell, bytes: []const u8, measure: textmod.Measure) error{InvalidCell}!Cell {
+        try checkGlyph(bytes, measure);
         if (c.shape.reserved != 0 or !std.mem.allEqual(u8, &c.reserved, 0)) return error.InvalidCell;
         if (!c.text.isPooled()) {
             if (c.text.generation() != cellmod.PoolGeneration.fromRaw(0) or !std.mem.allEqual(u8, c.text.buf[c.text.len..], 0)) return error.InvalidCell;
         } else if (c.text.length().compare(.fromRaw(Cell.Text.max_inline)) != .gt) return error.InvalidCell;
         if (c.shape.kind == .spacer_head) {
             if (!Cell.Text.eql(c.text, .space) or c.link != .none or c.shape.scale != 0 or c.shape.drift) return error.InvalidCell;
-        } else if (c.isHead() and textmod.graphemeWidth(bytes, method) != c.glyphWidth()) return error.InvalidCell;
+        } else if (c.isHead() and textmod.graphemeWidth(bytes, measure) != c.glyphWidth()) return error.InvalidCell;
         var checked = c;
         checked.setStyle(c.style);
-        if (c.shape.kind != .spacer_head) checked.shape.drift = textmod.disagrees(bytes);
+        if (c.shape.kind != .spacer_head) checked.shape.drift = textmod.disagrees(bytes, measure.ambiguous);
         return checked;
     }
 
@@ -419,7 +421,7 @@ pub const Screen = struct {
 
     /// Imports a cell measured by another terminal. Pool handles are still
     /// checked. The caller guarantees one printable UTF-8 cluster, a valid
-    /// shape and canonical text bytes; its width may differ from Screen.method.
+    /// shape and canonical text bytes; its width may differ from Screen.measure.
     /// Used by terminal bridges that must retain the source terminal's width.
     pub fn writeOwnedCellUnchecked(s: *Screen, col: u16, row: u16, c: Cell) HandleError!void {
         _ = try s.textOf(&c);
@@ -427,23 +429,23 @@ pub const Screen = struct {
         s.placeOwnedCell(col, row, cellmod.internal.store(c));
     }
 
-    /// Whether `bytes` are one cluster a terminal measuring by `method`
+    /// Whether `bytes` are one cluster a terminal measuring by `measure`
     /// draws in at least one column: UTF-8, no control (C0, DEL or C1), and
     /// not a cluster that takes no column, which is a different set of
     /// clusters under each method.
-    fn checkGlyph(bytes: []const u8, method: textmod.Method) error{InvalidCell}!void {
-        if (!isGlyph(bytes, method)) return error.InvalidCell;
+    fn checkGlyph(bytes: []const u8, measure: textmod.Measure) error{InvalidCell}!void {
+        if (!isGlyph(bytes, measure)) return error.InvalidCell;
     }
 
     /// `checkGlyph`'s answer as a value, for a caller that refuses a glyph by
     /// leaving its cell as it was.
-    fn isGlyph(bytes: []const u8, method: textmod.Method) bool {
+    fn isGlyph(bytes: []const u8, measure: textmod.Measure) bool {
         if (bytes.len == 1 and bytes[0] >= 0x20 and bytes[0] < 0x7f) return true;
         if (bytes.len == 0 or !std.unicode.utf8ValidateSlice(bytes)) return false;
         if (hasControl(bytes)) return false;
         var clusters = textmod.Graphemes.init(bytes);
         const first = clusters.next() orelse return false;
-        return first.len == bytes.len and textmod.graphemeWidth(bytes, method) != 0;
+        return first.len == bytes.len and textmod.graphemeWidth(bytes, measure) != 0;
     }
 
     fn hasControl(bytes: []const u8) bool {
@@ -459,17 +461,17 @@ pub const Screen = struct {
     /// it holds is drawn the way a terminal would or skipped: bytes that are
     /// not UTF-8, and a cluster too long for the pool to name, become the
     /// replacement character; a control (C0, DEL or C1) and a cluster that
-    /// takes no column under `method` -- a combining mark that begins a
+    /// takes no column under `measure` -- a combining mark that begins a
     /// segment, a zero-width space -- are skipped. Only text that is more
     /// than one cluster is the caller's mistake, and returns `InvalidCell`.
-    fn printable(text: []const u8, method: textmod.Method) PrintableError!?[]const u8 {
+    fn printable(text: []const u8, measure: textmod.Measure) PrintableError!?[]const u8 {
         if (text.len == 0 or text[0] < 0x20 or text[0] == 0x7f) return null;
         const grapheme = valid(text);
         if (grapheme.len == 1 and grapheme[0] < 0x80) return grapheme;
         var clusters = textmod.Graphemes.init(grapheme);
         if (clusters.next().?.len != grapheme.len) return error.InvalidCell;
         // UTF-8 and one cluster by now, so a refusal is a control or no width.
-        if (!isGlyph(grapheme, method)) return null;
+        if (!isGlyph(grapheme, measure)) return null;
         return grapheme;
     }
 
@@ -528,7 +530,7 @@ pub const Screen = struct {
     /// Stale handles or a cell belonging to a different source return `InvalidHandle`.
     pub fn copyCell(s: *Screen, source: *const Screen, col: u16, row: u16, c: Cell) DrawError!void {
         const checked = try source.cell(c);
-        var put = try validateCell(checked, try source.textOf(&c), s.method);
+        var put = try validateCell(checked, try source.textOf(&c), s.measure);
         if (c.text.isPooled()) put.text = try s.internShort(try source.textOf(&c));
         if (source.target(c.link)) |link_target| {
             put.link = cellmod.internal.exportLink(try s.links.intern(link_target.uri, link_target.params), s.pool_generation);
@@ -543,7 +545,7 @@ pub const Screen = struct {
     /// Allocates only when the grapheme is longer than six bytes and the
     /// screen has not seen it before. Empty input, controls (C0, DEL and
     /// C1, the cluster that begins with one) and a cluster that takes no
-    /// column by this screen's `method` are skipped: they are text a
+    /// column by this screen's `measure` are skipped: they are text a
     /// terminal draws nothing for. Bytes that are not UTF-8, and a cluster
     /// longer than the pool names (65535 bytes), are written as the
     /// replacement character, which is what a terminal would have shown for
@@ -566,10 +568,10 @@ pub const Screen = struct {
         to: Link,
     ) DrawError!void {
         if (to != .none and s.target(to) == null) return error.InvalidHandle;
-        const grapheme = (try printable(text, s.method)) orelse return;
+        const grapheme = (try printable(text, s.measure)) orelse return;
         const ascii = grapheme.len == 1 and grapheme[0] < 0x80;
-        if (!ascii and s.method == .wcwidth and !textmod.combinesOnly(grapheme)) {
-            var parts: textmod.Parts = .init(grapheme);
+        if (!ascii and s.measure.method == .wcwidth and !textmod.combinesOnly(grapheme)) {
+            var parts: textmod.Parts = .init(grapheme, s.measure.ambiguous);
             var at: u32 = col;
             while (parts.next()) |part| {
                 if (part.cols == 0) continue;
@@ -579,7 +581,7 @@ pub const Screen = struct {
             }
             return;
         }
-        const w = if (ascii) 1 else textmod.graphemeWidth(grapheme, s.method);
+        const w = if (ascii) 1 else textmod.graphemeWidth(grapheme, s.measure);
         aegis.assert.invariant(w > 0, "w > 0");
         return s.writeOne(col, row, grapheme, @intCast(w), style, to);
     }
@@ -597,7 +599,7 @@ pub const Screen = struct {
                 // Worked out once, here, and read by the drift rule every
                 // frame after: re-measuring a row costs as much as drawing
                 // one.
-                .drift = if (ascii) false else textmod.disagrees(grapheme),
+                .drift = if (ascii) false else textmod.disagrees(grapheme, s.measure.ambiguous),
             },
         }));
     }
@@ -623,12 +625,12 @@ pub const Screen = struct {
             try s.write(col, row, text, style, to);
             return true;
         }
-        const grapheme = (try printable(text, s.method)) orelse return false;
+        const grapheme = (try printable(text, s.measure)) orelse return false;
         const ascii = grapheme.len == 1 and grapheme[0] < 0x80;
         // A cluster a terminal measuring by codepoint splits across cells
         // is not one glyph to scale.
-        if (!ascii and s.method == .wcwidth and !textmod.combinesOnly(grapheme)) return false;
-        const w = if (ascii) 1 else textmod.graphemeWidth(grapheme, s.method);
+        if (!ascii and s.measure.method == .wcwidth and !textmod.combinesOnly(grapheme)) return false;
+        const w = if (ascii) 1 else textmod.graphemeWidth(grapheme, s.measure);
         aegis.assert.invariant(w > 0, "w > 0");
         if (@as(u32, col) + @as(u32, w) * scale > s.dimensions().cols) return false;
         if (@as(u32, row) + scale > s.dimensions().rows) return false;
@@ -639,7 +641,7 @@ pub const Screen = struct {
             .link = to,
             .shape = .{
                 .kind = if (w == 2) .wide else .narrow,
-                .drift = if (ascii) false else textmod.disagrees(grapheme),
+                .drift = if (ascii) false else textmod.disagrees(grapheme, s.measure.ambiguous),
                 .scale = scale,
             },
         }));
@@ -1101,7 +1103,7 @@ const expect = @import("shakedown").expect;
 
 fn made(cols: u16, rows: u16) !Screen {
     var s: Screen = try .init(testing.allocator, .{ .cols = cols, .rows = rows });
-    s.method = .unicode;
+    s.measure = .unicode;
     return s;
 }
 
@@ -1246,7 +1248,7 @@ test "a wide grapheme with one column left becomes a blank" {
 test "measured by codepoint, a cluster of wide codepoints takes a cell each, as far as the row goes" {
     var s: Screen = try .init(testing.allocator, .{ .cols = 7, .rows = 1 });
     defer s.deinit();
-    s.method = .wcwidth;
+    s.measure = .wcwidth;
     try s.write(0, 0, "\u{1f469}\u{200d}\u{1f680}", .{ .bold = true }, .none);
     try testing.expectEqualStrings("\u{1f469}\u{200d}", s.textAt(0, 0));
     try testing.expect(s.readCell(1, 0).?.isTail());
@@ -1263,7 +1265,7 @@ test "measured by codepoint, a cluster of wide codepoints takes a cell each, as 
     // And a cluster measured whole is one cell, and not one to draw at a
     // scale measured by codepoint.
     try testing.expect(!try s.writeScaled(0, 0, "\u{1f469}\u{200d}\u{1f680}", .{}, .none, 2));
-    s.method = .unicode;
+    s.measure = .unicode;
     try s.write(0, 0, "\u{1f469}\u{200d}\u{1f680}", .{}, .none);
     try testing.expectEqualStrings("\u{1f469}\u{200d}\u{1f680}", s.textAt(0, 0));
     try testing.expect(s.readCell(1, 0).?.isTail());
@@ -1501,7 +1503,7 @@ test "a scroll that cuts a wide grapheme in half leaves two blanks" {
 test "a wide grapheme moved beside another's covered column takes that column as its own" {
     var s: Screen = try .init(testing.allocator, .{ .cols = 4, .rows = 2 });
     defer s.deinit();
-    s.method = .unicode;
+    s.measure = .unicode;
     try s.write(1, 0, "\u{4e2d}", .{ .bold = true }, .none);
     try s.write(1, 1, "\u{ff21}", .{ .italic = true }, .none);
 
@@ -1594,7 +1596,7 @@ test "the screen survives every allocation failing in turn" {
         fn run(gpa: Allocator) !void {
             var s: Screen = try .init(gpa, .{ .cols = 8, .rows = 4 });
             defer s.deinit();
-            s.method = .unicode;
+            s.measure = .unicode;
             _ = try s.intern("\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}");
             _ = try s.link("https://ziglang.org", "id=1");
             try s.write(0, 0, "\u{1f469}\u{200d}\u{1f680}", .{}, .none);
@@ -1728,7 +1730,7 @@ test "a failed resize leaves cells, pool identities, borrows and damage untouche
         fn run(gpa: Allocator) !void {
             var s = try Screen.init(gpa, .{ .cols = 4, .rows = 1 });
             defer s.deinit();
-            s.method = .unicode;
+            s.measure = .unicode;
             _ = try s.intern("a\u{301}\u{302}\u{303}");
             _ = try s.link("https://stale.invalid", "");
             const live = try s.link("https://live.invalid", "id=live");
@@ -1856,7 +1858,7 @@ test "cell imports reject malformed glyphs and shapes before changing the grid" 
     }
     // Text is refused only when it is more than one cluster.
     for ([_][]const u8{ "ab", "a\u{85}", "\u{301}x" }) |bytes| {
-        try expect.failure(error.InvalidCell, internal.printable(bytes, s.method));
+        try expect.failure(error.InvalidCell, internal.printable(bytes, s.measure));
         try expect.failure(error.InvalidCell, s.write(0, 0, bytes, .{}, .none));
         try expect.failure(error.InvalidCell, s.writeScaled(0, 0, bytes, .{}, .none, 2));
     }
@@ -1950,28 +1952,28 @@ test "a cell's glyph is printable by the screen's own width method" {
     var s = try made(2, 1);
     defer s.deinit();
     const c: Cell = .{ .text = .inlined("\u{1161}") };
-    s.method = .explicit;
+    s.measure = .explicit;
     try s.writeOwnedCell(0, 0, c);
     try testing.expectEqualStrings("\u{1161}", s.textAt(0, 0));
-    s.method = .unicode;
+    s.measure = .unicode;
     try expect.failure(error.InvalidCell, s.writeOwnedCell(1, 0, c));
-    s.method = .wcwidth;
+    s.measure = .wcwidth;
     try expect.failure(error.InvalidCell, s.writeOwnedCell(1, 0, c));
     // A lone combining mark is a column only when the terminal was told
     // it: measured whole it joins the cell to its left.
     const mark: Cell = .{ .text = .inlined("\u{301}") };
-    s.method = .explicit;
+    s.measure = .explicit;
     try s.writeOwnedCell(1, 0, mark);
-    s.method = .unicode;
+    s.measure = .unicode;
     try expect.failure(error.InvalidCell, s.writeOwnedCell(1, 0, mark));
 }
 
 test "text a terminal draws nothing for is skipped, under every width method" {
-    const methods = [_]textmod.Method{ .wcwidth, .unicode, .explicit };
-    for (methods) |method| {
+    const measures = [_]textmod.Measure{ .wcwidth, .unicode, .explicit };
+    for (measures) |measure| {
         var s = try made(4, 2);
         defer s.deinit();
-        s.method = method;
+        s.measure = measure;
         for (0..2) |row| for (0..4) |col| try s.write(@intCast(col), @intCast(row), "z", .{}, .none);
         s.damage.clear();
         for ([_][]const u8{ "\x1b", "\u{85}", "\u{9b}", "\u{200b}", "\u{feff}", "\r\n" }) |bytes| {
@@ -1984,7 +1986,7 @@ test "text a terminal draws nothing for is skipped, under every width method" {
         // A mark that begins a segment is a column only where the terminal
         // is told it; either way it is no error.
         try s.write(1, 0, "\u{301}", .{}, .none);
-        try testing.expectEqualStrings(if (method == .explicit) "\u{301}" else "z", s.textAt(1, 0));
+        try testing.expectEqualStrings(if (measure.method == .explicit) "\u{301}" else "z", s.textAt(1, 0));
         // Bytes that are not UTF-8, and a cluster too long for the pool,
         // are the replacement character.
         try s.write(2, 0, "\xff", .{}, .none);
@@ -2002,10 +2004,10 @@ test "text a terminal draws nothing for is skipped, under every width method" {
         // no column take none, and the rest of the text is where it would be.
         var printed = try made(8, 2);
         defer printed.deinit();
-        printed.method = method;
+        printed.measure = measure;
         _ = try printed.window().print(&.{.{ .text = "caf\n\u{301}x" }}, .{});
         _ = try printed.window().print(&.{.{ .text = "a\u{85}b" }}, .{ .col = 4 });
-        try testing.expectEqualStrings("x", printed.textAt(if (method == .explicit) 1 else 0, 1));
+        try testing.expectEqualStrings("x", printed.textAt(if (measure.method == .explicit) 1 else 0, 1));
         try testing.expectEqualStrings("b", printed.textAt(5, 0));
         try checkInvariants(&printed);
     }
@@ -2059,3 +2061,25 @@ pub const test_access = if (builtin.is_test) struct {
 } else struct {};
 const madeFixture = made;
 const invariantsFixture = checkInvariants;
+
+test "an ambiguous character takes the columns the screen's measure gives it" {
+    for ([_]textmod.Method{ .wcwidth, .unicode, .explicit }) |method| {
+        var s = try made(6, 1);
+        defer s.deinit();
+        s.measure = .{ .method = method, .ambiguous = .wide };
+        try s.write(0, 0, "\u{2502}", .{}, .none);
+        try s.write(2, 0, "a", .{}, .none);
+        const line = s.readCell(0, 0).?;
+        try expect.equal(@as(u16, 2), line.width());
+        try testing.expect(s.readCell(1, 0).?.isTail());
+        try testing.expect(!line.shape.drift);
+        try testing.expectEqualStrings("a", s.textAt(2, 0));
+        // It is a claim of two columns, which a narrow screen refuses.
+        var narrow = try made(6, 1);
+        defer narrow.deinit();
+        narrow.measure = .{ .method = method };
+        try expect.failure(error.InvalidCell, narrow.copyCell(&s, 0, 0, line));
+        try narrow.write(0, 0, "\u{2502}", .{}, .none);
+        try expect.equal(@as(u16, 1), narrow.readCell(0, 0).?.width());
+    }
+}

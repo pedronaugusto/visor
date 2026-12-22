@@ -107,7 +107,7 @@ const caps: visor.Caps = .{
 const size: visor.Size = .{ .cols = 40, .rows = 7 };
 var screen: visor.Screen = try .init(gpa, size);
 defer screen.deinit();
-screen.method = caps.width_method;
+screen.measure = caps.measure();
 
 var renderer: visor.Renderer = try .init(gpa, size);
 defer renderer.deinit();
@@ -169,7 +169,7 @@ std.debug.assert((try renderer.draw(&second.writer, &screen, null, caps)).bytes 
 // cell by cell, covered columns included.
 var term: visor.Term = try .init(gpa, size);
 defer term.deinit();
-term.setMethod(caps.width_method);
+term.setMeasure(caps.measure());
 try term.feed(buffer.written());
 try visor.expectScreensEqual(&screen, term.screen());
 
@@ -267,10 +267,16 @@ grapheme rules, with a skin tone joining only an emoji it can modify, as a
 terminal draws it, and a cell-width model that states each of its rules. visor
 measures by the method the terminal uses: by codepoint (`wcwidth`), by cluster
 (mode 2027), or told (the text sizing protocol, where a lone mark or Hangul
-vowel is given a cell of its own). The conformance build feeds what visor
-writes to a real emulator and holds visor's grid to the one the emulator ends
-up with, under both measures, across resizes and for every grapheme of its
-corpus.
+vowel is given a cell of its own). A `Measure` is that method and how wide an
+ambiguous character is: box drawing, bullets, arrows, Greek and Cyrillic take
+one column, or two on a terminal set to draw them wide. No question asks a
+terminal which, so a program that knows sets `Caps.ambiguous = .wide`.
+`Caps.measure()` is the measure of a terminal and `Screen.measure` the one a
+grid is written by; a frame drawn from a screen that holds another is refused
+with `MeasureMismatch` before a byte goes out. The conformance build feeds
+what visor writes to a real emulator and holds visor's grid to the one the
+emulator ends up with, by codepoint and by cluster, across resizes and for
+every grapheme of its corpus.
 
 **Measured by codepoint, the grid holds what such a terminal shows.** A
 terminal that measures by codepoint gives every codepoint that takes columns
@@ -293,7 +299,8 @@ two width models disagree about a cluster is worked out once, when the cell is
 written, and a row holding one is repainted whole from an absolute position
 with the cursor not trusted afterwards — because an over-measured cluster runs
 past the margin and wraps, so the following rows are a row out as well as a
-column. A change of width method repaints every row that has ever held one.
+column. A change of width method repaints every row that has ever held one,
+and a change of how wide ambiguous characters are repaints them all.
 Under mode 2027 the models agree and the re-anchor is skipped. Where the
 terminal takes the text sizing protocol, the cluster goes out with its width
 stated instead, and the row is diffed like any other; `.explicit` states the
@@ -526,7 +533,7 @@ compaction.
 
 **A cell is a claim; text is content.** A hand-built `Cell` is checked by
 `Screen.cell` — one cluster, UTF-8, no control, a column or two by the
-screen's width method, a shape that matches — and refused with
+screen's measure, a shape that matches — and refused with
 `InvalidCell` or `InvalidHandle` before the grid changes. Text handed to
 `write`, `print` or a widget is drawn the way a terminal would draw it:
 bytes that are not UTF-8 become the replacement character, and a control or
@@ -568,7 +575,7 @@ one sequence and never touches the block; and on a terminal without the
 protocol the grapheme is drawn at its own size with the rest of the block
 blank.
 
-`fitEnd(text, cols, ellipsis, method)` keeps the suffix, cut at a grapheme
+`fitEnd(text, cols, ellipsis, measure)` keeps the suffix, cut at a grapheme
 boundary, with room for a leading ellipsis. As with `fit`, write the ellipsis
 yourself only when the returned slice is shorter than the input.
 
@@ -669,14 +676,14 @@ its own.
 |---|---|
 | The grid's contents | `Cell`, `Cell.Text`, `Cell.Kind`, `Cell.Shape`, `Style`, `Color`, `Underline`, `Link`, `Target`. |
 | Colours as the terminal shows them | `Palette` — `ask`, `update`, `resolve`, `known` — `Rgb`, `mix`. |
-| The grid | `Screen` — `init`, `deinit`, `dimensions`, `resize`, `copyCell`, `readCell`, `rowAt`, `diff`, `cell`, `writeOwnedCell`, `writeOwnedCellUnchecked`, `write`, `writeScaled`, `fill`, `clear`, `scroll`, `intern`, `link`, `compactPool`, `damageAll`, `window`, `textAt`, `textOf`, `target`, `dupeTextAt`, `dupeTextOf`, `dupeTarget`, `headOf`, and the fields `cursor`, `pointer`, `method`. `Cursor`, `Damage`, `Span`, `CellError`, `DrawError`. |
+| The grid | `Screen` — `init`, `deinit`, `dimensions`, `resize`, `copyCell`, `readCell`, `rowAt`, `diff`, `cell`, `writeOwnedCell`, `writeOwnedCellUnchecked`, `write`, `writeScaled`, `fill`, `clear`, `scroll`, `intern`, `link`, `compactPool`, `damageAll`, `window`, `textAt`, `textOf`, `target`, `dupeTextAt`, `dupeTextOf`, `dupeTarget`, `headOf`, and the fields `cursor`, `pointer`, `measure`. `Cursor`, `Damage`, `Span`, `CellError`, `DrawError`. |
 | The views | `Window` — `screen`, `rect`, `ink`, `child`, `sub`, `inked`, `print`, `printSegment`, `copyCell`, `readCell`, `writeOwnedCell`, `writeOwnedCellUnchecked`, `write`, `writeScaled`, `fill`, `clear`, `scroll`, `width`, `hit`, `linkAt`, `copyText`, `showCursor`, `hideCursor`, `setCursorShape`, `cols`, `rows`, `size`. `Window.Segment`, `Window.Print`, `Window.PrintOptions`, `Window.ChildOptions`, `Window.Border`, `Window.Ink` and its `Stroke`. `Rect`, `Point`, `Size`. |
-| Measuring text | `Method`, `Wrap`, `Graphemes`, `width`, `graphemeWidth`, `Parts`, `combinesOnly`, `disagrees`, `wrap`, `Row`, `fit`, `fitEnd`. |
+| Measuring text | `Measure`, `Method`, `Ambiguous`, `Wrap`, `Graphemes`, `width`, `graphemeWidth`, `Parts`, `combinesOnly`, `disagrees`, `wrap`, `Row`, `fit`, `fitEnd`. |
 | The render pass | `Renderer` — `init`, `deinit`, `dimensions`, `entered`, `resize`, `draw`, `printAbove`, `repaint`, `repaintRow`, `enter`, `setCaps`, `setModes`, `untrustCursor`, `leave`. `Renderer.Stats`, `Renderer.PrintError`, `Mode`, `Modes`. |
-| What the terminal can do | `Caps`, `Caps.Pictures`, `Caps.pictures`, `Caps.termProgram`, `Caps.Probe` — `init`, `questions`, `capabilities`, `hasAnswered`, `lastAnswer`, `write`, `feed`, `complete`, `settled`. |
+| What the terminal can do | `Caps`, `Caps.measure`, `Caps.Pictures`, `Caps.pictures`, `Caps.termProgram`, `Caps.Probe` — `init`, `questions`, `capabilities`, `hasAnswered`, `lastAnswer`, `write`, `feed`, `complete`, `settled`. |
 | Pictures | `Image`, `Image.State`, `Image.state`, `Layer`, `Layer.Order`, `Layers` — `init`, `deinit`, `images`, `declarations`, `placements`, `hasFrameWork`, `answerPolicy`, `fallbackCount`, `configureSharedMemory`, `configureSize`, `storeSixel`, `storeIterm`, `inlineChanged`, `transmit`, `prepare`, `transmitPrepared`, `discardPrepared`, `ready`, `ack`, `deleteImage`, `deleteAll`, `retire`, `declare`, `undeclare`, `image`, `clear`, `repaint`, `count`, `emit`, `commitFrame` — `Transmit`, `Replacement` — `send`, `prepare`, `sendPrepared`, `Sent`, `settle`, `declare`, `canSend`, `current`, `pending`, `takeDirty`, `retire` — `ImageIds`. |
 | This program's terminal | `Tty` — `open`, `adopt`, `close`, `raw`, `restore`, `enter`, `leave`, `size`, `writer`, `read`, `inputFile`, `watchResize`, `unwatchResize`, `resized`, `resizeWake`, `drainResize`. `restoreGlobal`, `Panic`. `Input` — `init`, `next`, `nextWithin`, `mousePixels`, `setMousePixels`, `Input.Options`. `Winsize` — `cellSize`, `locate`, `update`, `resized` — `Pixels`, `CellSize`, `MouseLocation`. `Session`, `ProbeWait`. |
-| Testing your own screens | `Term` — `init`, `deinit`, `setMethod`, `feed`, `screen`, `position`, `savedCursor`, `graphics`, `resize`, `dump`, `dumpStyles`, `DumpStylesError`. `expectScreensEqual`, `dumpScreen` and `DumpOptions`, `dumpScreenStyles`, `firstDifference`. |
+| Testing your own screens | `Term` — `init`, `deinit`, `setMeasure`, `feed`, `screen`, `position`, `savedCursor`, `graphics`, `resize`, `dump`, `dumpStyles`, `DumpStylesError`. `expectScreensEqual`, `dumpScreen` and `DumpOptions`, `dumpScreenStyles`, `firstDifference`. |
 | Everything under it | `visor.morse`, whole. |
 
 `Date.init(year, month, day)` checks Gregorian month and day invariants and
@@ -763,7 +770,7 @@ and rasterizes pixels with these primitives.
 
 `visor.markdown` is the widget, `Markdown`, on `visor` and datapad.
 
-`Markdown.Rows.init(&document, cols, method)` iterates the exact rows used
+`Markdown.Rows.init(&document, cols, measure)` iterates the exact rows used
 by drawing and `rowCount`. Each row carries `start`/`end` ranges into
 `document.text()`, borrowed `text` and overlapping `spans`, `block_index`,
 `first`, and a `block` value describing its kind, quote `depth`, list
@@ -776,7 +783,7 @@ iteration allocates nothing. Code rows remain verbatim and unwrapped.
 until `deinit`; span and block ranges index `text()`. `init` fails with
 `Document.InitError`: memory, or one of datapad's limits on what a document
 may hold, each named. A widget borrows the document, takes a `Theme`, and
-draws to the window's width. `rowCount(cols, method)` uses the same rows as
+draws to the window's width. `rowCount(cols, measure)` uses the same rows as
 `draw`, without allocation. Keep the document until its widgets are finished,
 then call `deinit`. Drawing can allocate for screen links and long graphemes,
 but never for parsing or layout.
@@ -807,7 +814,7 @@ const markdown: Markdown = .{
     .scroll = 0,
 };
 try markdown.draw(window);
-const rows = markdown.rowCount(window.cols(), screen.method);
+const rows = markdown.rowCount(window.cols(), screen.measure);
 ```
 
 The document is GitHub Flavored Markdown as datapad reads it: CommonMark,

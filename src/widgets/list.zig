@@ -269,7 +269,7 @@ pub const List = struct {
                 at = start + w;
                 continue;
             }
-            const kept = visor.fit(r.text, room, l.ellipsis, win.screen().method);
+            const kept = visor.fit(r.text, room, l.ellipsis, win.screen().measure);
             _ = try win.print(&.{
                 .{ .text = kept, .style = style, .link = r.link },
                 .{ .text = l.ellipsis, .style = style, .link = r.link },

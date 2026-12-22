@@ -31,14 +31,14 @@ pub const Tabs = struct {
 
     /// Where one title sits in the row, in the window's own columns, with
     /// the titles measured the way the screen they are drawn on measures
-    /// (`Screen.method`).
+    /// (`Screen.measure`).
     ///
     /// The padding is part of the span, so a click on the space beside a
     /// title chooses it, which is what a person aiming at a tab means.
     /// Spans are clipped to the largest window width; indexAt uses the
     /// complete logical spans even when their endpoints do not fit in u16.
-    pub fn spanOf(t: Tabs, which: usize, method: visor.Method) struct { col: u16, cols: u16 } {
-        var spans = t.spanIterator(method);
+    pub fn spanOf(t: Tabs, which: usize, measure: visor.Measure) struct { col: u16, cols: u16 } {
+        var spans = t.spanIterator(measure);
         while (spans.next()) |span| {
             if (span.which == which) return .{
                 .col = @intCast(@min(span.col, std.math.maxInt(u16))),
@@ -49,8 +49,8 @@ pub const Tabs = struct {
     }
 
     /// Which title a column falls in, or null between or beyond them.
-    pub fn indexAt(t: Tabs, col: u16, method: visor.Method) ?usize {
-        var spans = t.spanIterator(method);
+    pub fn indexAt(t: Tabs, col: u16, measure: visor.Measure) ?usize {
+        var spans = t.spanIterator(measure);
         while (spans.next()) |span| {
             if (col >= span.col and col < span.col + span.cols) return span.which;
         }
@@ -59,9 +59,9 @@ pub const Tabs = struct {
 
     /// How many columns every title and divider takes together, saturated
     /// at the largest window width.
-    pub fn width(t: Tabs, method: visor.Method) u16 {
+    pub fn width(t: Tabs, measure: visor.Measure) u16 {
         var end: u128 = 0;
-        var spans = t.spanIterator(method);
+        var spans = t.spanIterator(measure);
         while (spans.next()) |span| end = span.col + span.cols;
         return @intCast(@min(end, std.math.maxInt(u16)));
     }
@@ -69,7 +69,7 @@ pub const Tabs = struct {
     /// Draws the titles on the window's first row.
     pub fn draw(t: Tabs, win: visor.Window) visor.DrawError!void {
         if (win.rect().isEmpty()) return;
-        var spans = t.spanIterator(win.screen().method);
+        var spans = t.spanIterator(win.screen().measure);
         while (spans.next()) |span| {
             if (span.col >= win.cols()) return;
             const style = if (span.which == t.selected) t.selected_style else t.style;
@@ -95,13 +95,13 @@ pub const Tabs = struct {
 
     // Drawing, measuring and hit testing consume the same logical spans.
     // Keep them wide until a coordinate is known to fit in the window.
-    fn spanIterator(t: Tabs, method: visor.Method) Spans {
-        return .{ .tabs = t, .method = method, .divider = visor.width(t.divider, method) };
+    fn spanIterator(t: Tabs, measure: visor.Measure) Spans {
+        return .{ .tabs = t, .measure = measure, .divider = visor.width(t.divider, measure) };
     }
 
     const Spans = struct {
         tabs: Tabs,
-        method: visor.Method,
+        measure: visor.Measure,
         divider: u16,
         which: usize = 0,
         col: u128 = 0,
@@ -110,7 +110,7 @@ pub const Tabs = struct {
 
         fn next(it: *Spans) ?Span {
             if (it.which == it.tabs.titles.len) return null;
-            const cols = @as(u32, visor.width(it.tabs.titles[it.which], it.method)) + @as(u32, it.tabs.padding) * 2;
+            const cols = @as(u32, visor.width(it.tabs.titles[it.which], it.measure)) + @as(u32, it.tabs.padding) * 2;
             const result: Span = .{ .which = it.which, .col = it.col, .cols = cols };
             it.which += 1;
             it.col += cols + it.divider;

@@ -38,10 +38,10 @@ pub const Keys = struct {
     };
 
     /// How many columns the strip takes, gaps included, margin not.
-    pub fn width(k: Keys, method: visor.Method) u16 {
+    pub fn width(k: Keys, measure: visor.Measure) u16 {
         var total: u16 = 0;
         for (k.keys, 0..) |key, i| {
-            total +|= visor.width(key.key, method) +| k.space +| visor.width(key.label, method);
+            total +|= visor.width(key.key, measure) +| k.space +| visor.width(key.label, measure);
             if (i + 1 < k.keys.len) total +|= k.gap;
         }
         return total;
@@ -52,8 +52,8 @@ pub const Keys = struct {
     /// it.
     pub fn draw(k: Keys, win: visor.Window) visor.DrawError!void {
         if (win.rect().isEmpty()) return;
-        const method = win.screen().method;
-        const w = k.width(method);
+        const measure = win.screen().measure;
+        const w = k.width(measure);
         var col: u16 = switch (k.where) {
             .left => k.margin,
             .right => win.cols() -| w -| k.margin,
@@ -61,9 +61,9 @@ pub const Keys = struct {
         };
         for (k.keys, 0..) |key, i| {
             _ = try win.printSegment(.{ .text = key.key, .style = k.key_style }, .{ .col = col, .wrap = .none });
-            col +|= visor.width(key.key, method) +| k.space;
+            col +|= visor.width(key.key, measure) +| k.space;
             _ = try win.printSegment(.{ .text = key.label, .style = k.label_style }, .{ .col = col, .wrap = .none });
-            col +|= visor.width(key.label, method);
+            col +|= visor.width(key.label, measure);
             if (i + 1 < k.keys.len) col +|= k.gap;
         }
     }

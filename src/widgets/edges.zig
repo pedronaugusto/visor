@@ -15,10 +15,10 @@ pub const Edges = struct {
     /// right side is empty.
     gap: u16 = 1,
 
-    /// The columns `items` take on screen under `method`, saturating.
-    pub fn width(items: []const visor.Window.Segment, method: visor.Method) u16 {
+    /// The columns `items` take on screen by `measure`, saturating.
+    pub fn width(items: []const visor.Window.Segment, measure: visor.Measure) u16 {
         var total: u16 = 0;
-        for (items) |item| total +|= visor.width(item.text, method);
+        for (items) |item| total +|= visor.width(item.text, measure);
         return total;
     }
 
@@ -26,7 +26,7 @@ pub const Edges = struct {
     /// cover are left as they were.
     pub fn draw(r: Edges, win: visor.Window) visor.DrawError!void {
         if (win.rect().isEmpty()) return;
-        const right_w = @min(width(r.right, win.screen().method), win.cols());
+        const right_w = @min(width(r.right, win.screen().measure), win.cols());
         const right_col = win.cols() - right_w;
         const left_w = right_col -| (if (right_w > 0) r.gap else @as(u16, 0));
         try drawItems(r.left, win.child(.{ .cols = left_w, .rows = 1 }));
@@ -38,7 +38,7 @@ pub const Edges = struct {
         for (items) |item| {
             if (col >= win.cols()) break;
             _ = try win.printSegment(item, .{ .col = col, .wrap = .none });
-            col +|= visor.width(item.text, win.screen().method);
+            col +|= visor.width(item.text, win.screen().measure);
         }
     }
 };

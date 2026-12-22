@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Measure`, how text is measured: the `Method`, and how wide an ambiguous character is (`Ambiguous`, `.narrow` or `.wide`). `Measure.wcwidth`, `Measure.unicode` and `Measure.explicit` are the methods with ambiguous characters narrow.
+- `Caps.ambiguous`, how many columns the terminal gives an ambiguous character, `.narrow` by default. The probe leaves it alone, so a late answer about mode 2027 keeps the program's `.wide`.
+- `Caps.measure()`, the `Measure` a screen drawn for these capabilities holds.
+
+### Breaking
+
+- `Screen.method` is `Screen.measure`, a `Measure`. Write `screen.measure = caps.measure();` for `screen.method = caps.width_method;`.
+- `Term.setMethod` is `Term.setMeasure`.
+- `width`, `graphemeWidth`, `wrap`, `fit` and `fitEnd` take a `Measure` in place of a `Method`. A literal such as `.unicode` still compiles.
+- `disagrees(grapheme, ambiguous)` and `Parts.init(grapheme, ambiguous)` take how wide an ambiguous character is.
+- Widget calls that took a `Method` take a `Measure`: `Keys.width`, `Tabs.spanOf`, `Tabs.indexAt`, `Tabs.width`, `Edges.width`, `Paragraph.rowCount`, `Paragraph.Rows.init`, `TextInput.rows`, `TextInput.rowCount`, `TextInput.place`, `TextInput.at`, `TextInput.Buffer.moveRows`, `Markdown.rowCount` and `Markdown.Rows.init`. The row iterators' `method` field is `measure`.
+- `Renderer.Error` has `MeasureMismatch`: `draw` and `printAbove` refuse a screen measured otherwise than the capabilities it is drawn for, before writing anything.
+
 ## [0.6.1] - 2026-12-20
 
 ### Changed

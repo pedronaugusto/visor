@@ -35,11 +35,11 @@ test "markdown draws any text under every width method" {
     for (0..150) |_| {
         var buf: [72]u8 = undefined;
         const text = hostile(random, buf[0..random.uintAtMost(usize, buf.len)]);
-        for ([_]visor.Method{ .wcwidth, .unicode, .explicit }) |method| {
-            var h = try Harness.initMeasured(t.allocator, 9, 5, method);
+        for ([_]visor.Measure{ .wcwidth, .unicode, .explicit }) |measure| {
+            var h = try Harness.initMeasured(t.allocator, 9, 5, measure);
             defer h.deinit();
             // Measuring by what the terminal was told needs it told.
-            h.caps.explicit_width = method == .explicit;
+            h.caps.explicit_width = measure.method == .explicit;
             var doc = try widgets.Markdown.Document.init(t.allocator, text);
             defer doc.deinit();
             try (widgets.Markdown{ .document = &doc, .theme = .{} }).draw(h.window());

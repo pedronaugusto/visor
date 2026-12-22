@@ -3,7 +3,7 @@
 //! The arithmetic is the whole of it and is public, because the program that
 //! draws the text is also the one that moves the cursor up a row or to the
 //! end of one, and the two have to agree on where every row breaks. So the
-//! layout is a set of functions of the text, the width and the width method,
+//! layout is a set of functions of the text, the width and the measure,
 //! and `draw` is those functions and a few writes.
 //!
 //! A row is a byte range of the text. Rows break at a newline, and before a
@@ -82,8 +82,8 @@ pub const TextInput = struct {
         own_text: []const u8,
         /// Private: the width the rows are wrapped to.
         cols: u16,
-        /// Private: the width method clusters are measured by.
-        method: visor.Method,
+        /// Private: how clusters are measured.
+        measure: visor.Measure,
         /// Private: where the next row starts.
         own_at: usize = 0,
         /// Private: whether the last row was handed out.
@@ -105,7 +105,7 @@ pub const TextInput = struct {
                     r.own_at = i + g.len;
                     return .{ .from = start, .to = i, .hard = true };
                 }
-                const w = visor.graphemeWidth(g, r.method);
+                const w = visor.graphemeWidth(g, r.measure);
                 // A cluster wider than the whole row still takes a row: the
                 // alternative is a row that never ends.
                 if (used != 0 and used + w > r.cols) {
@@ -122,14 +122,14 @@ pub const TextInput = struct {
         }
     };
 
-    /// The rows of `text` at `cols` cells, measured by `method`.
-    pub fn rows(text: []const u8, cols: u16, method: visor.Method) Rows {
-        return .{ .own_text = text, .cols = @max(cols, 1), .method = method };
+    /// The rows of `text` at `cols` cells, measured by `measure`.
+    pub fn rows(text: []const u8, cols: u16, measure: visor.Measure) Rows {
+        return .{ .own_text = text, .cols = @max(cols, 1), .measure = measure };
     }
 
     /// How many rows `text` takes at `cols` cells.
-    pub fn rowCount(text: []const u8, cols: u16, method: visor.Method) usize {
-        var it = rows(text, cols, method);
+    pub fn rowCount(text: []const u8, cols: u16, measure: visor.Measure) usize {
+        var it = rows(text, cols, measure);
         var n: usize = 0;
         while (it.next()) |_| n += 1;
         return n;
@@ -138,9 +138,9 @@ pub const TextInput = struct {
     /// Where a byte offset stands: its row, and the cell column in it. A
     /// cursor at a soft break belongs to the start of the next row; one at a
     /// newline, to the end of the row the newline ends.
-    pub fn place(text: []const u8, cols: u16, method: visor.Method, cursor: usize) Place {
+    pub fn place(text: []const u8, cols: u16, measure: visor.Measure, cursor: usize) Place {
         const c = @min(cursor, text.len);
-        var it = rows(text, cols, method);
+        var it = rows(text, cols, measure);
         var row: usize = 0;
         var current = it.next().?;
         while (true) : (row += 1) {
@@ -150,7 +150,7 @@ pub const TextInput = struct {
             const following = it.next();
             const owned_end = if (following) |f| f.from else text.len + 1;
             if (c < owned_end) {
-                return .{ .row = row, .col = visor.width(text[current.from..@min(c, current.to)], method) };
+                return .{ .row = row, .col = visor.width(text[current.from..@min(c, current.to)], measure) };
             }
             current = following.?;
         }
@@ -158,15 +158,15 @@ pub const TextInput = struct {
 
     /// The byte offset at a row and a column: the cluster there, or the
     /// row's end when the row is shorter. A row past the last is the last.
-    pub fn at(text: []const u8, cols: u16, method: visor.Method, row: usize, col: usize) usize {
-        var it = rows(text, cols, method);
+    pub fn at(text: []const u8, cols: u16, measure: visor.Measure, row: usize, col: usize) usize {
+        var it = rows(text, cols, measure);
         var r = it.next().?;
         var n: usize = 0;
         while (n < row) : (n += 1) r = it.next() orelse break;
         var x: usize = 0;
         var g: visor.Graphemes = .init(text[r.from..r.to]);
         while (g.nextAt()) |found| {
-            const w = visor.graphemeWidth(found.bytes, method);
+            const w = visor.graphemeWidth(found.bytes, measure);
             // The cluster covering the column, or the first to start at it:
             // a cluster that takes no columns is somewhere a cursor can be.
             if (x + w > col or x >= col) return r.from + found.start;
@@ -265,18 +265,18 @@ pub const TextInput = struct {
     /// text cursor when `show_cursor` is on.
     pub fn draw(t: TextInput, win: visor.Window, state: *State) visor.DrawError!void {
         if (win.rect().isEmpty()) return;
-        const method = win.screen().method;
+        const measure = win.screen().measure;
         const cols = win.cols();
         const height: usize = win.rows();
-        const total = rowCount(t.text, cols, method);
-        const cursor = place(t.text, cols, method, t.cursor);
+        const total = rowCount(t.text, cols, measure);
+        const cursor = place(t.text, cols, measure, t.cursor);
 
         if (cursor.row < state.first) state.first = cursor.row;
         if (cursor.row >= state.first + height) state.first = cursor.row + 1 - height;
         // Text that shrank does not leave the view scrolled past its end.
         state.first = @min(state.first, total -| height);
 
-        var it = rows(t.text, cols, method);
+        var it = rows(t.text, cols, measure);
         var n: usize = 0;
         while (it.next()) |r| : (n += 1) {
             if (n < state.first) continue;
@@ -454,13 +454,13 @@ pub const TextInput = struct {
         /// Moves the cursor `by` rows of the text laid out `cols` wide, down
         /// for a positive count, keeping to the column the first of a run of
         /// such moves started at. Past the first or last row it stops there.
-        pub fn moveRows(b: *Buffer, by: isize, cols: u16, method: visor.Method, extend: bool) void {
+        pub fn moveRows(b: *Buffer, by: isize, cols: u16, measure: visor.Measure, extend: bool) void {
             const t = b.own_text.items;
-            const here = place(t, cols, method, b.own_cursor);
+            const here = place(t, cols, measure, b.own_cursor);
             const goal = b.goal orelse here.col;
-            const last = rowCount(t, cols, method) - 1;
+            const last = rowCount(t, cols, measure) - 1;
             const row: usize = if (by < 0) here.row -| @abs(by) else @min(here.row +| @abs(by), last);
-            b.land(at(t, cols, method, row, goal), extend);
+            b.land(at(t, cols, measure, row, goal), extend);
             b.goal = goal;
         }
 
@@ -922,28 +922,28 @@ fn layoutHolds(gpa: std.mem.Allocator, src: *Source, tally: ?*Tally) !void {
     }
     const t = text.items;
     const cols = gen.intRange(src, u16, 1, 12);
-    const method: visor.Method = if (gen.boolean(src)) .unicode else .wcwidth;
+    const measure: visor.Measure = if (gen.boolean(src)) .unicode else .wcwidth;
     if (tally) |tl| {
         tl.parts.add(part);
         tl.cols.add(cols);
-        tl.method.add(@intFromBool(method == .unicode));
+        tl.method.add(@intFromBool(measure.method == .unicode));
     }
 
     // The rows cover the text: every byte in exactly one, in order.
     var owned: usize = 0;
     var count: usize = 0;
-    var it = TextInput.rows(t, cols, method);
+    var it = TextInput.rows(t, cols, measure);
     while (it.next()) |r| : (count += 1) {
         try expect.equal(owned, r.from);
         try testing.expect(r.from <= r.to);
         // No row is wider than the width unless one cluster alone is: a row
         // over the width holds one cluster that takes columns, and any that
         // take none beside it.
-        if (visor.width(t[r.from..r.to], method) > cols) {
+        if (visor.width(t[r.from..r.to], measure) > cols) {
             var g: visor.Graphemes = .init(t[r.from..r.to]);
             var wide: usize = 0;
             while (g.next()) |cluster| {
-                if (visor.graphemeWidth(cluster, method) != 0) wide += 1;
+                if (visor.graphemeWidth(cluster, measure) != 0) wide += 1;
             }
             try expect.equal(@as(usize, 1), wide);
         }
@@ -952,17 +952,17 @@ fn layoutHolds(gpa: std.mem.Allocator, src: *Source, tally: ?*Tally) !void {
     }
     try testing.expect(it.done);
     try expect.equal(t.len, owned);
-    try expect.equal(count, TextInput.rowCount(t, cols, method));
+    try expect.equal(count, TextInput.rowCount(t, cols, measure));
 
     // Every cluster boundary has a place, and the place leads back to it.
     var boundaries: visor.Graphemes = .init(t);
     var c: usize = 0;
     while (true) {
-        const p = TextInput.place(t, cols, method, c);
+        const p = TextInput.place(t, cols, measure, c);
         try testing.expect(p.row < count);
-        const back = TextInput.at(t, cols, method, p.row, p.col);
+        const back = TextInput.at(t, cols, measure, p.row, p.col);
         try testing.expect(back <= c);
-        try expect.equal(@as(u16, 0), visor.width(t[back..c], method));
+        try expect.equal(@as(u16, 0), visor.width(t[back..c], measure));
         const n = TextInput.next(t, c);
         if (c < t.len) {
             try testing.expect(n > c);

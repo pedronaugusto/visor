@@ -345,8 +345,8 @@ pub fn WindowApi(comptime screen_module: type) type {
                 link: Link,
             ) Screen.DrawError!void {
                 if (link != .none and w.own_screen.target(link) == null) return error.InvalidHandle;
-                const valid = (try screen_module.internal.printable(grapheme, w.own_screen.method)) orelse return;
-                const span = textmod.graphemeWidth(valid, w.own_screen.method);
+                const valid = (try screen_module.internal.printable(grapheme, w.own_screen.measure)) orelse return;
+                const span = textmod.graphemeWidth(valid, w.own_screen.measure);
                 if (!w.fits(col, row, span, 1)) return;
                 const drawn = if (w.own_ink == null) style else w.styled(col, row, span, valid, style);
                 try w.own_screen.write(w.own_rect.col + col, w.own_rect.row + row, valid, drawn, link);
@@ -373,9 +373,9 @@ pub fn WindowApi(comptime screen_module: type) type {
                 scale: u3,
             ) Screen.DrawError!bool {
                 if (link != .none and w.own_screen.target(link) == null) return error.InvalidHandle;
-                const valid = (try screen_module.internal.printable(grapheme, w.own_screen.method)) orelse return false;
+                const valid = (try screen_module.internal.printable(grapheme, w.own_screen.measure)) orelse return false;
                 const tall: u16 = @max(scale, 1);
-                const wide: u16 = textmod.graphemeWidth(valid, w.own_screen.method);
+                const wide: u16 = textmod.graphemeWidth(valid, w.own_screen.measure);
                 if (col >= w.own_rect.cols or row >= w.own_rect.rows) return false;
                 if (@as(u32, col) + @as(u32, wide) * tall > w.own_rect.cols) return false;
                 if (@as(u32, row) + tall > w.own_rect.rows) return false;
@@ -443,9 +443,9 @@ pub fn WindowApi(comptime screen_module: type) type {
                 return w.print(&.{segment}, options);
             }
 
-            /// The columns a string takes, by this screen's width method.
+            /// The columns a string takes, by this screen's measure.
             pub fn width(w: Window, str: []const u8) u16 {
-                return textmod.width(str, w.own_screen.method);
+                return textmod.width(str, w.own_screen.measure);
             }
 
             /// A mouse report in this window's own coordinates, or null when it fell
@@ -567,7 +567,7 @@ pub fn WindowApi(comptime screen_module: type) type {
                             }
                         }
                     }
-                    const cluster = textmod.graphemeWidth(g, w.own_screen.method);
+                    const cluster = textmod.graphemeWidth(g, w.own_screen.measure);
                     if (cluster == 0) continue;
                     if (@as(u32, at.col) + cluster > w.own_rect.cols) {
                         switch (options.wrap) {
@@ -603,7 +603,7 @@ pub fn WindowApi(comptime screen_module: type) type {
             fn wordWidth(w: Window, text: []const u8, i: usize) u16 {
                 var end = i;
                 while (end < text.len and text[end] != ' ' and text[end] != '\n') end += 1;
-                return textmod.width(text[i..end], w.own_screen.method);
+                return textmod.width(text[i..end], w.own_screen.measure);
             }
 
             /// The lines and corners a bordered child is framed with.
@@ -642,13 +642,13 @@ pub fn WindowApi(comptime screen_module: type) type {
                 // A custom glyph that is not one cluster drawn in a column is refused:
                 // the cell stays as it was.
                 if (glyph.len > Cell.Text.max_inline or !screen_module.internal.isGlyph(w.own_screen, glyph)) return;
-                const cluster = textmod.graphemeWidth(glyph, w.own_screen.method);
+                const cluster = textmod.graphemeWidth(glyph, w.own_screen.measure);
                 w.writeOwnedCell(col, row, .{
                     .text = .inlined(glyph),
                     .style = cellmod.canonical(style),
                     .shape = .{
                         .kind = if (cluster == 2) .wide else .narrow,
-                        .drift = textmod.disagrees(glyph),
+                        .drift = textmod.disagrees(glyph, w.own_screen.measure.ambiguous),
                     },
                 }) catch aegis.assert.never("the glyph is one inline cluster of its width and the style canonical, so the cell names no handle and is valid");
             }

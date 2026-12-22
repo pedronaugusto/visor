@@ -433,7 +433,7 @@ const Harness = struct {
     fn init(gpa: Allocator, size: visor.Size, method: visor.Method) !Harness {
         var s: visor.Screen = try .init(gpa, size);
         errdefer s.deinit();
-        s.method = method;
+        s.measure = .{ .method = method };
         var r: visor.Renderer = try .init(gpa, size);
         errdefer r.deinit();
         return .{
@@ -1198,7 +1198,7 @@ test "rows printed above an inline screen go up into the second emulator's scrol
         o.feed("$ run\r\n");
         var screen: visor.Screen = try .init(gpa, view);
         defer screen.deinit();
-        screen.method = method;
+        screen.measure = .{ .method = method };
         var renderer: visor.Renderer = try .init(gpa, view);
         defer renderer.deinit();
         var out: std.Io.Writer.Allocating = .init(gpa);
@@ -1222,7 +1222,7 @@ test "rows printed above an inline screen go up into the second emulator's scrol
             const count: u16 = @intCast(round % 3);
             var lines: visor.Screen = try .init(gpa, .{ .cols = 12, .rows = count });
             defer lines.deinit();
-            lines.method = method;
+            lines.measure = .{ .method = method };
             for (0..count) |k| {
                 const text = try std.mem.print(&buf, "done {d}.{d} \u{4e2d}", .{ round, k });
                 _ = try lines.window().printSegment(.{ .text = text, .style = .{ .bold = k == 0 } }, .{ .row = @intCast(k), .wrap = .none });
@@ -1280,7 +1280,7 @@ test "inline picture corpus preserves text and cursor in the real emulator" {
     inline for (.{ visor.Caps.Pictures.sixel, visor.Caps.Pictures.iterm }) |protocol| {
         var screen = try visor.Screen.init(testing.allocator, size);
         defer screen.deinit();
-        screen.method = .unicode;
+        screen.measure = .unicode;
         var renderer = try visor.Renderer.init(testing.allocator, size);
         defer renderer.deinit();
         var layers: visor.Layers = .init(testing.allocator);

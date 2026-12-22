@@ -227,6 +227,9 @@ pub const Renderer = struct {
     pub const Error = morse.TextError || error{
         /// The screen is not the size the renderer was made or resized to.
         SizeMismatch,
+        /// The screen measures text otherwise than the capabilities it is
+        /// drawn for: set `Screen.measure` to `Caps.measure`.
+        MeasureMismatch,
         /// Entry is still live, including after a partial write; leave it first.
         AlreadyEntered,
     };
@@ -290,8 +293,8 @@ pub const Renderer = struct {
     /// Private: the shape the terminal is drawing its cursor as, or null when
     /// unknown.
     shape: ?morse.CursorShape = null,
-    /// Private: the width method the last frame was drawn under.
-    method: ?textmod.Method = null,
+    /// Private: how the last frame's text was measured.
+    measure: ?textmod.Measure = null,
     /// Private: what the last frame's colours were fitted to.
     colors: ?ColorFit = null,
     /// Private: whether the next draw writes every cell.
@@ -463,6 +466,9 @@ pub const Renderer = struct {
     /// program's to keep; the renderer takes both because it is the one
     /// that orders them, the text pass whole before the first graphics
     /// command. A program that shows no pictures passes null.
+    ///
+    /// A screen of another size, or measured otherwise than `caps`, is refused
+    /// before anything is written.
     pub fn draw(r: *Renderer, w: *Writer, s: *Screen, layers: ?*Layers, caps: Caps) Error!Stats {
         return r.drawFrame(w, null, s, layers, caps);
     }
@@ -499,11 +505,14 @@ pub const Renderer = struct {
     pub fn printAbove(r: *Renderer, w: *Writer, lines: *Screen, s: *Screen, layers: ?*Layers, caps: Caps) PrintError!Stats {
         if (r.region == null) return error.NotInline;
         if (lines.dimensions().cols != r.dimensions().cols) return error.SizeMismatch;
+        if (!std.meta.eql(lines.measure, caps.measure())) return error.MeasureMismatch;
         return r.drawFrame(w, lines, s, layers, caps);
     }
 
     fn drawFrame(r: *Renderer, w: *Writer, above: ?*Screen, s: *Screen, layers: ?*Layers, caps: Caps) Error!Stats {
         if (!std.meta.eql(r.dimensions(), s.dimensions())) return error.SizeMismatch;
+        const measure = caps.measure();
+        if (!std.meta.eql(s.measure, measure)) return error.MeasureMismatch;
         // The emit path updates its model while it constructs the frame. If
         // any write fails, none of those updates describe what the terminal
         // received, so the next attempt must establish the whole frame from
@@ -521,11 +530,14 @@ pub const Renderer = struct {
 
         // A terminal told to measure clusters differently has redrawn
         // everything the two models disagreed about, and the model cannot
-        // see it happen.
-        if (r.method) |was| {
-            if (was != caps.width_method) r.forceDrifted();
+        // see it happen. One whose ambiguous characters are another width
+        // than the last frame took them to be may show any row otherwise
+        // than that frame has it.
+        if (r.measure) |was| {
+            if (was.ambiguous != measure.ambiguous) r.repaint();
+            if (was.method != measure.method) r.forceDrifted();
         }
-        r.method = caps.width_method;
+        r.measure = measure;
 
         // Every colour on the terminal was fitted to what the last frame was
         // drawn under; fitted to something else, any of them may be wrong.
@@ -1776,7 +1788,7 @@ pub const Renderer = struct {
         if (c.isScaled() or c.width() != 1 or text.len < 2) return false;
         const codepoints = std.unicode.utf8CountCodepoints(text) catch return false;
         if (codepoints < 2) return false;
-        return textmod.combinesOnly(text) and textmod.graphemeWidth(text, .wcwidth) == 1;
+        return textmod.combinesOnly(text) and codepointsWidth(text, caps) == 1;
     }
 
     /// The last column of the run starting at `col`.
@@ -2336,14 +2348,19 @@ fn repeatable(c: Cell, text: []const u8, caps: Caps) bool {
 /// from left to right, so it is the cell as this frame has it.
 fn joinsApart(comptime fit: Profile, s: *Screen, row: u16, col: u16, c: Cell, text: []const u8, caps: Caps) bool {
     _ = joinedTo(fit, s, row, col, c, text, caps) orelse return false;
-    return apartFits(c, text);
+    return apartFits(c, text, caps);
 }
 
 /// Whether a cluster keeps its cell measured by codepoint: nothing after
 /// its first codepoint takes a column, so mode 2027 off leaves it where it
 /// is (`joinsApart`).
-fn apartFits(c: Cell, text: []const u8) bool {
-    return textmod.combinesOnly(text) and textmod.graphemeWidth(text, .wcwidth) == c.width();
+fn apartFits(c: Cell, text: []const u8, caps: Caps) bool {
+    return textmod.combinesOnly(text) and codepointsWidth(text, caps) == c.width();
+}
+
+/// The columns the terminal gives a cluster with mode 2027 off.
+fn codepointsWidth(text: []const u8, caps: Caps) u16 {
+    return textmod.graphemeWidth(text, .{ .method = .wcwidth, .ambiguous = caps.ambiguous });
 }
 
 /// Where the cell begins that a terminal measuring clusters would join the
@@ -2368,7 +2385,7 @@ fn joinedTo(comptime fit: Profile, s: *Screen, row: u16, col: u16, c: Cell, text
 /// (`Renderer.writeApart`). A left cell written with a scale joins nothing.
 fn joinsAcross(comptime fit: Profile, s: *Screen, row: u16, col: u16, c: Cell, text: []const u8, caps: Caps) ?u16 {
     const left = joinedTo(fit, s, row, col, c, text, caps) orelse return null;
-    if (apartFits(c, text)) return null;
+    if (apartFits(c, text, caps)) return null;
     // One that would join a blank as well: no order of writing keeps it
     // apart.
     if (textmod.joinsCell(" ", text)) return null;
@@ -2595,7 +2612,7 @@ const Fixture = struct {
         const size: Size = .{ .cols = cols, .rows = rows };
         var s: Screen = try .init(gpa, size);
         errdefer s.deinit();
-        s.method = .unicode;
+        s.measure = .unicode;
         var r: Renderer = try .init(gpa, size);
         errdefer r.deinit();
         // The renderer starts where `enter` leaves the terminal: blank,
@@ -3462,7 +3479,7 @@ test "a cluster the two width models disagree about makes its row drift" {
     var f: Fixture = try .init(testing.allocator, 12, 2);
     defer f.deinit();
     f.caps.width_method = .wcwidth;
-    f.screen.method = .wcwidth;
+    f.screen.measure = .wcwidth;
 
     // U+26A0 with a presentation selector: narrow to one model, wide to the
     // other. The row is repainted rather than diffed, and the cursor is not
@@ -3479,7 +3496,7 @@ test "a cluster the models disagree about is written with its width when the ter
     defer f.deinit();
     f.caps.width_method = .wcwidth;
     f.caps.explicit_width = true;
-    f.screen.method = .wcwidth;
+    f.screen.measure = .wcwidth;
 
     try f.screen.write(0, 0, "\u{26a0}\u{fe0f}", .{}, .none);
     try f.screen.write(1, 0, "a", .{}, .none);
@@ -3497,7 +3514,7 @@ test "told every width, the terminal is told everything but ASCII" {
     defer f.deinit();
     f.caps.width_method = .explicit;
     f.caps.explicit_width = true;
-    f.screen.method = .explicit;
+    f.screen.measure = .explicit;
 
     try f.screen.write(0, 0, "a", .{}, .none);
     try f.screen.write(1, 0, "\u{e9}", .{}, .none);
@@ -3568,7 +3585,7 @@ test "a scaled grapheme reaches the emulator as the block it is" {
     f.caps.scaled_text = true;
     var t: Term = try .init(testing.allocator, f.screen.dimensions());
     defer t.deinit();
-    t.setMethod(.unicode);
+    t.setMeasure(.unicode);
 
     try testing.expect(try f.screen.writeScaled(1, 0, "\u{4e2d}", .{}, .none, 2));
     try f.screen.write(5, 1, "c", .{}, .none);
@@ -3587,16 +3604,37 @@ test "a change of width method repaints every row that ever drifted" {
     var f: Fixture = try .init(testing.allocator, 12, 3);
     defer f.deinit();
     f.caps.width_method = .wcwidth;
-    f.screen.method = .wcwidth;
+    f.screen.measure = .wcwidth;
 
     try f.screen.write(0, 1, "\u{26a0}\u{fe0f}", .{}, .none);
     _ = try f.draw();
     try f.expectBytes("");
 
     f.caps.width_method = .unicode;
+    f.screen.measure = .unicode;
     const stats = try f.draw();
     try expect.equal(@as(u32, 1), stats.rows);
     try expect.equal(@as(u32, 1), stats.repainted);
+}
+
+test "a change of how wide ambiguous characters are repaints every row" {
+    var f: Fixture = try .init(testing.allocator, 12, 3);
+    defer f.deinit();
+    // Both models agree about each of these, so no row drifts.
+    try f.screen.write(0, 0, "\u{2502}", .{}, .none);
+    try f.screen.write(1, 0, "a", .{}, .none);
+    try f.screen.write(0, 2, "b", .{}, .none);
+    _ = try f.draw();
+    try testing.expect(!f.renderer.drifted[0]);
+    try f.expectBytes("");
+
+    f.caps.ambiguous = .wide;
+    f.screen.measure = f.caps.measure();
+    const stats = try f.draw();
+    try expect.equal(@as(u32, 3), stats.rows);
+    try testing.expect(std.mem.find(u8, f.written(), "\u{2502}") != null);
+    try testing.expect(std.mem.find(u8, f.written(), "b") != null);
+    try f.expectBytes("");
 }
 
 test "cached row safety follows scrolled previous rows" {
@@ -3622,6 +3660,45 @@ test "a screen of the wrong size is refused rather than drawn" {
     try expect.failure(error.SizeMismatch, f.draw());
 }
 
+test "a screen measured otherwise is refused and writes nothing" {
+    var f: Fixture = try .init(testing.allocator, 6, 2);
+    defer f.deinit();
+    try f.screen.write(0, 0, "a", .{}, .none);
+    const others = [_]textmod.Measure{ .wcwidth, .explicit, .{ .method = .unicode, .ambiguous = .wide } };
+    for (others) |other| {
+        f.screen.measure = other;
+        try expect.failure(error.MeasureMismatch, f.draw());
+        try testing.expectEqualStrings("", f.written());
+        // And the other way round: the same screen, other capabilities.
+        f.screen.measure = .unicode;
+        const caps = f.caps;
+        f.caps.width_method = other.method;
+        f.caps.ambiguous = other.ambiguous;
+        try expect.failure(error.MeasureMismatch, f.draw());
+        try testing.expectEqualStrings("", f.written());
+        f.caps = caps;
+    }
+    // The refusals left the damage and the renderer as they were.
+    try f.expectBytes("a");
+
+    // Printed rows are measured the same way, or refused the same way.
+    try f.renderer.enter(&f.out.writer, f.caps, .@"inline", .{});
+    var lines = try printedLines(6, &.{"log"}, .{});
+    defer lines.deinit();
+    for (others) |other| {
+        f.out.clearRetainingCapacity();
+        lines.measure = other;
+        try expect.failure(error.MeasureMismatch, f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null, f.caps));
+        lines.measure = .unicode;
+        f.screen.measure = other;
+        try expect.failure(error.MeasureMismatch, f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null, f.caps));
+        f.screen.measure = .unicode;
+        try testing.expectEqualStrings("", f.written());
+    }
+    const stats = try f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null, f.caps);
+    try expect.equal(@as(u32, 1), stats.printed);
+}
+
 const term_mod = @import("term.zig");
 const Term = term_mod.Term;
 
@@ -3630,7 +3707,7 @@ const Term = term_mod.Term;
 fn promptedTerm(cols: u16, rows: u16, lines: u16) !Term {
     var t: Term = try .init(testing.allocator, .{ .cols = cols, .rows = rows });
     errdefer t.deinit();
-    t.setMethod(.unicode);
+    t.setMeasure(.unicode);
     var i: u16 = 0;
     while (i < lines) : (i += 1) {
         var buf: [16]u8 = undefined;
@@ -3778,7 +3855,7 @@ test "a repaint erases a row the previous frame took to be blank" {
     defer f.deinit();
     var t: Term = try .init(testing.allocator, .{ .cols = 6, .rows = 2 });
     defer t.deinit();
-    t.setMethod(.unicode);
+    t.setMeasure(.unicode);
     _ = try f.draw();
 
     // Something wrote to the terminal behind the renderer's back; the
@@ -3936,7 +4013,7 @@ fn expectRowShown(t: *const Term, row: u16, want: []const u8) !void {
 fn printedLines(cols: u16, rows: []const []const u8, style: Style) !Screen {
     var lines: Screen = try .init(testing.allocator, .{ .cols = cols, .rows = @intCast(rows.len) });
     errdefer lines.deinit();
-    lines.method = .unicode;
+    lines.measure = .unicode;
     for (rows, 0..) |text, row| {
         _ = try lines.window().printSegment(.{ .text = text, .style = style }, .{ .row = @intCast(row), .wrap = .none });
     }
@@ -4035,7 +4112,7 @@ test "printed rows keep their styles and links, and the rows scrolled in under t
 
     var lines: Screen = try .init(testing.allocator, .{ .cols = 12, .rows = 2 });
     defer lines.deinit();
-    lines.method = .unicode;
+    lines.measure = .unicode;
     const link = try lines.link("https://example.org/", "");
     _ = try lines.window().print(&.{
         .{ .text = "ok ", .style = .{ .bold = true } },
@@ -4117,7 +4194,7 @@ fn printAboveHolds(gpa: Allocator, src: *Source) !void {
     defer f.deinit();
     var t: Term = try .init(gpa, .{ .cols = cols, .rows = term_rows });
     defer t.deinit();
-    t.setMethod(.unicode);
+    t.setMeasure(.unicode);
     for (0..prompt) |_| try t.feed("$\r\n");
     f.out.clearRetainingCapacity();
     try f.renderer.enter(&f.out.writer, f.caps, .@"inline", .{});
@@ -4141,7 +4218,7 @@ fn printAboveHolds(gpa: Allocator, src: *Source) !void {
         const count = gen.intRange(src, u16, 0, 2 * term_rows);
         var lines: Screen = try .init(gpa, .{ .cols = cols, .rows = count });
         defer lines.deinit();
-        lines.method = .unicode;
+        lines.measure = .unicode;
         for (0..count) |row| {
             var at: Window.Print = .{ .row = @intCast(row) };
             for (0..gen.intRange(src, u8, 0, 4)) |_| {
@@ -4286,7 +4363,7 @@ test "a cell a clustering terminal would join to the one beside it goes out with
     var narrow: Fixture = try .init(testing.allocator, 6, 1);
     defer narrow.deinit();
     narrow.caps.width_method = .wcwidth;
-    narrow.screen.method = .wcwidth;
+    narrow.screen.measure = .wcwidth;
     try narrow.screen.write(0, 0, "\u{1f1e6}", .{}, .none);
     try narrow.screen.write(2, 0, "\u{1f1e7}", .{}, .none);
     _ = try narrow.draw();
@@ -4314,7 +4391,7 @@ test "a base and its marks in the only column go out with cluster measuring off 
     var narrow: Fixture = try .init(testing.allocator, 1, 1);
     defer narrow.deinit();
     narrow.caps.width_method = .wcwidth;
-    narrow.screen.method = .wcwidth;
+    narrow.screen.measure = .wcwidth;
     try narrow.screen.write(0, 0, "e\u{301}", .{}, .none);
     _ = try narrow.draw();
     try testing.expect(std.mem.find(u8, narrow.written(), "2027") == null);
@@ -4335,7 +4412,7 @@ test "a cluster that would join the cell on its left, and is more than marks, re
         defer f.deinit();
         var t: Term = try .init(testing.allocator, f.screen.dimensions());
         defer t.deinit();
-        t.setMethod(.unicode);
+        t.setMeasure(.unicode);
         try f.screen.write(0, 0, pair[0], .{ .bold = true, .fg = .ansi(.red) }, .none);
         try f.screen.write(textmod.graphemeWidth(pair[0], .unicode), 0, pair[1], .{}, .none);
         try f.screen.write(6, 0, "z", .{}, .none);
@@ -4368,6 +4445,7 @@ test "changing caps keeps the screen, and re-entering repaints every row and pic
     try f.renderer.setCaps(&f.out.writer, c);
     try testing.expectEqualStrings("\x1b[?2048h\x1b[?2027l", f.out.written());
     f.out.clearRetainingCapacity();
+    f.screen.measure = c.measure();
     try layers.declare(picture);
     const changed = try f.renderer.draw(&f.out.writer, &f.screen, &layers, c);
     try expect.equal(@as(u32, 3), changed.rows);
@@ -4442,7 +4520,7 @@ test "a renderer keeps pool identities apart across screens and a reused screen 
         var next = try Screen.init(testing.allocator, f.screen.dimensions());
         var next_owned = true;
         defer if (next_owned) next.deinit();
-        next.method = .unicode;
+        next.measure = .unicode;
         const new_link = try next.link("https://new.invalid", "");
         const new = "b\u{301}\u{302}\u{303}";
         try next.write(0, 0, new, .{}, new_link);
@@ -4477,7 +4555,7 @@ test "an ASCII batch keeps its first cell apart from a Unicode prepend" {
         defer f.deinit();
         var term = try Term.init(testing.allocator, f.screen.dimensions());
         defer term.deinit();
-        term.setMethod(.unicode);
+        term.setMeasure(.unicode);
         f.caps.width_method = .unicode;
         f.caps.rep = false;
         try f.screen.write(0, 0, prepend, .{}, .none);

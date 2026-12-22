@@ -40,7 +40,8 @@
 //! that repaints a drifting row exists for the case where two width models
 //! disagree, and a harness with one width model cannot produce the input it
 //! defends against; the third run is the case where the disagreement is
-//! there and the protocol, not the repaint, is what settles it.
+//! there and the protocol, not the repaint, is what settles it. The first two
+//! run again with ambiguous characters two columns wide.
 //!
 //! The same generator checks the grid's own invariants after every
 //! operation, so a damage map that under-reports fails here rather than once
@@ -68,7 +69,8 @@ const Allocator = std.mem.Allocator;
 const testing = std.testing;
 const expect = @import("shakedown").expect;
 
-/// The graphemes the generator draws from: ASCII, a combining pair, a wide
+/// The graphemes the generator draws from: ASCII, one of ambiguous width
+/// (`\u{e9}`), a combining pair, a wide
 /// one, a cluster too long to live in a cell, and the one the two width
 /// models disagree about, and the ones a terminal measuring clusters would join
 /// to the cell beside them.
@@ -134,10 +136,10 @@ const Harness = struct {
     /// cases explore; null everywhere else.
     tally: ?*Tally = null,
 
-    fn init(gpa: Allocator, size: geom.Size, method: textmod.Method) !Harness {
+    fn init(gpa: Allocator, size: geom.Size, measure: textmod.Measure) !Harness {
         var s: Screen = try .init(gpa, size);
         errdefer s.deinit();
-        s.method = method;
+        s.measure = measure;
         var r: Renderer = try .init(gpa, size);
         errdefer r.deinit();
         return .{
@@ -147,13 +149,14 @@ const Harness = struct {
             .renderer = r,
             .out = .init(gpa),
             .caps = .{
-                .width_method = method,
+                .width_method = measure.method,
+                .ambiguous = measure.ambiguous,
                 .osc8 = true,
                 .truecolor = true,
                 .sync = true,
                 .scroll_detection = true,
                 .rep = true,
-                .explicit_width = method == .explicit,
+                .explicit_width = measure.method == .explicit,
                 .scaled_text = true,
             },
         };
@@ -319,19 +322,20 @@ fn randomRect(src: *Source, cols: u16, rows: u16) geom.Rect {
 
 /// How the terminal on the other end measures, given how the renderer was
 /// told to. A terminal told every width measures by codepoint on its own,
-/// which is the case the telling exists for.
-fn terminalMethod(method: textmod.Method) textmod.Method {
-    return if (method == .explicit) .wcwidth else method;
+/// which is the case the telling exists for. How wide an ambiguous character
+/// is, both ends hold alike.
+fn terminalMeasure(measure: textmod.Measure) textmod.Measure {
+    return if (measure.method == .explicit) .{ .method = .wcwidth, .ambiguous = measure.ambiguous } else measure;
 }
 
 /// The four properties, once, over a generated sequence of frames.
-fn roundTrip(gpa: Allocator, src: *Source, method: textmod.Method, tally: ?*Tally) !void {
+fn roundTrip(gpa: Allocator, src: *Source, measure: textmod.Measure, tally: ?*Tally) !void {
     const size: geom.Size = .{
         .cols = gen.intRange(src, u16, 1, 24),
         .rows = gen.intRange(src, u16, 1, 12),
     };
 
-    var h: Harness = try .init(gpa, size, method);
+    var h: Harness = try .init(gpa, size, measure);
     defer h.deinit();
     h.tally = tally;
     if (tally) |tl| {
@@ -340,7 +344,7 @@ fn roundTrip(gpa: Allocator, src: *Source, method: textmod.Method, tally: ?*Tall
     }
     var t: Term = try .init(gpa, size);
     defer t.deinit();
-    t.setMethod(terminalMethod(method));
+    t.setMeasure(terminalMeasure(measure));
 
     const before = try gpa.alloc(cellmod.internal.StoredCell, h.screen.own_cells.len);
     defer gpa.free(before);
@@ -380,7 +384,7 @@ fn roundTrip(gpa: Allocator, src: *Source, method: textmod.Method, tally: ?*Tall
     // same thing as the terminal that was given every frame.
     var fresh: Term = try .init(gpa, size);
     defer fresh.deinit();
-    fresh.setMethod(terminalMethod(method));
+    fresh.setMeasure(terminalMeasure(measure));
     var once: Renderer = try .init(gpa, size);
     defer once.deinit();
     once.repaint();
@@ -406,17 +410,27 @@ fn corrupt(r: *Renderer, src: *Source) void {
 }
 
 test "the round trip holds against a terminal measuring by codepoint" {
-    const cases = checked(roundTrip, .{textmod.Method.wcwidth}, null);
+    const cases = checked(roundTrip, .{textmod.Measure.wcwidth}, null);
     try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
 }
 
 test "the round trip holds against a terminal measuring by cluster" {
-    const cases = checked(roundTrip, .{textmod.Method.unicode}, null);
+    const cases = checked(roundTrip, .{textmod.Measure.unicode}, null);
     try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
 }
 
 test "the round trip holds against a terminal told every width" {
-    const cases = checked(roundTrip, .{textmod.Method.explicit}, null);
+    const cases = checked(roundTrip, .{textmod.Measure.explicit}, null);
+    try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
+}
+
+test "the round trip holds against a terminal measuring by codepoint that draws ambiguous characters wide" {
+    const cases = checked(roundTrip, .{textmod.Measure{ .method = .wcwidth, .ambiguous = .wide }}, null);
+    try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
+}
+
+test "the round trip holds against a terminal measuring by cluster that draws ambiguous characters wide" {
+    const cases = checked(roundTrip, .{textmod.Measure{ .method = .unicode, .ambiguous = .wide }}, null);
     try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
 }
 
@@ -427,18 +441,18 @@ test "the round trip holds against a terminal told every width" {
 /// exactly the screen, the rows it has nothing new to write included. The
 /// frames draw everything the other properties do, clusters the width
 /// models disagree about and text drawn at a scale among it.
-fn roundTripResize(gpa: Allocator, src: *Source, method: textmod.Method, tally: ?*Tally) !void {
+fn roundTripResize(gpa: Allocator, src: *Source, measure: textmod.Measure, tally: ?*Tally) !void {
     var size: geom.Size = .{
         .cols = gen.intRange(src, u16, 1, 24),
         .rows = gen.intRange(src, u16, 1, 12),
     };
 
-    var h: Harness = try .init(gpa, size, method);
+    var h: Harness = try .init(gpa, size, measure);
     defer h.deinit();
     h.tally = tally;
     var t: Term = try .init(gpa, size);
     defer t.deinit();
-    t.setMethod(terminalMethod(method));
+    t.setMeasure(terminalMeasure(measure));
     h.out.clearRetainingCapacity();
     try h.renderer.enter(&h.out.writer, h.caps, .alt, .{});
     try t.feed(h.out.written());
@@ -518,17 +532,17 @@ fn nextSize(src: *Source, from: geom.Size) geom.Size {
 }
 
 test "the round trip holds across resizes against a terminal measuring by codepoint" {
-    const cases = checked(roundTripResize, .{textmod.Method.wcwidth}, null);
+    const cases = checked(roundTripResize, .{textmod.Measure.wcwidth}, null);
     try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
 }
 
 test "the round trip holds across resizes against a terminal measuring by cluster" {
-    const cases = checked(roundTripResize, .{textmod.Method.unicode}, null);
+    const cases = checked(roundTripResize, .{textmod.Measure.unicode}, null);
     try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
 }
 
 test "the round trip holds across resizes against a terminal told every width" {
-    const cases = checked(roundTripResize, .{textmod.Method.explicit}, null);
+    const cases = checked(roundTripResize, .{textmod.Measure.explicit}, null);
     try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
 }
 
@@ -567,7 +581,7 @@ fn linksEqual(want: *const Screen, got: *const Screen, a: cellmod.Link, b: cellm
 /// The properties again for an inline screen: rows of a taller terminal,
 /// taken at a cursor the prompt left somewhere down it, the screen growing
 /// and shrinking between frames, and the cursor left below it at the end.
-fn roundTripInline(gpa: Allocator, src: *Source, method: textmod.Method, tally: ?*Tally) !void {
+fn roundTripInline(gpa: Allocator, src: *Source, measure: textmod.Measure, tally: ?*Tally) !void {
     const cols = gen.intRange(src, u16, 1, 24);
     const terminal_rows = gen.intRange(src, u16, 2, 16);
     const prompt = gen.intRange(src, u16, 0, terminal_rows - 1);
@@ -580,11 +594,11 @@ fn roundTripInline(gpa: Allocator, src: *Source, method: textmod.Method, tally: 
 
     var t: Term = try .init(gpa, .{ .cols = cols, .rows = terminal_rows });
     defer t.deinit();
-    t.setMethod(terminalMethod(method));
+    t.setMeasure(terminalMeasure(measure));
     var i: u16 = 0;
     while (i < prompt) : (i += 1) try t.feed("$\r\n");
 
-    var h: Harness = try .init(gpa, size, method);
+    var h: Harness = try .init(gpa, size, measure);
     defer h.deinit();
     h.tally = tally;
     h.caps.scroll_detection = false;
@@ -646,12 +660,12 @@ fn roundTripInline(gpa: Allocator, src: *Source, method: textmod.Method, tally: 
 }
 
 test "the round trip holds for an inline screen measuring by codepoint" {
-    const cases = checked(roundTripInline, .{textmod.Method.wcwidth}, null);
+    const cases = checked(roundTripInline, .{textmod.Measure.wcwidth}, null);
     try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
 }
 
 test "the round trip holds for an inline screen measuring by cluster" {
-    const cases = checked(roundTripInline, .{textmod.Method.unicode}, null);
+    const cases = checked(roundTripInline, .{textmod.Measure.unicode}, null);
     try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
 }
 
@@ -757,9 +771,9 @@ const PictureRun = struct {
         const size = h.screen.dimensions();
         var whole: Term = try .init(gpa, size);
         errdefer whole.deinit();
-        whole.setMethod(.unicode);
+        whole.setMeasure(.unicode);
         var before_graphics: Term = try .init(gpa, size);
-        before_graphics.setMethod(.unicode);
+        before_graphics.setMeasure(.unicode);
         return .{
             .gpa = gpa,
             .h = h,
@@ -967,7 +981,7 @@ fn checked(comptime property: anytype, args: anytype, tally: ?*Tally) Checked(pr
 
 test "the round trip's cases draw every size, every operation and every grapheme" {
     var t: Tally = .{};
-    const cases = checked(roundTrip, .{textmod.Method.unicode}, &t);
+    const cases = checked(roundTrip, .{textmod.Measure.unicode}, &t);
     try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
     try testing.expect(t.cols.covers(1, 24));
     try testing.expect(t.rows.covers(1, 12));
@@ -978,7 +992,7 @@ test "the round trip's cases draw every size, every operation and every grapheme
 
 test "the inline round trip's cases draw every width, prompt and height, and resizes" {
     var t: Tally = .{};
-    const cases = checked(roundTripInline, .{textmod.Method.unicode}, &t);
+    const cases = checked(roundTripInline, .{textmod.Measure.unicode}, &t);
     try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
     try testing.expect(t.cols.covers(1, 24));
     try testing.expect(t.rows.covers(1, 16));
@@ -991,7 +1005,7 @@ test "the inline round trip's cases draw every width, prompt and height, and res
 
 test "the resize round trip's cases draw every size and several steps" {
     var t: Tally = .{};
-    const cases = checked(roundTripResize, .{textmod.Method.unicode}, &t);
+    const cases = checked(roundTripResize, .{textmod.Measure.unicode}, &t);
     try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
     try testing.expect(t.cols.covers(1, 24));
     try testing.expect(t.rows.covers(1, 12));
@@ -1018,7 +1032,7 @@ test "every cluster written to the last row reaches the terminal" {
     defer h.deinit();
     var t: Term = try .init(gpa, size);
     defer t.deinit();
-    t.setMethod(.unicode);
+    t.setMeasure(.unicode);
 
     var col: u16 = 0;
     var which: usize = 0;
@@ -1047,7 +1061,7 @@ test "a raised or lowered cell reaches the terminal raised or lowered" {
     defer h.deinit();
     var t: Term = try .init(gpa, size);
     defer t.deinit();
-    t.setMethod(.unicode);
+    t.setMeasure(.unicode);
 
     try h.screen.write(0, 0, "x", .{ .script = .superscript }, .none);
     try h.screen.write(1, 0, "2", .{ .script = .subscript, .bold = true }, .none);

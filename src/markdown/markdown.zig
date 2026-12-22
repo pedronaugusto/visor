@@ -47,9 +47,9 @@ pub const Markdown = struct {
     /// Horizontal scrolling applies only to verbatim code rows.
     scroll_columns: u16 = 0,
 
-    /// Count visual rows without allocation, using the screen's width method.
-    pub fn rowCount(m: Markdown, cols: u16, method: visor.Method) usize {
-        var rows = Rows.init(m.document, cols, method);
+    /// Count visual rows without allocation, measured by `measure`, the screen's.
+    pub fn rowCount(m: Markdown, cols: u16, measure: visor.Measure) usize {
+        var rows = Rows.init(m.document, cols, measure);
         var total: usize = 0;
         while (rows.next()) |_| total += 1;
         return total;
@@ -60,7 +60,7 @@ pub const Markdown = struct {
     /// holds (65535 bytes) remains text. No parser or layout allocations occur.
     pub fn draw(m: Markdown, win: visor.Window) visor.DrawError!void {
         if (win.rect().isEmpty()) return;
-        var rows = Rows.init(m.document, win.cols(), win.screen().method);
+        var rows = Rows.init(m.document, win.cols(), win.screen().measure);
         var skipped: usize = 0;
         while (skipped < m.scroll) : (skipped += 1) _ = rows.next() orelse return;
         var y: u16 = 0;
@@ -122,7 +122,7 @@ pub const Markdown = struct {
             }
             const cell = doc.cells()[table.first_cell + line.row * table.columns + c];
             const text = doc.text()[cell.start..cell.end];
-            if (cellLine(text, w, win.screen().method, line.line)) |part| {
+            if (cellLine(text, w, win.screen().measure, line.line)) |part| {
                 const content = text[part.start..part.end];
                 const where: layout.Align = switch (doc.alignments()[table.first_align + c]) {
                     .none, .left => .left,
@@ -163,7 +163,7 @@ pub const Markdown = struct {
         var code_column: u32 = 0;
         while (it.nextAt()) |g| {
             const tab = code and std.mem.eql(u8, g.bytes, "\t");
-            const w: u32 = if (tab) 4 - code_column % 4 else visor.graphemeWidth(g.bytes, win.screen().method);
+            const w: u32 = if (tab) 4 - code_column % 4 else visor.graphemeWidth(g.bytes, win.screen().measure);
             code_column += w;
             if (code and skipped_columns < m.scroll_columns) {
                 skipped_columns += w;
@@ -206,9 +206,9 @@ const task_width = 4;
 
 /// The `line`th row of a cell's text wrapped at `cols`, or null past its
 /// last.
-fn cellLine(text: []const u8, cols: u16, method: visor.Method, line: usize) ?visor.Row {
+fn cellLine(text: []const u8, cols: u16, measure: visor.Measure, line: usize) ?visor.Row {
     if (cols == 0) return null;
-    var rows: Paragraph.Rows = .init(text, cols, .word, method);
+    var rows: Paragraph.Rows = .init(text, cols, .word, measure);
     var n: usize = 0;
     while (rows.next()) |r| : (n += 1) {
         if (n == line) return r;
@@ -217,9 +217,9 @@ fn cellLine(text: []const u8, cols: u16, method: visor.Method, line: usize) ?vis
 }
 
 /// How many rows a cell's text takes wrapped at `cols`: one at least.
-fn cellHeight(text: []const u8, cols: u16, method: visor.Method) usize {
+fn cellHeight(text: []const u8, cols: u16, measure: visor.Measure) usize {
     if (cols == 0) return 1;
-    var rows: Paragraph.Rows = .init(text, cols, .word, method);
+    var rows: Paragraph.Rows = .init(text, cols, .word, measure);
     var n: usize = 0;
     while (rows.next()) |_| n += 1;
     return @max(n, 1);
@@ -255,8 +255,8 @@ pub const RowIterator = struct {
     document: *const reader.Document,
     /// Private: the width the rows are wrapped to.
     cols: u16,
-    /// Private: the width method clusters are measured by.
-    method: visor.Method,
+    /// Private: how clusters are measured.
+    measure: visor.Measure,
     /// Private: the block the next row comes from.
     block: usize = 0,
     /// Private: the rows of the paragraph being wrapped.
@@ -278,8 +278,8 @@ pub const RowIterator = struct {
         rule: bool = false,
     };
 
-    pub fn init(document: *const reader.Document, cols: u16, method: visor.Method) RowIterator {
-        return .{ .document = document, .cols = cols, .method = method };
+    pub fn init(document: *const reader.Document, cols: u16, measure: visor.Measure) RowIterator {
+        return .{ .document = document, .cols = cols, .measure = measure };
     }
 
     /// The widths of the columns of the table the last row belongs to,
@@ -301,7 +301,7 @@ pub const RowIterator = struct {
         var natural: [Markdown.table_columns]u32 = @splat(1);
         for (0..table.rows) |r| for (0..shown) |c| {
             const cell = doc.cells()[table.first_cell + r * table.columns + c];
-            natural[c] = @max(natural[c], visor.width(doc.text()[cell.start..cell.end], it.method));
+            natural[c] = @max(natural[c], visor.width(doc.text()[cell.start..cell.end], it.measure));
         };
         const separators = 3 * @as(u64, shown -| 1);
         const room: u64 = @as(u64, it.cols) -| prefix -| separators;
@@ -344,7 +344,7 @@ pub const RowIterator = struct {
         var tallest: usize = 1;
         for (0..state.shown) |c| {
             const cell = doc.cells()[table.first_cell + r * table.columns + c];
-            tallest = @max(tallest, cellHeight(doc.text()[cell.start..cell.end], state.widths[c], it.method));
+            tallest = @max(tallest, cellHeight(doc.text()[cell.start..cell.end], state.widths[c], it.measure));
         }
         return tallest;
     }
@@ -415,7 +415,7 @@ pub const RowIterator = struct {
                 return r;
             }
             if (it.prose == null) {
-                it.prose = .init(it.document.text()[b.start..b.end], @intCast(it.cols - prefix), .word, it.method);
+                it.prose = .init(it.document.text()[b.start..b.end], @intCast(it.cols - prefix), .word, it.measure);
                 it.first = true;
             }
             if (it.prose.?.next()) |r| {

@@ -482,9 +482,9 @@ const WidthModels = struct {
         for (f.src) |l| {
             var it: v.Graphemes = .init(l);
             while (it.next()) |g| {
-                if (v.disagrees(g)) f.disagree += 1;
+                if (v.disagrees(g, .narrow)) f.disagree += 1;
                 if (v.combinesOnly(g)) f.combining += 1;
-                var p: v.Parts = .init(g);
+                var p: v.Parts = .init(g, .narrow);
                 while (p.next()) |_| f.parts += 1;
             }
         }
@@ -992,10 +992,10 @@ const PrintAbove = struct {
         const view_rows: u16 = @max(2, c.rows / 4);
         const size: v.Size = .{ .cols = c.cols, .rows = view_rows };
         f.view = must(v.Screen.init(gpa, size));
-        f.view.method = .unicode;
+        f.view.measure = .unicode;
         f.r = must(v.Renderer.init(gpa, size));
         f.lines = must(v.Screen.init(gpa, .{ .cols = c.cols, .rows = 2 }));
-        f.lines.method = .unicode;
+        f.lines.measure = .unicode;
         f.out = .init(gpa);
         must(f.r.enter(&f.out.writer, caps, .@"inline", .{}));
         drawView(&f.view, 0);
@@ -1143,7 +1143,7 @@ const TermFeed = struct {
         for (0..c.rows) |y| _ = must(f.s.window().printSegment(.{ .text = src[y % src.len], .style = .{ .fg = rgb(y, 0), .bold = y % 2 == 0 } }, .{ .row = @intCast(y), .wrap = .none }));
         _ = must(f.r.draw(&f.drawn.writer, &f.s, null, caps));
         f.term = must(v.Term.init(c.gpa, c.size()));
-        f.term.setMethod(.unicode);
+        f.term.setMeasure(.unicode);
         f.dump = .init(c.gpa);
     }
 

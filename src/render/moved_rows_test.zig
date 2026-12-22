@@ -36,7 +36,7 @@ const Fixture = struct {
         const size: geomSize = .{ .cols = cols, .rows = rows };
         var s: Screen = try .init(gpa, size);
         errdefer s.deinit();
-        s.method = .unicode;
+        s.measure = .unicode;
         var r: Renderer = try .init(gpa, size);
         errdefer r.deinit();
         r.shown = false;
@@ -168,7 +168,7 @@ test "a region whose edge runs through tall text is refused, and the terminal ke
     f.caps.scaled_text = true;
     var t: term.Term = try .init(gpa, f.screen.dimensions());
     defer t.deinit();
-    t.setMethod(.unicode);
+    t.setMeasure(.unicode);
     f.renderer.shown = null;
     f.renderer.own_cursor = null;
 

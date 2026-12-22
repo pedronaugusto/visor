@@ -146,7 +146,7 @@ const Viewer = struct {
             .lines = &.{.{ .text = file.body }},
             .scroll = v.scroll,
         };
-        v.rows = paragraph.rowCount(text_window.cols(), text_window.screen().method);
+        v.rows = paragraph.rowCount(text_window.cols(), text_window.screen().measure);
         v.page = text_window.rows();
         try paragraph.draw(text_window);
 
@@ -216,7 +216,7 @@ pub fn main(init: std.process.Init) !void {
 
     var screen: visor.Screen = try .init(gpa, size);
     defer screen.deinit();
-    screen.method = .unicode;
+    screen.measure = .unicode;
     var renderer: visor.Renderer = try .init(gpa, size);
     defer renderer.deinit();
 
@@ -228,7 +228,7 @@ pub fn main(init: std.process.Init) !void {
     // reached the screen rather than what was drawn into the grid.
     var term: visor.Term = try .init(gpa, size);
     defer term.deinit();
-    term.setMethod(caps.width_method);
+    term.setMeasure(caps.measure());
 
     // The frame.
     try viewer.draw(screen.window());

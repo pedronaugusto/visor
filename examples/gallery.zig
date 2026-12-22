@@ -21,7 +21,7 @@ pub fn main(init: std.process.Init) !void {
     const size: visor.Size = .{ .cols = 80, .rows = 33 };
     var screen: visor.Screen = try .init(gpa, size);
     defer screen.deinit();
-    screen.method = .unicode;
+    screen.measure = .unicode;
     var renderer: visor.Renderer = try .init(gpa, size);
     defer renderer.deinit();
 
@@ -52,7 +52,7 @@ pub fn main(init: std.process.Init) !void {
     var prose_screen = try visor.Screen.init(gpa, .{ .cols = 40, .rows = 18 });
     defer prose_screen.deinit();
     try markdown.draw(prose_screen.window());
-    std.debug.assert(markdown.rowCount(40, prose_screen.method) > 0);
+    std.debug.assert(markdown.rowCount(40, prose_screen.measure) > 0);
     var surface = try widgets.Canvas.Surface.init(gpa, 160, 80);
     defer surface.deinit();
     const raster = (widgets.Canvas{ .x_bounds = .{ 0, 100 }, .y_bounds = .{ 0, 100 } }).raster(&surface);
@@ -66,7 +66,7 @@ pub fn main(init: std.process.Init) !void {
 
     var term: visor.Term = try .init(gpa, size);
     defer term.deinit();
-    term.setMethod(caps.width_method);
+    term.setMeasure(caps.measure());
     try term.feed(out.written());
     try visor.expectScreensEqual(&screen, term.screen());
 
@@ -350,7 +350,7 @@ fn drawSpark(win: visor.Window) !void {
     };
     try paragraph.draw(child(text, columns[0]));
     try (widgets.Scrollbar{}).draw(child(text, columns[1]), .{
-        .content = paragraph.rowCount(columns[0].cols, text.screen().method),
+        .content = paragraph.rowCount(columns[0].cols, text.screen().measure),
         .viewport = columns[0].rows,
         .position = 0,
     });

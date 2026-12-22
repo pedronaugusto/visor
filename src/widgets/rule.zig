@@ -43,7 +43,7 @@ pub const Rule = struct {
         switch (r.direction) {
             .horizontal => {
                 const glyph = r.glyph orelse solid;
-                const step = @max(visor.graphemeWidth(glyph, win.screen().method), 1);
+                const step = @max(visor.graphemeWidth(glyph, win.screen().measure), 1);
                 var col: u16 = 0;
                 while (@as(u32, col) + step <= win.cols()) : (col +|= step +| r.gap) try win.write(col, 0, glyph, r.style, .none);
             },

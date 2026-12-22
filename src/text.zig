@@ -4,8 +4,9 @@
 //! Segmentation and widths come from xenoglyph's Unicode tables. Nothing
 //! here allocates, nothing here
 //! holds state, and nothing here reads an environment variable: a caller who
-//! knows the terminal measures by codepoint rather than by cluster says so in
-//! `Caps.width_method` and this file obeys it.
+//! knows the terminal measures by codepoint rather than by cluster, or draws
+//! ambiguous characters two columns wide, says so in `Caps.width_method` and
+//! `Caps.ambiguous`, and this file obeys the `Measure` they make.
 //!
 //! What this file will never hold: a line-breaking algorithm with a
 //! dictionary, bidirectional reordering, or shaping. A program drawing into
@@ -28,6 +29,32 @@ pub const Method = enum {
     /// The terminal was told the width, so it is whatever it was told. The
     /// caller measures; this returns the cluster's cell count unchanged.
     explicit,
+};
+
+/// How many columns a terminal gives a character whose East Asian Width is
+/// Ambiguous: box drawing, bullets, arrows, blocks, Greek and Cyrillic, and
+/// `é`. `.narrow` is one column. `.wide` is two, which a terminal does when its
+/// user or its East Asian locale says so.
+pub const Ambiguous = xenoglyph.width.Options.Ambiguous;
+
+/// How text is measured: by codepoint or by cluster, and how wide an ambiguous
+/// character is. A screen and the renderer that draws it hold the same one.
+///
+/// The three named values are the methods with ambiguous characters narrow, so
+/// `width(text, .unicode)` names one.
+pub const Measure = struct {
+    /// What is measured: codepoints, clusters, or clusters whose width the
+    /// terminal is told.
+    method: Method = .wcwidth,
+    /// The columns of an ambiguous character.
+    ambiguous: Ambiguous = .narrow,
+
+    /// By codepoint, ambiguous characters narrow.
+    pub const wcwidth: Measure = .{};
+    /// By cluster, ambiguous characters narrow.
+    pub const unicode: Measure = .{ .method = .unicode };
+    /// By cluster, the terminal told each width, ambiguous characters narrow.
+    pub const explicit: Measure = .{ .method = .explicit };
 };
 
 /// How a line that does not fit is broken.
@@ -119,22 +146,25 @@ pub const Graphemes = struct {
 /// one that begins with a combining mark, the start of a segment cut from
 /// the text it combined with -- takes none: a terminal measuring clusters
 /// puts it in the cell to its left, whatever that cell holds.
-pub fn graphemeWidth(grapheme: []const u8, method: Method) u16 {
+///
+/// An ambiguous character takes the columns `measure.ambiguous` gives it,
+/// whichever way the cluster is measured.
+pub fn graphemeWidth(grapheme: []const u8, measure: Measure) u16 {
     if (grapheme.len == 1 and grapheme[0] >= 0x20 and grapheme[0] < 0x7f) return 1;
-    switch (method) {
-        .wcwidth => return codepointsWidth(grapheme),
+    switch (measure.method) {
+        .wcwidth => return codepointsWidth(grapheme, measure.ambiguous),
         .unicode => {
-            const whole = clusterColumns(grapheme);
-            return if (whole != 0 and !standsAlone(grapheme, whole)) 0 else whole;
+            const whole = clusterColumns(grapheme, measure.ambiguous);
+            return if (whole != 0 and !standsAlone(grapheme, whole, measure.ambiguous)) 0 else whole;
         },
-        .explicit => return toldColumns(grapheme),
+        .explicit => return toldColumns(grapheme, measure.ambiguous),
     }
 }
 
-fn codepointsWidth(grapheme: []const u8) u16 {
+fn codepointsWidth(grapheme: []const u8, ambiguous: Ambiguous) u16 {
     var total: usize = 0;
     var it: Utf8 = .init(grapheme);
-    while (it.next()) |cp| total += codepointWidth(cp);
+    while (it.next()) |cp| total += codepointWidth(cp, ambiguous);
     return @intCast(@min(total, std.math.maxInt(u16)));
 }
 
@@ -150,9 +180,9 @@ fn codepointsWidth(grapheme: []const u8) u16 {
 /// after its first codepoint takes a column and the width comes out the
 /// same. A lone combining mark is neither: measured by codepoint it takes
 /// nothing, and it lands in the cell to its left on every such terminal.
-fn standsAlone(grapheme: []const u8, whole: u16) bool {
+fn standsAlone(grapheme: []const u8, whole: u16, ambiguous: Ambiguous) bool {
     if (!joinsCellByRules(" ", grapheme)) return true;
-    return combinesOnly(grapheme) and codepointsWidth(grapheme) == whole;
+    return combinesOnly(grapheme) and codepointsWidth(grapheme, ambiguous) == whole;
 }
 
 /// The cells a terminal measuring by codepoint puts one grapheme cluster
@@ -162,10 +192,13 @@ fn standsAlone(grapheme: []const u8, whole: u16) bool {
 pub const Parts = struct {
     /// Private: the codepoints of the cluster.
     it: Utf8,
+    /// Private: the columns of an ambiguous character.
+    ambiguous: Ambiguous,
 
-    /// The parts of `grapheme`, in order.
-    pub fn init(grapheme: []const u8) Parts {
-        return .{ .it = .init(grapheme) };
+    /// The parts of `grapheme`, in order, on a terminal that gives an ambiguous
+    /// character the columns `ambiguous` says.
+    pub fn init(grapheme: []const u8, ambiguous: Ambiguous) Parts {
+        return .{ .it = .init(grapheme), .ambiguous = ambiguous };
     }
 
     /// The next part and the columns it takes (0, 1 or 2), or null at the
@@ -175,11 +208,11 @@ pub const Parts = struct {
         const bytes = p.it.bytes;
         const start = p.it.index;
         const first = p.it.next() orelse return null;
-        const cols = codepointWidth(first);
+        const cols = codepointWidth(first, p.ambiguous);
         while (true) {
             const at = p.it.index;
             const cp = p.it.next() orelse break;
-            if (codepointWidth(cp) != 0) {
+            if (codepointWidth(cp, p.ambiguous) != 0) {
                 p.it.index = at;
                 break;
             }
@@ -232,11 +265,12 @@ fn joinsCellByRules(held: []const u8, next: []const u8) bool {
 /// Whether every codepoint of a cluster after its first takes no column of
 /// its own when measured by codepoint: a base and the marks, selectors and
 /// joiners that combine with it, and nothing that a terminal measuring by
-/// codepoint would put in a cell of its own.
+/// codepoint would put in a cell of its own. An ambiguous character takes one
+/// column or two and never none, so the answer holds for both.
 pub fn combinesOnly(grapheme: []const u8) bool {
     var it: Utf8 = .init(grapheme);
     _ = it.next() orelse return true;
-    while (it.next()) |cp| if (codepointWidth(cp) != 0) return false;
+    while (it.next()) |cp| if (codepointWidth(cp, .narrow) != 0) return false;
     return true;
 }
 
@@ -244,14 +278,19 @@ pub fn combinesOnly(grapheme: []const u8) bool {
 /// `width.codepoint`, which gives the marks, the selectors, the joiner and
 /// the Hangul vowels and finals none even alone, a skin tone the two columns
 /// of the emoji it is, and a prepended mark its own column.
-fn codepointWidth(cp: u21) usize {
-    return xenoglyph.width.codepoint(cp, .{}).raw();
+fn codepointWidth(cp: u21, ambiguous: Ambiguous) usize {
+    return switch (ambiguous) {
+        inline else => |a| xenoglyph.width.codepoint(cp, .{ .ambiguous = a }).raw(),
+    };
 }
 
 /// One cluster's columns measured whole, as a terminal in mode 2027 does:
 /// xenoglyph's `width.cluster`, 0 to 2.
-fn clusterColumns(grapheme: []const u8) u16 {
-    const columns = xenoglyph.width.cluster(grapheme, .{}).convert(u16) catch aegis.assert.never("a cluster takes at most two columns");
+fn clusterColumns(grapheme: []const u8, ambiguous: Ambiguous) u16 {
+    const found = switch (ambiguous) {
+        inline else => |a| xenoglyph.width.cluster(grapheme, .{ .ambiguous = a }),
+    };
+    const columns = found.convert(u16) catch aegis.assert.never("a cluster takes at most two columns");
     return columns.raw();
 }
 
@@ -260,8 +299,8 @@ fn clusterColumns(grapheme: []const u8) u16 {
 /// combining or enclosing mark, a Hangul vowel or final standing alone) one
 /// column, so the terminal gives it a cell of its own. A control or an
 /// invisible format character is still none.
-fn toldColumns(grapheme: []const u8) u16 {
-    const whole = clusterColumns(grapheme);
+fn toldColumns(grapheme: []const u8, ambiguous: Ambiguous) u16 {
+    const whole = clusterColumns(grapheme, ambiguous);
     if (whole != 0) return whole;
     var it: Utf8 = .init(grapheme);
     const first = it.next() orelse return 0;
@@ -281,12 +320,12 @@ fn toldColumns(grapheme: []const u8) u16 {
 /// terminal draws it.
 const cluster_rules: xenoglyph.grapheme.Rules = .{ .modifiers = .after_base };
 
-/// The columns a string takes, by `method`.
-pub fn width(str: []const u8, method: Method) u16 {
+/// The columns a string takes, by `measure`.
+pub fn width(str: []const u8, measure: Measure) u16 {
     if (printableAscii(str)) {
         return @intCast(@min(str.len, std.math.maxInt(u16)));
     }
-    return @intCast(@min(widthWide(str, method), std.math.maxInt(u16)));
+    return @intCast(@min(widthWide(str, measure), std.math.maxInt(u16)));
 }
 
 fn printableAscii(str: []const u8) bool {
@@ -294,10 +333,10 @@ fn printableAscii(str: []const u8) bool {
     return true;
 }
 
-fn widthWide(str: []const u8, method: Method) usize {
+fn widthWide(str: []const u8, measure: Measure) usize {
     var total: usize = 0;
     var it: Graphemes = .init(str);
-    while (it.next()) |g| total += graphemeWidth(g, method);
+    while (it.next()) |g| total += graphemeWidth(g, measure);
     return total;
 }
 
@@ -333,7 +372,7 @@ pub const Row = struct {
 /// indentation is where its first word may break, and an indentation wider
 /// than the row is a row of the spaces that fit, the rest swallowed by the
 /// break before the first word.
-pub fn wrap(str: []const u8, cols: u16, mode: Wrap, method: Method, rows_out: []Row) usize {
+pub fn wrap(str: []const u8, cols: u16, mode: Wrap, measure: Measure, rows_out: []Row) usize {
     if (rows_out.len == 0 or cols == 0) return 0;
     var written: usize = 0;
     var row: Row = .{ .start = 0, .end = 0, .columns = 0 };
@@ -365,7 +404,7 @@ pub fn wrap(str: []const u8, cols: u16, mode: Wrap, method: Method, rows_out: []
             break_at = null;
             continue;
         }
-        const w = graphemeWidth(g, method);
+        const w = graphemeWidth(g, measure);
         if (@as(u32, row.columns) + w > cols) {
             if (mode == .none) {
                 // Everything to the end of this line is dropped, but a
@@ -431,14 +470,14 @@ pub fn wrap(str: []const u8, cols: u16, mode: Wrap, method: Method, rows_out: []
 /// Returns a slice of `str` when everything fits and a slice of `str` cut at
 /// a cluster boundary when it does not; the caller writes `ellipsis` itself,
 /// because this allocates nothing and joins nothing.
-pub fn fit(str: []const u8, cols: u16, ellipsis: []const u8, method: Method) []const u8 {
-    if (widthWide(str, method) <= cols) return str;
-    const room = cols -| width(ellipsis, method);
+pub fn fit(str: []const u8, cols: u16, ellipsis: []const u8, measure: Measure) []const u8 {
+    if (widthWide(str, measure) <= cols) return str;
+    const room = cols -| width(ellipsis, measure);
     var used: u16 = 0;
     var end: usize = 0;
     var it: Graphemes = .init(str);
     while (it.nextAt()) |found| {
-        const w = graphemeWidth(found.bytes, method);
+        const w = graphemeWidth(found.bytes, measure);
         if (@as(u32, used) + w > room) break;
         used += w;
         end = found.start + found.bytes.len;
@@ -450,14 +489,14 @@ pub fn fit(str: []const u8, cols: u16, ellipsis: []const u8, method: Method) []c
 /// paths and names whose end matters. Like `fit`, returns the whole string
 /// when it fits, otherwise a slice cut at a grapheme boundary; the caller
 /// writes the ellipsis first. No allocation and no joined string.
-pub fn fitEnd(str: []const u8, cols: u16, ellipsis: []const u8, method: Method) []const u8 {
-    var left = widthWide(str, method);
+pub fn fitEnd(str: []const u8, cols: u16, ellipsis: []const u8, measure: Measure) []const u8 {
+    var left = widthWide(str, measure);
     if (left <= cols) return str;
-    const room = cols -| width(ellipsis, method);
+    const room = cols -| width(ellipsis, measure);
     var it: Graphemes = .init(str);
     while (it.nextAt()) |found| {
         if (left <= room) return str[found.start..];
-        left -= graphemeWidth(found.bytes, method);
+        left -= graphemeWidth(found.bytes, measure);
     }
     return str[str.len..];
 }
@@ -492,7 +531,7 @@ test "the parts of a cluster measured by codepoint are the cells a terminal give
         .{ .cluster = "\u{301}", .parts = &.{"\u{301}"}, .cols = &.{0} },
     };
     for (cases) |case| {
-        var parts: Parts = .init(case.cluster);
+        var parts: Parts = .init(case.cluster, .narrow);
         var total: u16 = 0;
         for (case.parts, case.cols) |want, cols| {
             const got = parts.next().?;
@@ -554,10 +593,10 @@ test "bytes that are not UTF-8 are a replacement each maximal subpart, and the n
         for (case.clusters) |want| try testing.expectEqualStrings(want, it.next().?);
         try expect.equal(@as(?[]const u8, null), it.next());
     }
-    // A cut sequence is the one column its replacement takes, whatever the
-    // measure, and what follows it is measured as itself.
-    for ([_]Method{ .wcwidth, .unicode }) |m| {
-        try expect.equal(1 + width("\u{1f1e6}\u{1f1e7}", m), width("\xe4\xb8\u{1f1e6}\u{1f1e7}", m));
+    // A cut sequence takes the columns of its replacement character, itself
+    // an ambiguous one, and what follows it is measured as itself.
+    for ([_]Measure{ .wcwidth, .unicode, .{ .ambiguous = .wide }, .{ .method = .unicode, .ambiguous = .wide } }) |m| {
+        try expect.equal(width("\u{fffd}", m) + width("\u{1f1e6}\u{1f1e7}", m), width("\xe4\xb8\u{1f1e6}\u{1f1e7}", m));
     }
 }
 
@@ -689,18 +728,20 @@ test "saturated width does not make fit or wrap accept an overlong string" {
 /// fast path and almost every cell. Beyond it, measuring by codepoint and
 /// measuring by cluster are compared: a cluster they disagree about is a
 /// cluster the terminal and this package may put in different columns, and a
-/// row holding one is repainted rather than diffed.
-pub fn disagrees(grapheme: []const u8) bool {
+/// row holding one is repainted rather than diffed. Both models give an
+/// ambiguous character the columns `ambiguous` says.
+pub fn disagrees(grapheme: []const u8, ambiguous: Ambiguous) bool {
     if (grapheme.len == 1 and grapheme[0] >= 0x20 and grapheme[0] < 0x7f) return false;
-    return graphemeWidth(grapheme, .wcwidth) != graphemeWidth(grapheme, .unicode);
+    return graphemeWidth(grapheme, .{ .method = .wcwidth, .ambiguous = ambiguous }) !=
+        graphemeWidth(grapheme, .{ .method = .unicode, .ambiguous = ambiguous });
 }
 
 test "the canonical disagreement is the warning sign with a presentation selector" {
     // U+26A0 followed by VS16: a narrow dingbat and a zero-width combiner to
     // one model, a wide emoji to the other.
-    try testing.expect(disagrees("\u{26a0}\u{fe0f}"));
-    try testing.expect(!disagrees("a"));
-    try testing.expect(!disagrees("\u{4e2d}"));
+    try testing.expect(disagrees("\u{26a0}\u{fe0f}", .narrow));
+    try testing.expect(!disagrees("a", .narrow));
+    try testing.expect(!disagrees("\u{4e2d}", .narrow));
 }
 
 test "a clustering terminal joins a cell to the one before it by the break rules, as Ghostty does" {
@@ -782,8 +823,60 @@ test "prepend characters keep their standalone column in codepoint measurement" 
     // as a terminal in mode 2027 draws them: a code point after the first
     // that takes a column of its own makes the cluster wide.
     try expect.equal(@as(u16, 2), graphemeWidth(repha ++ "a", .unicode));
-    var parts = Parts.init(repha ++ "a");
+    var parts = Parts.init(repha ++ "a", .narrow);
     try expect.equal(@as(u2, 1), parts.next().?.cols);
     try expect.equal(@as(u2, 1), parts.next().?.cols);
     try testing.expect(parts.next() == null);
+}
+
+test "an ambiguous character takes one column or two, as the measure says" {
+    const wide = [_]Measure{
+        .{ .method = .wcwidth, .ambiguous = .wide },
+        .{ .method = .unicode, .ambiguous = .wide },
+        .{ .method = .explicit, .ambiguous = .wide },
+    };
+    for ([_]Measure{ .wcwidth, .unicode, .explicit }, wide) |narrow, w| {
+        try expect.equal(narrow.method, w.method);
+        for ([_][]const u8{ "\u{2502}", "\u{2588}", "\u{2022}", "\u{2192}", "\u{e9}", "\u{fffd}" }) |ambiguous| {
+            try expect.equal(@as(u16, 1), graphemeWidth(ambiguous, narrow));
+            try expect.equal(@as(u16, 2), graphemeWidth(ambiguous, w));
+        }
+        // What is not ambiguous takes what it takes: ASCII, a letter and its
+        // mark, a wide letter, and a mark alone, which is ambiguous in the
+        // standard and still takes nothing of its own.
+        for ([_][]const u8{ "a", "e\u{301}", "\u{4e2d}", "\u{2801}", "\u{301}" }) |plain| {
+            try expect.equal(graphemeWidth(plain, narrow), graphemeWidth(plain, w));
+        }
+        try expect.equal(@as(u16, 4), width("a\u{2502}b", w));
+        try testing.expectEqualStrings("a\u{2502}", fit("a\u{2502}b", 3, "", w));
+        try testing.expectEqualStrings("\u{2502}b", fitEnd("a\u{2502}b", 3, "", w));
+        // An ellipsis of two columns leaves room for one letter in three.
+        try testing.expectEqualStrings("h", fit("hello", 3, "\u{2026}", w));
+        try testing.expectEqualStrings("o", fitEnd("hello", 3, "\u{2026}", w));
+        var rows: [4]Row = undefined;
+        try expect.equal(@as(usize, 2), wrap("\u{2502}\u{2502}", 3, .grapheme, w, &rows));
+        try expect.equal(@as(u16, 2), rows[0].columns);
+    }
+}
+
+test "the parts and the drift of an ambiguous cluster follow its width" {
+    // An ambiguous character and a mark on it are one part.
+    var narrow: Parts = .init("\u{2502}\u{301}", .narrow);
+    try expect.equal(@as(u2, 1), narrow.next().?.cols);
+    try testing.expect(narrow.next() == null);
+    var wide: Parts = .init("\u{2502}\u{301}", .wide);
+    try expect.equal(@as(u2, 2), wide.next().?.cols);
+    try testing.expect(wide.next() == null);
+    // Both models give a lone ambiguous character the same columns.
+    for ([_]Ambiguous{ .narrow, .wide }) |ambiguous| {
+        try testing.expect(!disagrees("\u{2502}", ambiguous));
+        try testing.expect(!disagrees("\u{e9}", ambiguous));
+    }
+    // An arrow with an emoji selector is two columns to a terminal measuring
+    // clusters. Measured by codepoint it is one when ambiguous characters are
+    // narrow, and two when they are wide.
+    try testing.expect(disagrees("\u{2194}\u{fe0f}", .narrow));
+    try testing.expect(!disagrees("\u{2194}\u{fe0f}", .wide));
+    try testing.expect(combinesOnly("\u{2502}\u{301}"));
+    try testing.expect(!combinesOnly("\u{2502}\u{200d}\u{2502}"));
 }

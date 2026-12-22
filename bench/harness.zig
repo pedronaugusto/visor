@@ -127,7 +127,7 @@ pub const Ctx = struct {
 
     pub fn screen(c: *Ctx) v.Screen {
         var s = must(v.Screen.init(c.gpa, c.size()));
-        s.method = .unicode;
+        s.measure = .unicode;
         return s;
     }
 
