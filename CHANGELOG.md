@@ -94,6 +94,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `List` and `Tree` read a run and an aside, `Table` a cell and `Block` a title, only as far as the columns they are drawn in, however long the text is.
 - `Markdown` reads a wrapped table cell once more to draw it, each line from where the one above it ended, so a table row costs its lines and not their square.
 - `TextInput.draw` reads the text once, and from the first row it shows, where it read the whole text three times; `TextInput.place` stops at the cursor's row and `Buffer.moveRows` at the row it moves to.
+- A `Canvas` circle or disc drawn in cells tests the marks around it, where it tested every mark of the window.
 
 ## [0.6.1] - 2026-12-20
 

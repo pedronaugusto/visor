@@ -2,6 +2,7 @@
 //! The cell painter writes immediately. The raster painter allocates nothing;
 //! Layers owns transmission and placement of its pixels.
 
+const builtin = @import("builtin");
 const std = @import("std");
 const aegis = @import("../dependencies.zig").aegis;
 const visor = @import("base.zig");
@@ -268,12 +269,17 @@ pub const Painter = struct {
         if (!boundsValid(p.canvas) or across == 0 or down == 0) return;
         const center = project(p.canvas, x, y, across, down);
         const radii = projectRadius(p.canvas, radius, across, down);
-        // Cell marks are binary, so visit the finite mark grid and test the
-        // ellipse there. No coordinate-dependent iteration or scratch grid.
-        var gy: u32 = 0;
-        while (gy < down) : (gy += 1) {
-            var gx: u32 = 0;
-            while (gx < across) : (gx += 1) {
+        // Cell marks are binary, so visit the marks of the grid the ellipse
+        // can reach and test it there. No iteration past the grid, whatever
+        // the coordinates, and no scratch grid.
+        const reach: f64 = if (filled) 1 else 1 + 0.5 / @min(radii[0], radii[1]);
+        const xs = marksWithin(center[0], radii[0] * reach, across);
+        const ys = marksWithin(center[1], radii[1] * reach, down);
+        for (ys[0]..ys[1]) |y_mark| {
+            const gy: u32 = @intCast(y_mark);
+            for (xs[0]..xs[1]) |x_mark| {
+                const gx: u32 = @intCast(x_mark);
+                if (builtin.is_test) _ = test_access.tested.fetchAddWrapping(.fromRaw(1), .monotonic);
                 const nx = (@as(f64, @floatFromInt(gx)) - center[0]) / radii[0];
                 const ny = (@as(f64, @floatFromInt(gy)) - center[1]) / radii[1];
                 const norm = @sqrt(nx * nx + ny * ny);
@@ -438,6 +444,17 @@ fn projectRadius(c: Canvas, radius: f64, width: u32, height: u32) [2]f64 {
     return .{ @max(1e-100, bounded(@as(f128, radius) / @abs(@as(f128, c.x_bounds[1]) - c.x_bounds[0]) * @as(f128, @floatFromInt(width - 1)))), @max(1e-100, bounded(@as(f128, radius) / @abs(@as(f128, c.y_bounds[1]) - c.y_bounds[0]) * @as(f128, @floatFromInt(height - 1)))) };
 }
 
+/// The marks of an axis no further than `reach` from `center`: the first, and
+/// one past the last. Wider than that by more than what the arithmetic of a
+/// mark's own test rounds, so no mark that passes it is left out.
+fn marksWithin(center: f64, reach: f64, marks: u32) [2]u32 {
+    const slack = 1 + (@abs(center) + reach) * 1e-12;
+    const limit: f64 = @floatFromInt(marks);
+    const first: u32 = @intFromFloat(std.math.clamp(@ceil(center - reach - slack), 0, limit));
+    const end: u32 = @intFromFloat(std.math.clamp(@floor(center + reach + slack) + 1, 0, limit));
+    return .{ first, @max(first, end) };
+}
+
 /// Clips a segment to the canvas rectangle before it is quantized to marks.
 fn clipSegment(x1: f64, y1: f64, x2: f64, y2: f64, xb: [2]f64, yb: [2]f64) ?[4]f64 {
     if (!std.math.isFinite(x1) or !std.math.isFinite(y1) or
@@ -492,8 +509,17 @@ fn place(value: f64, bounds: [2]f64, marks: u32) ?u32 {
     return @min(scaled, marks - 1);
 }
 
+/// How many marks have been tested against an ellipse, for the tests that
+/// bound it.
+const test_access = if (builtin.is_test) struct {
+    const Count = aegis.units.Count(struct {}, usize);
+    var tested: aegis.Atomic(Count) = .init(.fromRaw(0));
+} else struct {};
+
 const testing = std.testing;
-const expect = @import("shakedown").expect;
+const shakedown = @import("shakedown");
+const gen = shakedown.gen;
+const expect = shakedown.expect;
 const Harness = @import("../testing/widget_harness.zig").Harness;
 
 test "a braille cell gathers every dot that lands in it" {
@@ -671,4 +697,71 @@ test "canvas coordinates reject nonfinite values and retain finite extremes" {
     try expect.equal(@as(u32, 3), wide.locate(extreme, 0).?.x);
     try wide.line(-extreme, 0, extreme, 0, .{});
     try h.expectFrame("████\n\n");
+}
+
+test "a circle and a disc test the marks around them, however large the window is" {
+    var tested: [2][2]usize = undefined;
+    for ([_]u16{ 40, 160 }, &tested) |side, *counts| {
+        var h: Harness = try .init(testing.allocator, side, side);
+        defer h.deinit();
+        // A mark a unit, so the radius is the same marks at both sizes.
+        const extent: f64 = @floatFromInt(side - 1);
+        const p = (Canvas{ .x_bounds = .{ 0, extent }, .y_bounds = .{ 0, extent }, .marker = .block }).painter(h.window());
+        for ([_]bool{ true, false }, counts) |filled, *count| {
+            const before = test_access.tested.load(.monotonic).raw();
+            try p.round(20, extent - 20, 3, filled, .{});
+            count.* = test_access.tested.load(.monotonic).raw() - before;
+            // Three marks each way, the half mark an outline has outside
+            // them, and one to spare.
+            try testing.expect(count.* <= 11 * 11);
+        }
+    }
+    try expect.equal(tested[0], tested[1]);
+}
+
+test "a circle and a disc draw what a test of every mark of the window draws" {
+    try shakedown.check(testing.allocator, {}, struct {
+        fn body(_: void, case: *shakedown.Case) !void {
+            const src = case.source;
+            const size: [2]u16 = .{ gen.intRange(src, u16, 1, 12), gen.intRange(src, u16, 1, 8) };
+            const c: Canvas = .{
+                .x_bounds = .{ coordinate(src), coordinate(src) },
+                .y_bounds = .{ coordinate(src), coordinate(src) },
+                .marker = gen.oneOf(src, Marker, &.{ .braille, .sextant, .block, .half_block }),
+            };
+            const filled = gen.boolean(src);
+            const x = coordinate(src);
+            const y = coordinate(src);
+            const radius = @abs(coordinate(src));
+            var drawn: visor.Screen = try .init(testing.allocator, .{ .cols = size[0], .rows = size[1] });
+            defer drawn.deinit();
+            var want: visor.Screen = try .init(testing.allocator, .{ .cols = size[0], .rows = size[1] });
+            defer want.deinit();
+            try c.painter(drawn.window()).round(x, y, radius, filled, .{});
+            if (!boundsValid(c) or radius == 0) return;
+
+            const p = c.painter(want.window());
+            const across = @as(u32, size[0]) * c.marker.across();
+            const down = @as(u32, size[1]) * c.marker.down();
+            const center = project(c, x, y, across, down);
+            const radii = projectRadius(c, radius, across, down);
+            for (0..down) |gy| for (0..across) |gx| {
+                const nx = (@as(f64, @floatFromInt(gx)) - center[0]) / radii[0];
+                const ny = (@as(f64, @floatFromInt(gy)) - center[1]) / radii[1];
+                const norm = @sqrt(nx * nx + ny * ny);
+                const on = if (filled) norm <= 1 else @abs(norm - 1) * @min(radii[0], radii[1]) <= 0.5;
+                if (on) try p.mark(@intCast(gx), @intCast(gy), .{});
+            };
+            for (0..size[1]) |row| for (0..size[0]) |col| {
+                try testing.expectEqualStrings(want.textAt(@intCast(col), @intCast(row)), drawn.textAt(@intCast(col), @intCast(row)));
+            };
+        }
+    }.body, .{});
+}
+
+/// A plot coordinate: most of the time a small one with a fraction, and
+/// otherwise one of the ends the arithmetic must hold at.
+fn coordinate(src: *shakedown.Source) f64 {
+    if (gen.intRange(src, u8, 0, 7) == 0) return gen.oneOf(src, f64, &.{ 0, 1e-300, -1e-20, 1e-3, 1e15, -1e60, 1e100, std.math.floatMax(f64) });
+    return @as(f64, @floatFromInt(gen.intRange(src, u16, 0, 800))) / 16 - 25;
 }
