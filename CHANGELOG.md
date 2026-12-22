@@ -79,11 +79,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Chart` draws both axes' titles, with labels or without: the x axis's at the end of its line, the y axis's on a row of its own above the plot. The x title was never drawn, and the y title was drawn over the top label, or not at all without labels.
 - `Markdown.Document.init` bounds the empty cells it fills short table rows with, as cmark-gfm does: a document whose cells pass its length in bytes by more than 524,288 fails with `ExpansionTooLarge`, so the cells a document holds are bounded by its size.
 - `TextInput.Buffer.reset` and `replaceAll` change nothing when their allocation fails: the text, the cursor, the selection and the history stay as they were. Undoing a `replaceAll` puts back the selection it replaced, as undoing any other edit does.
+- A border glyph the screen's width method gives three columns or more is skipped like any other a cell cannot hold, where it stopped the program.
 
 ### Changed
 
 - An unwrapped `Paragraph` reads only the rows it draws, as far as the window's edge: a row above `scroll` costs the search for its newline, and `rowCount` counts newlines, so a long log costs the same wherever it is scrolled to but for that search. `wrap` under `.none` passes over what it drops the same way.
 - `Screen.write`, `Window.write`, `Window.print`, `writeScaled` and a cell handed to a screen check a grapheme that is not ASCII once and measure it once by each width model; `Term` measures what it prints once as well.
+- A border checks each of its glyphs once, however long its sides are, and `Window.fill` its cell once where it lays wide or scaled cells or draws in an ink.
 
 ## [0.6.1] - 2026-12-20
 

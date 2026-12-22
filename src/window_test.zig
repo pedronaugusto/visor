@@ -563,6 +563,48 @@ test "custom borders refuse malformed glyphs without changing the grid" {
     }
 }
 
+test "a border glyph wider than two columns is refused and leaves its cells as they were" {
+    // Measured by codepoint, a prepended mark is a column beside the two of
+    // the character it joins.
+    const glyph = "\u{d4e}\u{4e2d}";
+    var s = try made(8, 3);
+    defer s.deinit();
+    s.method = .wcwidth;
+    try expect.equal(@as(u16, 3), textmod.graphemeWidth(glyph, .wcwidth));
+    _ = s.window().child(.{ .border = .{ .where = .{ .top = true }, .glyphs = .{ .horizontal = glyph } } });
+    try testing.expect(!s.damage.any());
+}
+
+test "a border checks each of its glyphs once, however long its sides are" {
+    var small = try made(4, 3);
+    defer small.deinit();
+    var large = try made(120, 40);
+    defer large.deinit();
+    for ([_]*Screen{ &small, &large }) |s| {
+        const before = textmod.test_access.reads();
+        _ = s.window().child(.{ .border = .{ .where = .all, .glyphs = .rounded } });
+        // Six glyphs, each found once and measured once by each width model.
+        try expect.equal(textmod.test_access.Reads{ .steps = 6, .lookups = 12 }, textmod.test_access.since(before));
+    }
+}
+
+test "a fill checks its cell as often for many places as for one" {
+    var s = try made(40, 6);
+    defer s.deinit();
+    var d: Dimmer = .{};
+    const ink = d.ink();
+    const wide: Cell = .{ .text = .inlined("\u{4e2d}"), .shape = .{ .kind = .wide } };
+    for ([_]Window{ s.window(), s.window().inked(&ink) }) |win| {
+        var before = textmod.test_access.reads();
+        try win.fill(.{ .cols = 2, .rows = 1 }, wide);
+        const one = textmod.test_access.since(before);
+        before = textmod.test_access.reads();
+        try win.fill(.fromSize(win.size()), wide);
+        try expect.equal(one, textmod.test_access.since(before));
+        for (0..6) |row| for (0..20) |n| try testing.expectEqualStrings("\u{4e2d}", s.textAt(@intCast(n * 2), @intCast(row)));
+    }
+}
+
 test "window geometry stays with the screen that clipped it" {
     var s = try Screen.init(testing.allocator, .{ .cols = 4, .rows = 2 });
     defer s.deinit();

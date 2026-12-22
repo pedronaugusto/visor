@@ -326,10 +326,19 @@ pub fn WindowApi(comptime screen_module: type) type {
             /// One cell, in this window's coordinates, clipped by its whole extent.
             /// Stale or foreign handles return `InvalidHandle`; malformed cells return `InvalidCell`.
             pub fn writeOwnedCell(w: Window, col: u16, row: u16, c: Cell) Screen.CellError!void {
-                const checked = try w.own_screen.cell(c);
+                return w.placeChecked(col, row, try w.own_screen.cell(c));
+            }
+
+            /// `writeOwnedCell` for a cell the screen has already checked.
+            fn placeChecked(w: Window, col: u16, row: u16, checked: Cell) Screen.HandleError!void {
                 if (!w.fitsCell(col, row, checked)) return;
                 var drawn = checked;
-                if (w.own_ink != null) drawn.style = cellmod.canonical(w.styled(col, row, checked.width(), try w.own_screen.textOf(&checked), checked.style));
+                if (w.own_ink != null) {
+                    // The ink is the program's, and what it did for the cell
+                    // before may have replaced the pools this one names.
+                    if (checked.link != .none and w.own_screen.target(checked.link) == null) return error.InvalidHandle;
+                    drawn.style = cellmod.canonical(w.styled(col, row, checked.width(), try w.own_screen.textOf(&checked), checked.style));
+                }
                 screen_module.internal.placeCell(w.own_screen, w.own_rect.col + col, w.own_rect.row + row, drawn);
             }
 
@@ -378,7 +387,7 @@ pub fn WindowApi(comptime screen_module: type) type {
             /// the screen's method.
             fn writeCluster(w: Window, col: u16, row: u16, cluster: []const u8, span: u16, style: Style, link: Link) Screen.DrawError!void {
                 if (link != .none and w.own_screen.target(link) == null) return error.InvalidHandle;
-                const text = screen_module.internal.printableCluster(cluster, span, w.own_screen.method) orelse return;
+                const text = screen_module.internal.printableCluster(cluster, span, w.own_screen.measure) orelse return;
                 return w.writePrintable(col, row, text, style, link);
             }
 
@@ -425,7 +434,7 @@ pub fn WindowApi(comptime screen_module: type) type {
             /// scaled cell is laid one whole block after another, as `Screen.fill`.
             /// Stale or foreign handles return `InvalidHandle` before any cell changes.
             pub fn fill(w: Window, area: Rect, c: Cell) Screen.CellError!void {
-                _ = try w.own_screen.cell(c);
+                const checked = try w.own_screen.cell(c);
                 const inside = area.intersect(.fromSize(w.size()));
                 if (inside.isEmpty()) return;
                 if (w.own_ink != null or (!c.isTail() and c.shape.kind != .spacer_head and (c.width() > 1 or c.rows() > 1))) {
@@ -436,7 +445,7 @@ pub fn WindowApi(comptime screen_module: type) type {
                     var row = inside.row;
                     while (row < inside.bottom()) : (row +|= step.rows) {
                         var col = inside.col;
-                        while (col < inside.right()) : (col +|= step.cols) try bounded.writeOwnedCell(col - inside.col, @intCast(row - inside.row), c);
+                        while (col < inside.right()) : (col +|= step.cols) try bounded.placeChecked(col - inside.col, @intCast(row - inside.row), checked);
                     }
                     return;
                 }
@@ -656,45 +665,60 @@ pub fn WindowApi(comptime screen_module: type) type {
                 const last_row = w.own_rect.rows -| 1;
                 const glyphs = internal.borderGlyphs(border.glyphs, w.own_screen.measure);
 
-                if (b.top) w.fillLine(0, glyphs.horizontal, border.style);
-                if (b.bottom and last_row != 0) w.fillLine(last_row, glyphs.horizontal, border.style);
-                if (b.left) w.fillColumn(0, glyphs.vertical, border.style);
-                if (b.right and last_col != 0) w.fillColumn(last_col, glyphs.vertical, border.style);
+                const line = if (b.top or b.bottom) w.borderCell(glyphs.horizontal, border.style) else null;
+                const side = if (b.left or b.right) w.borderCell(glyphs.vertical, border.style) else null;
+                if (b.top) w.fillLine(0, line);
+                if (b.bottom and last_row != 0) w.fillLine(last_row, line);
+                if (b.left) w.fillColumn(0, side);
+                if (b.right and last_col != 0) w.fillColumn(last_col, side);
 
-                if (b.top and b.left) w.put(0, 0, glyphs.top_left, border.style);
-                if (b.top and b.right) w.put(last_col, 0, glyphs.top_right, border.style);
-                if (b.bottom and b.left) w.put(0, last_row, glyphs.bottom_left, border.style);
-                if (b.bottom and b.right) w.put(last_col, last_row, glyphs.bottom_right, border.style);
+                if (b.top and b.left) w.put(0, 0, w.borderCell(glyphs.top_left, border.style));
+                if (b.top and b.right) w.put(last_col, 0, w.borderCell(glyphs.top_right, border.style));
+                if (b.bottom and b.left) w.put(0, last_row, w.borderCell(glyphs.bottom_left, border.style));
+                if (b.bottom and b.right) w.put(last_col, last_row, w.borderCell(glyphs.bottom_right, border.style));
             }
 
-            /// A row of one glyph.
-            fn fillLine(w: Window, row: u16, glyph: []const u8, style: Style) void {
+            /// A row of one cell.
+            fn fillLine(w: Window, row: u16, c: ?Cell) void {
                 var col: u16 = 0;
-                while (col < w.own_rect.cols) : (col += 1) w.put(col, row, glyph, style);
+                while (col < w.own_rect.cols) : (col += 1) w.put(col, row, c);
             }
 
-            /// A column of one glyph.
-            fn fillColumn(w: Window, col: u16, glyph: []const u8, style: Style) void {
+            /// A column of one cell.
+            fn fillColumn(w: Window, col: u16, c: ?Cell) void {
                 var row: u16 = 0;
-                while (row < w.own_rect.rows) : (row += 1) w.put(col, row, glyph, style);
+                while (row < w.own_rect.rows) : (row += 1) w.put(col, row, c);
             }
 
-            /// One glyph, where a border's glyphs are short enough to live in a cell
-            /// and an allocation would be a surprise.
-            fn put(w: Window, col: u16, row: u16, glyph: []const u8, style: Style) void {
-                // A custom glyph that is not one cluster drawn in a column is refused:
-                // the cell stays as it was.
-                if (glyph.len > Cell.Text.max_inline) return;
-                const cluster = screen_module.internal.glyphColumns(w.own_screen, glyph);
-                if (cluster == 0) return;
-                w.writeOwnedCell(col, row, .{
-                    .text = .inlined(glyph),
+            /// The cell a border's glyph is drawn as, checked once for every
+            /// place it goes, or null for one that is refused: longer than a
+            /// cell holds, where an allocation would be a surprise, or not one
+            /// cluster drawn in a column or two.
+            fn borderCell(w: Window, glyph: []const u8, style: Style) ?Cell {
+                if (glyph.len > Cell.Text.max_inline) return null;
+                const span = screen_module.internal.glyphColumns(w.own_screen, glyph);
+                if (span == 0 or span > 2) return null;
+                return inlineCell(.{ .bytes = glyph, .cols = span, .measure = w.own_screen.measure }, style);
+            }
+
+            /// The cell of a cluster already checked that fits inside one,
+            /// one or two columns wide.
+            fn inlineCell(text: screen_module.internal.Printable, style: Style) Cell {
+                aegis.assert.invariant(text.cols == 1 or text.cols == 2, "a cell's cluster is one or two columns");
+                return .{
+                    .text = .inlined(text.bytes),
                     .style = cellmod.canonical(style),
                     .shape = .{
-                        .kind = if (cluster == 2) .wide else .narrow,
-                        .drift = textmod.drifts(glyph, cluster, w.own_screen.measure),
+                        .kind = if (text.cols == 2) .wide else .narrow,
+                        .drift = textmod.drifts(text.bytes, text.cols, text.measure),
                     },
-                }) catch aegis.assert.never("the glyph is one inline cluster of its width and the style canonical, so the cell names no handle and is valid");
+                };
+            }
+
+            /// A border's cell at a place; one that was refused leaves the
+            /// place as it was.
+            fn put(w: Window, col: u16, row: u16, c: ?Cell) void {
+                w.placeChecked(col, row, c orelse return) catch aegis.assert.never("a border's cell is inline and has no link, so it names no handle");
             }
         };
     };
