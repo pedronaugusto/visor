@@ -8,8 +8,45 @@ builds none. The layering stays at file level, enforced by gantry's layer
 check in `ci/layers.zig`: widgets look down at the base through
 `src/widgets/base.zig`, `src/visor.zig` names `widgets.zig` last, and no file
 of the base imports a widget. `src/dependencies.zig` is the single seam to
-morse, conduit, xenoglyph and aegis. The allocator belongs to each
-allocating owner; blocking operations receive the caller's `std.Io`.
+morse, conduit, xenoglyph, aegis, reactor and warp. The allocator belongs to
+each allocating owner; blocking operations receive the caller's `std.Io`.
+
+`visor.markdown` and `visor.pictures` are modules of their own because each
+brings a dependency, datapad and aperture. Both are lazy, and Zig fetches a lazy
+package for every build that asks for it, so `build` asks for neither. The
+functions `markdown` and `pictures` in `build.zig` do, on the first ask, and keep
+the module in the instance's own table, so one instance has one of each.
+`check-consumer` builds a program with only the eager packages present, and
+`check-markdown-consumer` and `check-pictures-consumer` hold the lazy ones
+outside the graph of a program on `visor` alone.
+
+## The terminal
+
+`Terminal` (`src/terminal.zig`) owns a `Tty`, an `Input`, a `Session` and the
+output, in one allocation. `open` returns a pointer because the parts point at
+each other: the input holds the `Tty`, the `Tty` holds the renderer whose modes a
+panic undoes, and the panic registrations hold the `Tty`. No function takes a
+`Terminal` by value.
+
+Arming the way back is internal to `src/tty.zig` and comes before the first byte
+of entering. Each step of `open` has its undo, in the reverse order; the mode and
+the screen are restored before the renderer they need is freed. An adopted file
+is the terminal's from the moment `open` succeeds, and stays the caller's
+otherwise.
+
+No `std.Io` is kept, and an `Io.File.Writer` would keep one, so output collects in
+an `Io.Writer.Allocating` and `flush` sends it. A `WriteFailed` from that memory is
+a failed allocation and is returned as `OutOfMemory`. `flush` removes exactly what
+the terminal accepted, so the renderer's record of what the terminal shows stays
+true across a failed write.
+
+`read` touches the input half alone and everything else the other. The one thing
+they share is the mouse's unit, an atomic in `Input`. The queue between two tasks,
+and what may wait on it, is the program's.
+
+The terminal keeps the modes the program asked for apart from the ones it has,
+and fits them again when the capabilities change or the terminal reports a size,
+since mouse reports in pixels need the cell's.
 
 ## Pool identities and bytes
 

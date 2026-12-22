@@ -8,6 +8,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `Terminal`, this program's terminal whole: `open` takes it, asks what it can do and fits the input modes to the answers; `begin`, `present` and `next` are a program's loop; `close` gives it back as it was found. Events that arrive while it is asked are kept and come first, in order. A program with a loop of its own calls `read` on a reading task and `handle` on the loop's.
+- `examples/queue.zig`, a reading task and another source of messages on one queue. `examples/live.zig` is written on `Terminal`.
+- `markdown(dep)` and `pictures(dep)` in `build.zig`, which make `visor.markdown` and `visor.pictures` on the first ask.
 - `Measure`, how text is measured: the `Method`, and how wide an ambiguous character is (`Ambiguous`, `.narrow` or `.wide`). `Measure.wcwidth`, `Measure.unicode` and `Measure.explicit` are the methods with ambiguous characters narrow.
 - `Caps.ambiguous`, how many columns the terminal gives an ambiguous character, `.narrow` by default. The probe leaves it alone, so a late answer about mode 2027 keeps the program's `.wide`.
 - `Caps.measure()`, the `Measure` a screen drawn for these capabilities holds.
@@ -31,7 +34,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Renderer.printAbove(w, lines, screen, layers)`: no `caps`.
 - `Renderer.setCaps` works before entering, where it writes nothing, and no longer returns `NotEntered`. When its write fails the capabilities stay as they were, and the same call again writes what is missing.
 - `Renderer.Entered.caps` is gone; use `Renderer.capabilities()`.
-- `Tty.enter(io, renderer, mode, modes)`: no `caps`.
 - `Renderer.Error` has `MeasureMismatch`: `draw` and `printAbove` refuse a screen measured otherwise than the renderer's capabilities, before writing anything.
 - `Input.next(io, timeout)` returns an optional: null when the timeout passes before an event is framed, and never null with `.none`. Write `(try input.next(io, .none)).?` for `try input.next(io)`.
 - `Input.nextWithin` is gone; use `next`.
@@ -40,6 +42,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Input.setMousePixels` and `Input.mousePixels` are gone; `Session.enter` and `Session.setModes` set the unit.
 - `dep.module("visor.markdown")` is `@import("visor").markdown(dep)` in `build.zig`. It is null while datapad is not fetched, which Zig then does, and configures again. A program that asks for neither module fetches neither datapad nor aperture.
 - `dep.module("visor.pictures")` is `@import("visor").pictures(dep)`, the same way.
+- `Tty.enter` is gone; use `Terminal.open`.
+- `Tty.leave` is gone; use `Terminal.leave` or `Terminal.close`.
+- `Tty.EnterError` is gone with `Tty.enter`.
+- `visor.morse` is morse 0.10.0, whose CHANGELOG lists its new names: the graphics names are in `morse.graphics` and the Windows console's in `morse.console`, and `cursorTo` and `cost.cursorTo` take a `Position`. Here `ImageIds.init` takes a `morse.graphics.QueryImageId`, `Layer.source` is a `morse.graphics.Rect`, `Transmit.format` a `morse.graphics.Format`, and `Layers.ack` takes a `morse.graphics.Response`.
 
 ### Fixed
 

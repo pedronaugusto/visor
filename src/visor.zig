@@ -18,8 +18,8 @@
 //! `xenoglyph`, whose Unicode tables are committed in its package.
 //!
 //! The drawing core reads no environment variable, starts no thread,
-//! installs no signal handler and keeps no clock. The optional terminal
-//! adapter installs SIGWINCH handling when asked through `Tty.watchResize`.
+//! installs no signal handler and keeps no clock. `Terminal`, which is
+//! optional, listens for SIGWINCH, as `Tty.watchResize` does when asked.
 //! `Caps` says what the terminal can do and the caller fills it in — from
 //! `Caps.Probe`, which asks the terminal, or from anywhere else it likes.
 //!
@@ -185,9 +185,9 @@ pub const fitEnd = text_mod.fitEnd;
 // Pictures.
 //=========================================================================
 
-/// The id of a picture: morse's `ImageId`.
+/// The id of a picture: `morse.graphics.ImageId`.
 pub const ImageId = layer_mod.ImageId;
-/// Which placement of a picture: morse's `PlacementId`.
+/// Which placement of a picture: `morse.graphics.PlacementId`.
 pub const PlacementId = layer_mod.PlacementId;
 /// Bytes the terminal was sent.
 pub const Image = layer_mod.Image;

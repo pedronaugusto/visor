@@ -52,11 +52,14 @@ its `conduit.tty` module is imported, which on Linux links no C library,
 segmentation and widths, whose Unicode 18 tables are source in its package, so
 nothing is generated at build time,
 [`aegis`](https://github.com/pedronaugusto/aegis) for distinct pool identities,
-byte addresses, table positions and checked byte counts, and
+byte addresses, table positions and checked byte counts,
+[`reactor`](https://github.com/pedronaugusto/reactor) for the wait on the
+terminal and a resize at once,
+[`warp`](https://github.com/pedronaugusto/warp) for deflating the pixels of pictures, and
 [`datapad`](https://github.com/pedronaugusto/datapad), for `visor.markdown`
-alone, a lazy dependency: fetched for a program that asks for that module, and
-for no other. [`aperture`](https://github.com/pedronaugusto/aperture) is the same
-for `visor.pictures`. All are pinned by release.
+alone, and [`aperture`](https://github.com/pedronaugusto/aperture), for
+`visor.pictures`. Those two are lazy: each is fetched for a program that asks
+for its module, and for no other. All are pinned by release.
 
 **Allocation.** One allocator, taken at `Screen.init` and `Renderer.init`.
 `draw` allocates nothing. With `commit = false`, `print` only measures and
@@ -87,7 +90,28 @@ patch release never breaks.
 
 ## Usage
 
-The block below is a region of [`examples/usage.zig`](examples/usage.zig),
+A full-screen program is its terminal and a loop:
+
+```zig
+const terminal = try visor.Terminal.open(gpa, io, .{});
+defer terminal.close(io);
+while (true) {
+    try paint((try terminal.begin()).window());
+    _ = try terminal.present(io);
+    const event = (try terminal.next(io, .none)).?;
+    if (quit(event)) return;
+}
+```
+
+`open` takes the screen and asks the terminal what it can do; `close` gives it
+back as it was found. `paint` draws in a `Window`, and `quit` is the program's.
+[`examples/live.zig`](examples/live.zig) is this program with one frame for all
+the events that have arrived, and `bay live` runs it.
+[`examples/queue.zig`](examples/queue.zig) is one with a loop of its own: a task
+reads the terminal onto a queue beside another source of messages
+(`bay queue`).
+
+The parts work alone too, with no terminal at all. The block below is a region of [`examples/usage.zig`](examples/usage.zig),
 which `bay examples` builds and runs. CI compares the two.
 
 <!-- BEGIN GENERATED zig build docs -- usage -->
@@ -190,7 +214,8 @@ try visor.morse.mouse(&w, .{ .motion = .press });
 ```
 <!-- END GENERATED -->
 
-Three more examples are built and run by the same command.
+The other examples are built and run by the same command, the two above through
+their `--check` path, which needs no terminal.
 [`examples/viewer.zig`](examples/viewer.zig) is a file viewer on the widgets —
 a sidebar, a scrollbar, a status line and a resize —
 [`examples/gallery.zig`](examples/gallery.zig) draws every widget once, and
@@ -357,6 +382,34 @@ that many rows of the terminal, at most all of them, from the next `resize`.
 only the fields it learned, so overrides such as `osc8` survive it. Input keeps
 its parser, buffers and unread bytes internal.
 
+**`Terminal` puts the parts in order.** `Terminal.open(gpa, io, options)` opens
+the controlling terminal, or takes `options.file`; makes it raw; watches for
+resizes; enters the screen with what the program knows already (`options.caps`);
+writes the probe's questions; and reads until they are answered, a second at
+most. Then it asks for the modes the terminal turned out to have. A failure at
+any step undoes the ones before it. An event that arrives meanwhile is kept, and
+`next` and `read` give those first, in order. An answer that comes later, through
+a slow connection or a multiplexer, is folded in whenever it comes, and the modes
+are fitted again. The probe's graphics question carries `Terminal.probe_id`, the
+largest image id, which a program never sends a picture under.
+
+`begin()` gives the screen at the terminal's last size, not cleared, and
+`present(io)` draws what changed and sends it. `next(io, timeout)` reads an event
+and folds it in. A program with a loop of its own splits that in two: `read` on
+a reading task, `handle` on the loop's, which says whether a frame is due. What
+an event borrows is good until the next read, so one that waits on a queue is
+copied with `morse.Event.copySize` and `copy`. The reading task is cancelled and
+awaited before `close`.
+
+Output collects in memory, so `begin`, `setModes` and `setCaps` take no
+`std.Io`, a frame is one write, and what the program puts in `writer()`, a title
+or the clipboard, goes out in order with it. `flush` takes off exactly what the
+terminal accepted: after a failed or cancelled write the rest goes out next
+time. Memory over 1 MiB is given back once it is sent. `leave` is `close`'s work
+on the terminal for a program that wants its error. `session()` lends the
+`Session` underneath, and every part is public for a program that needs another
+order.
+
 **A terminal is asked only for modes it has, and the mouse is read in the unit
 it was asked for.** `Session.enter(w, input, mode, modes)` and
 `Session.setModes(w, input, modes)` leave out keyboard flags a terminal without
@@ -372,8 +425,8 @@ own `morse.KeyParser` the unit: `parser.mouse_pixels = session.mousePixels()`.
 read's budget as a `std.Io.Duration`, or null when done; `now` is a
 `std.Io.Timestamp` and the spans are `std.Io.Duration`s. It owns no clock or read: an early
 key can be handled by the application while forwarded probe replies arrive.
-`examples/live.zig` shows the loop; run it with `bay live`. The examples
-step runs its `--check` path without a terminal.
+`Terminal.open` runs that loop, and is the one to use unless the program puts
+the parts together itself.
 
 **After a resize, nothing on the terminal is taken as known.** A terminal
 that changes size keeps what fitted, cuts it, moves its rows up with the
@@ -473,7 +526,7 @@ caller's grace period runs out, and a terminal that never answers is not waited
 for twice. A shared-memory trial needs its own answer; silence refuses that
 picture and releases its object.
 
-Image ids are morse's `ImageId` and `PlacementId` (`visor.ImageId`, built with `.fromRaw`), and sizes in pixels are its `Pixels`.
+Image ids are `ImageId` and `PlacementId` of `morse.graphics` (`visor.ImageId`, built with `.fromRaw`), and sizes in pixels are its `Pixels`.
 `Replacement` keeps a current picture while a new one is in flight. Share an
 `ImageIds` range between replacements, with the probe's graphics id excluded.
 Construct it through `init` and issue ids through `acquire`; bounds and the
@@ -632,15 +685,19 @@ switch back. The mouse is one motion and one encoding, as the terminal keeps
 it: `enter` puts it in exactly the state asked for, whatever was on before,
 `setModes` changes only the setting that differs, the old mode off before the
 new one on, and `leave` turns off that motion and that encoding. Focus
-reports are a mode of their own. A screen entered through `Tty.enter` is
-undone by `Tty.leave(io)` or `restore`; `restoreGlobal` and the panic handler
-restore every registered terminal from a buffer on the stack.
-`Tty` owns its descriptors, saved mode, renderer borrow and resize watcher.
-It keeps no `std.Io`: `close`, `enter`, `leave`, `writer` and `read` take the
-caller's, as `Input.next` does. Keep `Tty` at a stable address, and its
-entered renderer alive and at a stable address until restoration. Call
-terminal registration and restoration from one thread. A program that dies
-leaves the shell with its keyboard, its mouse and its cursor.
+reports are a mode of their own. A screen `Terminal.open` took is given back by
+`leave` or `close`, whatever failed; `restoreGlobal` and the panic handler,
+installed with `pub const panic = visor.Panic;`, give back every registered
+terminal from a buffer on the stack. The way back is in place before the first
+byte of entering is written, so a program that dies leaves the shell with its
+keyboard, its mouse and its cursor.
+
+`Tty` is the terminal's file, its saved mode and the resize watcher, for a
+program that enters the screen itself, with `Session.enter` and
+`Session.leave`: `restore` and `close` then put back the mode alone.
+It keeps no `std.Io`: `close`, `raw`, `size`, `writer` and `read` take the
+caller's, as `Input.next` does. Keep a `Tty` at a stable address from its first
+use, and make its calls from one thread.
 
 ### Input
 
@@ -709,9 +766,10 @@ its own.
 | The render pass | `Renderer` — `init`, `deinit`, `dimensions`, `capabilities`, `entered`, `resize`, `draw`, `printAbove`, `repaint`, `repaintRow`, `enter`, `setCaps`, `setModes`, `untrustCursor`, `leave`. `Renderer.Stats`, `Renderer.PrintError`, `Mode`, `Modes`. |
 | What the terminal can do | `Caps`, `Caps.measure`, `Caps.Pictures`, `Caps.pictures`, `Caps.termProgram`, `Caps.Probe` — `init`, `questions`, `capabilities`, `hasAnswered`, `lastAnswer`, `write`, `feed`, `complete`, `settled`. |
 | Pictures | `Image`, `Image.State`, `Image.state`, `Layer`, `Layer.Order`, `Layers` — `init`, `deinit`, `images`, `declarations`, `placements`, `hasFrameWork`, `answerPolicy`, `fallbackCount`, `configureSharedMemory`, `configureSize`, `storeSixel`, `storeIterm`, `inlineChanged`, `transmit`, `prepare`, `transmitPrepared`, `discardPrepared`, `ready`, `ack`, `deleteImage`, `deleteAll`, `retire`, `declare`, `undeclare`, `image`, `clear`, `repaint`, `count`, `emit`, `commitFrame` — `Transmit`, `Replacement` — `send`, `prepare`, `sendPrepared`, `Sent`, `settle`, `declare`, `canSend`, `current`, `pending`, `takeDirty`, `retire` — `ImageIds`. |
-| This program's terminal | `Tty` — `open`, `adopt`, `close`, `raw`, `restore`, `enter`, `leave`, `size`, `writer`, `read`, `inputFile`, `watchResize`, `unwatchResize`, `resized`, `resizeWake`, `drainResize`. `restoreGlobal`, `Panic`. `Input` — `init`, `next`, `Input.Options`. `Winsize` — `cellSize`, `locate`, `update`, `resized` — `Pixels`, `CellSize`, `MouseLocation`. `Session` — `init`, `deinit`, `screen`, `renderer`, `layers`, `windowSize`, `capabilities`, `probe`, `setCaps`, `enter`, `setModes`, `mousePixels`, `setRows`, `leave`, `handle`, `resize`, `draw` — `ProbeWait`. |
+| This program's terminal | `Terminal`: `open`, `close`, `leave`, `next`, `read`, `handle`, `begin`, `present`, `printAbove`, `setModes`, `setCaps`, `setRows`, `writer`, `flush`, `capabilities`, `windowSize`, `layers`, `session`, `probe_id`. `Terminal.Options`, `Terminal.Options.Probe`, `Terminal.WriteError`, `ReadError`, `OpenError`, `FrameError`, `PrintError`, `LeaveError`. |
+| Its parts | `Tty` — `open`, `adopt`, `close`, `raw`, `restore`, `size`, `writer`, `read`, `inputFile`, `watchResize`, `unwatchResize`, `resized`, `resizeWake`, `drainResize`. `restoreGlobal`, `Panic`. `Input` — `init`, `next`, `Input.Options`. `Winsize` — `cellSize`, `locate`, `update`, `resized` — `Pixels`, `CellSize`, `MouseLocation`. `Session` — `init`, `deinit`, `screen`, `renderer`, `layers`, `windowSize`, `capabilities`, `probe`, `setCaps`, `enter`, `setModes`, `mousePixels`, `setRows`, `leave`, `handle`, `resize`, `draw` — `ProbeWait`. |
 | Testing your own screens | `Term` — `init`, `deinit`, `setMeasure`, `feed`, `screen`, `position`, `savedCursor`, `graphics`, `resize`, `dump`, `dumpStyles`, `DumpStylesError`. `expectScreensEqual`, `dumpScreen` and `DumpOptions`, `dumpScreenStyles`, `firstDifference`. |
-| Everything under it | `visor.morse`, whole. |
+| Everything under it | `visor.morse` and `visor.reactor`, whole. |
 
 `Date.init(year, month, day)` checks Gregorian month and day invariants and
 returns `InvalidDate` for a date that does not exist. `year()`, `month()` and
@@ -740,7 +798,7 @@ legend: one through 62 styles, two through 3,844, and more for larger legends.
 
 | | |
 |---|---|
-| Encoding | `storeSixel` (an image quantized into a sixel's palette and registers), `storeIterm` (an image as a PNG file), both from an `aperture.View`. |
+| Encoding | `storeSixel` (an image quantized into a sixel's palette and registers), `storeIterm` (an image as a PNG file), both from an `aperture.View`. `aperture`, whole. |
 
 ### Canvas
 
@@ -896,7 +954,7 @@ structural marks. `examples/gallery.zig` includes a themed document.
 ## Scope
 
 - **No widgets in the base.** They are `visor.widgets`, in the same module, and no file of the base imports them.
-- **No event loop and no threads.** A base layer that owns the loop cannot be used by a program that already has one. `Input` is a read, not a loop: the program decides where it runs and what an event means.
+- **No event loop and no threads.** A base layer that owns the loop cannot be used by a program that already has one. `Terminal` does what it is called for, and its `next` and `read` are reads, not a loop: the program decides where they run, what waits on a queue and what an event means.
 - **No widget whose substance is handling keys, focus or a clock.** Those are three quarters event handling, and the program has the loop. `Keys` shows which keys work and handles none; `TextInput` says where the cursor lands, and `TextInput.Buffer` does the edit a key asks for (insert, delete by a motion, select, undo, redo, on whole clusters), but which key asks for which is the program's.
 - **No constraint solver.** Fixed, percent, floor, ceiling and share cover what a screen layer owes.
 - **No colour guessed from the environment.** Every colour is fitted to the profile the caller or the probe chose (`Caps.colorProfile`); one already in that form is written as given.
@@ -1018,6 +1076,11 @@ stacking changes and acknowledgements over the layers, with text drawn beside
 them, checking that a frame with nothing new writes nothing, that the text
 pass is whole before the first graphics command, and that a deletion happens
 only for a picture that left and names it alone.
+
+`Terminal` is tested over a pseudo-terminal: what the far end is sent, and the
+mode the near end is left in, when `open` fails at any allocation or its first
+write, when the program panics before its first frame, when a frame's write
+stops half way, and when answers come late or keys come early.
 
 Input and typed text are fuzzed as well: random streams, pushed through a
 pipe and read in pieces of every size, must come out of `Input` as the events

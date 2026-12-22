@@ -302,11 +302,12 @@ pub fn dev(b: *std.Build, tools: type) void {
             }),
         });
         const run_example = b.addRunArtifact(example);
-        if (std.mem.eql(u8, source, "examples/live.zig")) {
+        // These two are a terminal's; `--check` is what they do without one.
+        inline for (.{ "live", "queue" }) |name| if (std.mem.eql(u8, source, "examples/" ++ name ++ ".zig")) {
             run_example.addArg("--check");
-            const live_step = b.step("live", "Run the live example in a terminal");
-            live_step.dependOn(&b.addRunArtifact(example).step);
-        }
+            const in_terminal = b.step(name, "Run the " ++ name ++ " example in a terminal");
+            in_terminal.dependOn(&b.addRunArtifact(example).step);
+        };
         examples_step.dependOn(&run_example.step);
         check_step.dependOn(&example.step);
     }
@@ -478,4 +479,5 @@ const example_sources = [_][]const u8{
     "examples/gallery.zig",
     "examples/progress.zig",
     "examples/live.zig",
+    "examples/queue.zig",
 };
