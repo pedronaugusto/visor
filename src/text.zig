@@ -261,6 +261,7 @@ fn printable(byte: u8) bool {
 
 /// `joinsCell` without the shortcut: the break rules, codepoint by codepoint.
 fn joinsCellByRules(held: []const u8, next: []const u8) bool {
+    if (builtin.is_test and !@inComptime()) _ = test_access.joins.fetchAddWrapping(.fromRaw(1), .monotonic);
     var breaker: xenoglyph.grapheme.Breaker(.terminal) = .{};
     var it: Utf8 = .init(held);
     _ = breaker.next(it.next() orelse return false);
@@ -545,6 +546,12 @@ pub const test_access = if (builtin.is_test) struct {
     const Count = aegis.units.Count(struct {}, usize);
     var steps: aegis.Atomic(Count) = .init(.fromRaw(0));
     var lookups: aegis.Atomic(Count) = .init(.fromRaw(0));
+    var joins: aegis.Atomic(Count) = .init(.fromRaw(0));
+
+    /// Times two cells' texts were held against the break rules.
+    pub fn joined() usize {
+        return joins.load(.monotonic).raw();
+    }
 
     /// Clusters looked for by `Graphemes`, and clusters `graphemeWidth`
     /// measured from the tables, which printable ASCII never is.

@@ -1410,13 +1410,11 @@ pub const Renderer = struct {
             const text: []const u8 = if (cells[col].isTail()) " " else stored.textOf(s, &cells[col]);
             if (c.isScaled() or toldWidth(c, caps)) {
                 cost += sizedTextCost(c, text, caps);
-            } else if (r.marksApart(c, text) or joinsApart(fit, s, row, col, c, text, caps)) {
-                cost += apartCost(text);
-            } else if (joinsAcross(fit, s, row, col, c, text, caps)) |left| {
-                cost += r.writeApartCost(fit, state, s, row, left, col, c, text);
-            } else {
-                cost += text.len;
-            }
+            } else cost += switch (r.landing(fit, s, row, col, c, text, caps)) {
+                .plain => text.len,
+                .by_codepoint => apartCost(text),
+                .apart_from => |left| r.writeApartCost(fit, state, s, row, left, col, c, text),
+            };
             col += c.width();
             if (caps.rep and repeatable(c, text, caps)) {
                 const same = sameRunLen(fit, cells, col, to, visibleAs(fit, c, caps), caps);
@@ -1694,14 +1692,14 @@ pub const Renderer = struct {
             } else if (toldWidth(c, caps)) {
                 try morse.textSize(out, textSizeOf(c), text);
                 stats.told += 1;
-            } else if (r.marksApart(c, text) or joinsApart(fit, s, row, col, c, text, caps)) {
-                try morse.unicodeCore.set(out, false);
-                try out.writeAll(text);
-                try morse.unicodeCore.set(out, true);
-            } else if (joinsAcross(fit, s, row, col, c, text, caps)) |left| {
-                try r.writeApart(fit, out, s, row, left, col, c, text, stats);
-            } else {
-                try out.writeAll(text);
+            } else switch (r.landing(fit, s, row, col, c, text, caps)) {
+                .plain => try out.writeAll(text),
+                .by_codepoint => {
+                    try morse.unicodeCore.set(out, false);
+                    try out.writeAll(text);
+                    try morse.unicodeCore.set(out, true);
+                },
+                .apart_from => |left| try r.writeApart(fit, out, s, row, left, col, c, text, stats),
             }
             stats.cells += 1;
             col += c.width();
@@ -1719,7 +1717,7 @@ pub const Renderer = struct {
     }
 
     /// A cluster a terminal measuring clusters would join to the cell on
-    /// its left (`joinsAcross`), with the cursor at it: the left cell's
+    /// its left (`Landing.apart_from`), with the cursor at it: the left cell's
     /// columns written blank, so nothing is left there to join; the cluster;
     /// then the left cell again, written to the left of the cluster, which
     /// joins nothing to it; and the cursor put past the cluster. The left
@@ -1776,6 +1774,19 @@ pub const Renderer = struct {
         r.advanceCost(state, col, row);
         if (col + c.width() < r.dimensions().cols) cost += r.moveCost(state, col + c.width(), row) else state.cursor = null;
         return cost;
+    }
+
+    /// How the cluster at `col` goes out so that it lands in its own cell.
+    fn landing(r: *const Renderer, comptime fit: Profile, s: *Screen, row: u16, col: u16, c: Cell, text: []const u8, caps: Caps) Landing {
+        if (r.marksApart(c, text, caps)) return .by_codepoint;
+        const left = joinedTo(fit, s, row, col, c, text, caps) orelse return .plain;
+        if (apartFits(c, text)) return .by_codepoint;
+        // One that would join a blank as well: no order of writing keeps it
+        // apart.
+        if (textmod.joinsCell(" ", text)) return .plain;
+        const lc = visibleAs(fit, stored.row(s, row)[left], caps);
+        if (lc.isTail() or lc.isScaled()) return .plain;
+        return .{ .apart_from = left };
     }
 
     /// Whether a cluster goes out with mode 2027 off around it: a base and
@@ -2388,22 +2399,20 @@ fn joinedTo(comptime fit: Profile, s: *Screen, row: u16, col: u16, c: Cell, text
     return left;
 }
 
-/// Where the cell begins that a terminal measuring clusters would join the
-/// cluster at `col` to, when it would and mode 2027 off cannot keep them
-/// apart: a flag beside a lone indicator. Measured by codepoint, such a
-/// cluster takes more columns than its cell, so it is written where
-/// nothing is left of it to join, and the left cell after it
-/// (`Renderer.writeApart`). A left cell written with a scale joins nothing.
-fn joinsAcross(comptime fit: Profile, s: *Screen, row: u16, col: u16, c: Cell, text: []const u8, caps: Caps) ?u16 {
-    const left = joinedTo(fit, s, row, col, c, text, caps) orelse return null;
-    if (apartFits(c, text, caps)) return null;
-    // One that would join a blank as well: no order of writing keeps it
-    // apart.
-    if (textmod.joinsCell(" ", text)) return null;
-    const lc = visibleAs(fit, stored.row(s, row)[left], caps);
-    if (lc.isTail() or lc.isScaled()) return null;
-    return left;
-}
+/// How a cluster is written so that a terminal measuring clusters keeps it
+/// in a cell of its own.
+const Landing = union(enum) {
+    /// As it is.
+    plain,
+    /// With mode 2027 off around it (`Renderer.marksApart`, `joinsApart`).
+    by_codepoint,
+    /// Where nothing is left of it to join, and the cell on its left, which
+    /// begins at this column, after it (`Renderer.writeApart`): a flag beside
+    /// a lone indicator. Measured by codepoint, such a cluster takes more
+    /// columns than its cell, so mode 2027 off cannot keep the two apart. A
+    /// left cell written with a scale joins nothing.
+    apart_from: u16,
+};
 
 /// How many cells from `col` show exactly `same`, stopping at `to`.
 fn sameRunLen(comptime fit: Profile, cells: []const Cell, col: u16, to: u16, same: Cell, caps: Caps) u16 {
@@ -4595,6 +4604,17 @@ test "a cluster that would join the cell on its left, and is more than marks, re
         // and drawn again unchanged, nothing
         try f.expectBytes("");
     }
+}
+
+test "a cluster is held against the cell on its left once as it is written" {
+    var f: Fixture = try .init(testing.allocator, 80, 1);
+    defer f.deinit();
+    for (0..40) |i| try f.screen.write(@intCast(i * 2), 0, "\u{4e2d}", .{}, .none);
+    const before = textmod.test_access.joined();
+    _ = try f.draw();
+    // Every one but the first, which has nothing on its left.
+    try expect.equal(@as(usize, 39), textmod.test_access.joined() - before);
+    try expect.equal(@as(usize, 40), std.mem.count(u8, f.written(), "\u{4e2d}"));
 }
 
 test "changing caps keeps the screen, and re-entering repaints every row and picture" {
