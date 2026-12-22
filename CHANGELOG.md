@@ -11,6 +11,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Measure`, how text is measured: the `Method`, and how wide an ambiguous character is (`Ambiguous`, `.narrow` or `.wide`). `Measure.wcwidth`, `Measure.unicode` and `Measure.explicit` are the methods with ambiguous characters narrow.
 - `Caps.ambiguous`, how many columns the terminal gives an ambiguous character, `.narrow` by default. The probe leaves it alone, so a late answer about mode 2027 keeps the program's `.wide`.
 - `Caps.measure()`, the `Measure` a screen drawn for these capabilities holds.
+- `Input.Options.escape` is 20 ms unless the program says otherwise.
 
 ### Breaking
 
@@ -20,6 +21,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `disagrees(grapheme, ambiguous)` and `Parts.init(grapheme, ambiguous)` take how wide an ambiguous character is.
 - Widget calls that took a `Method` take a `Measure`: `Keys.width`, `Tabs.spanOf`, `Tabs.indexAt`, `Tabs.width`, `Edges.width`, `Paragraph.rowCount`, `Paragraph.Rows.init`, `TextInput.rows`, `TextInput.rowCount`, `TextInput.place`, `TextInput.at`, `TextInput.Buffer.moveRows`, `Markdown.rowCount` and `Markdown.Rows.init`. The row iterators' `method` field is `measure`.
 - `Renderer.Error` has `MeasureMismatch`: `draw` and `printAbove` refuse a screen measured otherwise than the capabilities it is drawn for, before writing anything.
+- `Input.next(io, timeout)` returns an optional: null when the timeout passes before an event is framed, and never null with `.none`. Write `(try input.next(io, .none)).?` for `try input.next(io)`.
+- `Input.nextWithin` is gone; use `next`.
+
+### Fixed
+
+- `Input.setMousePixels` can be called while another task is in `Input.next`: the unit is atomic, and the reports parsed after the call are read in it.
 
 ## [0.6.1] - 2026-12-20
 

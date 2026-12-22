@@ -16,9 +16,9 @@
 //! `std.Io`, so a program runs it wherever it likes — on its main loop, or
 //! as a task in an `Io.Group` feeding a queue — and stops it by cancelling
 //! that task: the wait is a cancellation point, so nothing has to be written
-//! to the terminal to wake it. `nextWithin` is the same read with the
-//! caller's deadline beside it, for a wait that ends on silence — a startup
-//! probe's quiet period — with nothing cancelled and nothing lost.
+//! to the terminal to wake it. Its timeout is for a wait that ends on
+//! silence, such as a startup probe's quiet period, with nothing cancelled
+//! and nothing lost.
 //!
 //! What this file will never hold: a thread, a queue, a timer of its own, or
 //! a decision about what an event means.
@@ -42,8 +42,12 @@ const is_windows = builtin.target.os.tag == .windows;
 pub const Input = struct {
     /// Private: the terminal read from.
     tty: *Tty,
-    /// Private: the parser, over the caller's buffer.
+    /// Private: the parser, over the caller's buffer. Only `next` touches it.
     parser: morse.KeyParser,
+    /// Private: whether SGR mouse reports are in pixels. Atomic, because the
+    /// task that changes the terminal's modes need not be the one that reads;
+    /// `next` copies it into the parser.
+    pixels: std.atomic.Value(bool) = .init(false),
     /// Private: where each read lands, the caller's.
     read_buffer: []u8,
     /// Private: what was read and not yet handed to the parser.
@@ -70,7 +74,7 @@ pub const Input = struct {
         /// rest of a sequence before it is the key it also is. A terminal
         /// asked for `KittyFlags.disambiguate_escape_codes` spells Escape as
         /// a sequence of its own, and then this is never waited out.
-        escape: Io.Duration,
+        escape: Io.Duration = .fromMilliseconds(20),
     };
 
     /// Anything reading can fail with, cancellation included.
@@ -96,39 +100,37 @@ pub const Input = struct {
         };
     }
 
-    /// Whether SGR mouse reports are parsed as pixels, copied from the parser.
+    /// Whether SGR mouse reports are read as pixels. Any task may ask.
     pub fn mousePixels(in: *const Input) bool {
-        return in.parser.mouse_pixels;
+        return in.pixels.load(.monotonic);
     }
 
     /// Match parsing to the encoding requested from the terminal.
     /// Set this alongside enter or setModes, including a partial mode change.
+    /// Any task may, while another is in `next`: the reports parsed after it
+    /// are read in the new unit.
     pub fn setMousePixels(in: *Input, pixels: bool) void {
-        in.parser.mouse_pixels = pixels;
-    }
-
-    /// The next event, waiting for one as long as it takes.
-    ///
-    /// Anything the event borrows — `text`, `unhandled`, the bytes a reply
-    /// carries — is valid until the next call. Whether SGR mouse reports
-    /// are in pixels is `mousePixels()`, which a program that asked
-    /// for them sets through `setMousePixels`. A resize, when `Tty.watchResize` is on, comes back as the
-    /// same `resize` event an in-band report is, with the size and the
-    /// pixels the operating system has now.
-    pub fn next(in: *Input, io: Io) Error!morse.Event {
-        return (try in.nextWithin(io, .none)).?;
+        in.pixels.store(pixels, .monotonic);
     }
 
     /// The next event, or null when `timeout` passes before one is framed.
+    /// With `.none` it waits as long as it takes and never returns null.
     ///
     /// What was read already is handed over first, even past the deadline,
     /// so a deadline that has gone by still empties what is buffered. A lone
     /// `ESC` whose own timeout ends first is the key it also is; one still
-    /// waiting at the caller's deadline stays held for the next call. What
-    /// the event borrows is valid until the next call, as with `next`.
-    pub fn nextWithin(in: *Input, io: Io, timeout: Io.Timeout) Error!?morse.Event {
+    /// waiting at the caller's deadline stays held for the next call.
+    ///
+    /// Anything the event borrows — `text`, `unhandled`, the bytes a reply
+    /// carries — is valid until the next call. Whether SGR mouse reports
+    /// are in pixels is `mousePixels()`, which a program that asked for them
+    /// sets through `setMousePixels`. A resize, when `Tty.watchResize` is on,
+    /// comes back as the same `resize` event an in-band report is, with the
+    /// size and the pixels the operating system has now.
+    pub fn next(in: *Input, io: Io, timeout: Io.Timeout) Error!?morse.Event {
         const until = timeout.toDeadline(io);
         while (true) {
+            in.parser.mouse_pixels = in.mousePixels();
             // What was read already comes first, including the repeats a
             // console sequence can stand for.
             var events = in.parser.feed(in.fresh);
@@ -366,8 +368,8 @@ test "input accepts a single byte of read storage" {
     });
     p.send("\x1b[A");
     p.hangUp();
-    try expect.equal(morse.Key.up, (try in.next(testing.io)).key.key);
-    try expect.failure(error.EndOfStream, in.next(testing.io));
+    try expect.equal(morse.Key.up, (try in.next(testing.io, .none)).?.key.key);
+    try expect.failure(error.EndOfStream, in.next(testing.io, .none));
 }
 
 test "keys, text and replies come through as the parser makes them" {
@@ -381,16 +383,16 @@ test "keys, text and replies come through as the parser makes them" {
     p.send("a\x1b[A\x1b_Gi=5;OK\x1b\\hello\x1b[I");
     p.hangUp();
 
-    const a = try in.next(testing.io);
+    const a = (try in.next(testing.io, .none)).?;
     try expect.equal(morse.Key{ .char = 'a' }, a.key.key);
-    try expect.equal(morse.Key.up, (try in.next(testing.io)).key.key);
+    try expect.equal(morse.Key.up, (try in.next(testing.io, .none)).?.key.key);
     // A reply is handed over read.
-    const reply = (try in.next(testing.io)).reply.graphics;
+    const reply = (try in.next(testing.io, .none)).?.reply.graphics;
     try expect.equal(5, reply.id.?.raw());
     try testing.expect(reply.ok());
-    try testing.expectEqualStrings("hello", (try in.next(testing.io)).text);
-    try testing.expect((try in.next(testing.io)) == .focus_in);
-    try expect.failure(error.EndOfStream, in.next(testing.io));
+    try testing.expectEqualStrings("hello", (try in.next(testing.io, .none)).?.text);
+    try testing.expect((try in.next(testing.io, .none)).? == .focus_in);
+    try expect.failure(error.EndOfStream, in.next(testing.io, .none));
 }
 
 test "a lone escape is the Escape key once the caller's timeout has passed" {
@@ -402,11 +404,11 @@ test "a lone escape is the Escape key once the caller's timeout has passed" {
     var in = try inputOver(&p.tty, &parser, &read, 10);
 
     p.send("\x1b");
-    const e = try in.next(testing.io);
+    const e = (try in.next(testing.io, .none)).?;
     try expect.equal(morse.Key.escape, e.key.key);
     // And `ESC [` is alt and a bracket, the other string that is both.
     p.send("\x1b[");
-    const b = try in.next(testing.io);
+    const b = (try in.next(testing.io, .none)).?;
     try expect.equal(morse.Key{ .char = '[' }, b.key.key);
     try testing.expect(b.key.mods.alt);
 }
@@ -428,7 +430,7 @@ test "an escape followed within the timeout is the start of a sequence" {
         }
     }.run, .{&p});
     defer later.join();
-    try expect.equal(morse.Key.up, (try in.next(testing.io)).key.key);
+    try expect.equal(morse.Key.up, (try in.next(testing.io, .none)).?.key.key);
 }
 
 test "the end of the stream settles what was pending, then says so" {
@@ -441,10 +443,10 @@ test "the end of the stream settles what was pending, then says so" {
 
     p.send("x\x1b");
     p.hangUp();
-    try expect.equal(morse.Key{ .char = 'x' }, (try in.next(testing.io)).key.key);
-    try expect.equal(morse.Key.escape, (try in.next(testing.io)).key.key);
-    try expect.failure(error.EndOfStream, in.next(testing.io));
-    try expect.failure(error.EndOfStream, in.next(testing.io));
+    try expect.equal(morse.Key{ .char = 'x' }, (try in.next(testing.io, .none)).?.key.key);
+    try expect.equal(morse.Key.escape, (try in.next(testing.io, .none)).?.key.key);
+    try expect.failure(error.EndOfStream, in.next(testing.io, .none));
+    try expect.failure(error.EndOfStream, in.next(testing.io, .none));
 }
 
 test "a read within a deadline hands over what came, and null once the deadline passes in silence" {
@@ -456,26 +458,26 @@ test "a read within a deadline hands over what came, and null once the deadline 
     var in = try inputOver(&p.tty, &parser, &read, 5_000);
 
     // Nothing typed: the deadline ends the wait, and nothing is lost.
-    try expect.equal(null, try in.nextWithin(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(30), .clock = .awake } }));
+    try expect.equal(null, try in.next(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(30), .clock = .awake } }));
 
     // What is typed is handed over, and what is buffered comes first even
     // with a deadline already gone by.
     p.send("a\x1b[B");
-    try expect.equal(morse.Key{ .char = 'a' }, (try in.nextWithin(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(1_000), .clock = .awake } })).?.key.key);
-    try expect.equal(morse.Key.down, (try in.nextWithin(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(-1), .clock = .awake } })).?.key.key);
+    try expect.equal(morse.Key{ .char = 'a' }, (try in.next(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(1_000), .clock = .awake } })).?.key.key);
+    try expect.equal(morse.Key.down, (try in.next(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(-1), .clock = .awake } })).?.key.key);
 
     // A lone escape with a long timeout of its own is still held at a
     // short deadline, and the rest of its sequence makes it the key it
     // starts on the next read.
     p.send("\x1b");
-    try expect.equal(null, try in.nextWithin(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(20), .clock = .awake } }));
+    try expect.equal(null, try in.next(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(20), .clock = .awake } }));
     p.send("[A");
-    try expect.equal(morse.Key.up, (try in.next(testing.io)).key.key);
+    try expect.equal(morse.Key.up, (try in.next(testing.io, .none)).?.key.key);
 
     // And one whose own timeout ends first is the Escape key.
     var quick = try inputOver(&p.tty, &parser, &read, 10);
     p.send("\x1b");
-    try expect.equal(morse.Key.escape, (try quick.nextWithin(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(2_000), .clock = .awake } })).?.key.key);
+    try expect.equal(morse.Key.escape, (try quick.next(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(2_000), .clock = .awake } })).?.key.key);
 }
 
 test "a resize wakes the wait and carries the size and pixels the system has now" {
@@ -491,7 +493,7 @@ test "a resize wakes the wait and carries the size and pixels the system has now
     var in = try inputOver(&t, &parser, &read, 25);
 
     try std.posix.raise(.WINCH);
-    const e = try in.next(testing.io);
+    const e = (try in.next(testing.io, .none)).?;
     try expect.equal(morse.Resize{ .rows = 30, .cols = 100, .ypixels = 600, .xpixels = 900 }, e.resize);
 
     // Several signals before the reader looks are one wake and one event,
@@ -499,7 +501,7 @@ test "a resize wakes the wait and carries the size and pixels the system has now
     try pair.resize(testing.io, .{ .rows = 20, .cols = 80, .x_pixel = 720, .y_pixel = 400 });
     try std.posix.raise(.WINCH);
     try std.posix.raise(.WINCH);
-    const again = try in.next(testing.io);
+    const again = (try in.next(testing.io, .none)).?;
     try expect.equal(@as(u32, 80), again.resize.cols);
     try expect.equal(@as(u32, 720), again.resize.xpixels);
     try testing.expect(!t.resized(testing.io));
@@ -563,16 +565,61 @@ test "cancelling the task that reads stops the wait, with nothing written to wak
     var read: [16]u8 = undefined;
     var in = try inputOver(&p.tty, &parser, &read, 25);
 
-    var task = try testing.io.concurrent(Input.next, .{ &in, testing.io });
+    var task = try testing.io.concurrent(Input.next, .{ &in, testing.io, .none });
     try std.Io.sleep(testing.io, .fromMilliseconds(20), .awake);
     try expect.failure(error.Canceled, task.cancel(testing.io));
 
     // The same with a lone escape held, where the wait has a timeout.
     p.send("\x1b");
     var slow = try inputOver(&p.tty, &parser, &read, 60_000);
-    var held = try testing.io.concurrent(Input.next, .{ &slow, testing.io });
+    var held = try testing.io.concurrent(Input.next, .{ &slow, testing.io, .none });
     try std.Io.sleep(testing.io, .fromMilliseconds(20), .awake);
     try expect.failure(error.Canceled, held.cancel(testing.io));
+}
+
+test "modes change while another task reads" {
+    if (is_windows) return error.SkipZigTest;
+    var p: Piped = try .init();
+    defer p.deinit();
+    var parser: [64]u8 = undefined;
+    var read: [16]u8 = undefined;
+    var in = try inputOver(&p.tty, &parser, &read, 5_000);
+
+    // One task reads the reports while this one changes the unit between
+    // them. The thread sanitizer is what fails this when the unit is shared
+    // as a plain bool.
+    const reports = 256;
+    var reader = try testing.io.concurrent(struct {
+        fn run(input: *Input) Input.Error!usize {
+            var seen: usize = 0;
+            while (seen < reports) : (seen += 1) {
+                const event = (try input.next(testing.io, .none)).?;
+                if (event != .mouse) break;
+            }
+            return seen;
+        }
+    }.run, .{&in});
+    for (0..reports) |i| {
+        in.setMousePixels(i % 2 == 0);
+        p.send("\x1b[<0;10;5M");
+    }
+    try expect.equal(@as(usize, reports), try reader.await(testing.io));
+
+    // What was set last is the unit the next report is read in.
+    for ([_]bool{ true, false }) |pixels| {
+        in.setMousePixels(pixels);
+        try expect.equal(pixels, in.mousePixels());
+        p.send("\x1b[<0;10;5M");
+        try expect.equal(pixels, (try in.next(testing.io, .none)).?.mouse.pixels);
+    }
+}
+
+test "a lone escape waits 20 ms unless the program says otherwise" {
+    var tty = Tty.adopt(.{ .handle = if (is_windows) std.os.windows.INVALID_HANDLE_VALUE else -1, .flags = .{ .nonblocking = false } });
+    var parser: [morse.KeyParser.min_buffer]u8 = undefined;
+    var read: [1]u8 = undefined;
+    const in: Input = try .init(&tty, .{ .parser_buffer = &parser, .read_buffer = &read });
+    try expect.equal(@as(i64, 20), in.escape.toMilliseconds());
 }
 
 //=========================================================================
@@ -683,11 +730,11 @@ fn pumpMatchesParser(gpa: std.mem.Allocator, src: *Source, tally: ?*Tally) !void
         var read: [32]u8 = undefined;
         var in = try inputOver(&p.tty, &parser, read[0..read_len], 1);
         while (true) {
-            const e = in.next(testing.io) catch |err| switch (err) {
+            const e = in.next(testing.io, .none) catch |err| switch (err) {
                 error.EndOfStream => break,
                 else => return err,
             };
-            try describe(&got_log, &got_text, e);
+            try describe(&got_log, &got_text, e.?);
         }
     }
     try describe(&want_log, &want_text, .paste_end);
@@ -741,7 +788,6 @@ test "the pump is compiled for every target, the Windows wait included" {
     // Every other test here is skipped on Windows before it reaches `next`,
     // so this is what makes the cross-compiled check analyse the wait there.
     _ = &Input.next;
-    _ = &Input.nextWithin;
 }
 
 test "a silent deadline ends the wait at the caller's deadline, not at a fresh timeout" {

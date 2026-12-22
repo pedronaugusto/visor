@@ -613,10 +613,10 @@ undone by `Tty.leave(io)` or `restore`; `restoreGlobal` and the panic handler
 restore every registered terminal from a buffer on the stack.
 `Tty` owns its descriptors, saved mode, renderer borrow and resize watcher.
 It keeps no `std.Io`: `close`, `enter`, `leave`, `writer` and `read` take the
-caller's, as `Input.next` and `nextWithin` do. Keep `Tty` at a stable address, and its entered renderer alive and at a stable
-address until restoration. Call terminal registration and restoration from
-one thread. A program that dies leaves the shell with its keyboard, its
-mouse and its cursor.
+caller's, as `Input.next` does. Keep `Tty` at a stable address, and its
+entered renderer alive and at a stable address until restoration. Call
+terminal registration and restoration from one thread. A program that dies
+leaves the shell with its keyboard, its mouse and its cursor.
 
 ### Input
 
@@ -626,14 +626,16 @@ are: a key, the mouse, and an answer to a question read as a typed `reply` —
 a colour, a size, a mode, a graphics acknowledgement — which `Palette`,
 `Winsize`, `Caps.Probe` and `Layers.ack` take as they come, so nothing is
 parsed twice, nothing is dropped on the way and there is no second event
-type. The lone `ESC` is settled on the caller's timeout, on Windows too; a
-resize wakes the wait through a pipe the signal handler writes to and comes
-back as the same `resize` event an in-band report is, with pixels. It starts
-no thread and keeps no clock: it blocks on the caller's `std.Io`, and
-cancelling the task it runs in is what stops it. `Input.nextWithin` is the
-same read with the caller's deadline beside it, null when the deadline passes
-in silence, which is how a probe's quiet period is waited out without a
-second task or a cancelled read.
+type. The lone `ESC` is settled on `Input.Options.escape`, 20 ms unless the
+program says otherwise, on Windows too; a resize wakes the wait through a pipe
+the signal handler writes to and comes back as the same `resize` event an
+in-band report is, with pixels. It starts no thread and keeps no clock: it
+blocks on the caller's `std.Io`, and cancelling the task it runs in is what
+stops it. `next(io, timeout)` is null
+when the timeout passes in silence, which is how a probe's quiet period is
+waited out without a second task or a cancelled read; with `.none` it waits as
+long as it takes and is never null. `setMousePixels` may be called from
+another task while one is in `next`.
 
 `Input.init` borrows both buffers and refuses an empty read buffer with
 `error.EmptyReadBuffer`; use `try` when constructing it. The parser buffer
@@ -682,7 +684,7 @@ its own.
 | The render pass | `Renderer` — `init`, `deinit`, `dimensions`, `entered`, `resize`, `draw`, `printAbove`, `repaint`, `repaintRow`, `enter`, `setCaps`, `setModes`, `untrustCursor`, `leave`. `Renderer.Stats`, `Renderer.PrintError`, `Mode`, `Modes`. |
 | What the terminal can do | `Caps`, `Caps.measure`, `Caps.Pictures`, `Caps.pictures`, `Caps.termProgram`, `Caps.Probe` — `init`, `questions`, `capabilities`, `hasAnswered`, `lastAnswer`, `write`, `feed`, `complete`, `settled`. |
 | Pictures | `Image`, `Image.State`, `Image.state`, `Layer`, `Layer.Order`, `Layers` — `init`, `deinit`, `images`, `declarations`, `placements`, `hasFrameWork`, `answerPolicy`, `fallbackCount`, `configureSharedMemory`, `configureSize`, `storeSixel`, `storeIterm`, `inlineChanged`, `transmit`, `prepare`, `transmitPrepared`, `discardPrepared`, `ready`, `ack`, `deleteImage`, `deleteAll`, `retire`, `declare`, `undeclare`, `image`, `clear`, `repaint`, `count`, `emit`, `commitFrame` — `Transmit`, `Replacement` — `send`, `prepare`, `sendPrepared`, `Sent`, `settle`, `declare`, `canSend`, `current`, `pending`, `takeDirty`, `retire` — `ImageIds`. |
-| This program's terminal | `Tty` — `open`, `adopt`, `close`, `raw`, `restore`, `enter`, `leave`, `size`, `writer`, `read`, `inputFile`, `watchResize`, `unwatchResize`, `resized`, `resizeWake`, `drainResize`. `restoreGlobal`, `Panic`. `Input` — `init`, `next`, `nextWithin`, `mousePixels`, `setMousePixels`, `Input.Options`. `Winsize` — `cellSize`, `locate`, `update`, `resized` — `Pixels`, `CellSize`, `MouseLocation`. `Session`, `ProbeWait`. |
+| This program's terminal | `Tty` — `open`, `adopt`, `close`, `raw`, `restore`, `enter`, `leave`, `size`, `writer`, `read`, `inputFile`, `watchResize`, `unwatchResize`, `resized`, `resizeWake`, `drainResize`. `restoreGlobal`, `Panic`. `Input` — `init`, `next`, `mousePixels`, `setMousePixels`, `Input.Options`. `Winsize` — `cellSize`, `locate`, `update`, `resized` — `Pixels`, `CellSize`, `MouseLocation`. `Session`, `ProbeWait`. |
 | Testing your own screens | `Term` — `init`, `deinit`, `setMeasure`, `feed`, `screen`, `position`, `savedCursor`, `graphics`, `resize`, `dump`, `dumpStyles`, `DumpStylesError`. `expectScreensEqual`, `dumpScreen` and `DumpOptions`, `dumpScreenStyles`, `firstDifference`. |
 | Everything under it | `visor.morse`, whole. |
 

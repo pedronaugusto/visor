@@ -1111,10 +1111,10 @@ const InputEvents = struct {
         f.events = 0;
         f.kinds = @splat(0);
         while (true) {
-            const e = in.next(c.io) catch |err| switch (err) {
+            const e = (in.next(c.io, .none) catch |err| switch (err) {
                 error.EndOfStream => break,
                 else => std.debug.panic("{s}", .{@errorName(err)}),
-            };
+            }).?;
             f.events += 1;
             f.kinds[@backingInt(std.meta.activeTag(e)) % f.kinds.len] += 1;
         }

@@ -35,14 +35,13 @@ fn run(io: std.Io, tty: *visor.Tty, session: *visor.Session) !void {
     var input = try visor.Input.init(tty, .{
         .parser_buffer = &parser_buffer,
         .read_buffer = &read_buffer,
-        .escape = .fromMilliseconds(20),
     });
     try session.probe().write(w);
     try w.flush();
     const wait = visor.ProbeWait.init(now(io), .fromMilliseconds(500), .fromMilliseconds(50));
     var count: usize = 0;
     while (wait.remaining(session.probe(), now(io))) |budget| {
-        const event = (try input.nextWithin(io, .{ .duration = .{
+        const event = (try input.next(io, .{ .duration = .{
             .raw = budget,
             .clock = .awake,
         } })) orelse continue;
@@ -61,12 +60,12 @@ fn run(io: std.Io, tty: *visor.Tty, session: *visor.Session) !void {
         try paint(session, count);
         _ = try session.draw(w);
         try w.flush();
-        var event = try input.next(io);
+        var event = (try input.next(io, .none)).?;
         while (true) {
             if (quit(event)) return;
             if (event == .key or event == .text) count += 1;
             _ = try session.handle(w, event, now(io));
-            event = (try input.nextWithin(io, .{ .duration = .{
+            event = (try input.next(io, .{ .duration = .{
                 .raw = .fromMilliseconds(0),
                 .clock = .awake,
             } })) orelse break;
