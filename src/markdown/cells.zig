@@ -11,7 +11,7 @@ pub const Lines = struct {
     at: ?usize = 0,
 
     /// The next line of `text` wrapped at `cols`, as a range of the whole
-    /// text, or null after the last. The text, the columns and the method
+    /// text, or null after the last. The text, the columns and the measure
     /// are the same at every call.
     pub fn next(l: *Lines, text: []const u8, cols: u16, measure: visor.Measure) ?visor.Row {
         if (cols == 0) return null;
@@ -61,7 +61,7 @@ test "the lines of a cell taken in turn are the rows its text wraps into" {
         "one\ntwo\n\nthree \n four",
         "\n",
     };
-    for (texts) |text| for ([_]visor.Method{ .wcwidth, .unicode }) |method| for (1..20) |cols| {
+    for (texts) |text| for ([_]visor.Measure{ .wcwidth, .unicode }) |measure| for (1..20) |cols| {
         var rows: visor.widgets.Paragraph.Rows = .init(text, @intCast(cols), .word, measure);
         var lines: Lines = .{};
         var n: usize = 0;

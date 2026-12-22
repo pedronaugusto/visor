@@ -120,6 +120,15 @@ pub const TextInput = struct {
             r.own_at = r.own_text.len;
             return .{ .from = start, .to = r.own_text.len };
         }
+
+        /// Whether a cursor at `c`, in no row before the last one handed
+        /// out, is in that one. A row owns its bytes up to where the next
+        /// one starts: its newline, when it ends on one, and nothing when it
+        /// ends on a soft break, whose place is the next row's start. The
+        /// last row owns the text's end.
+        fn holds(r: *const Rows, c: usize) bool {
+            return r.done or c < r.own_at;
+        }
     };
 
     /// The rows of `text` at `cols` cells, measured by `measure`.
@@ -142,17 +151,9 @@ pub const TextInput = struct {
         const c = @min(cursor, text.len);
         var it = rows(text, cols, measure);
         var row: usize = 0;
-        var current = it.next().?;
         while (true) : (row += 1) {
-            // A row owns its bytes up to where the next one starts: its
-            // newline, when it ends on one, and nothing when it ends on a
-            // soft break, whose place is the next row's start.
-            const following = it.next();
-            const owned_end = if (following) |f| f.from else text.len + 1;
-            if (c < owned_end) {
-                return .{ .row = row, .col = visor.width(text[current.from..@min(c, current.to)], measure) };
-            }
-            current = following.?;
+            const r = it.next().?;
+            if (it.holds(c)) return .{ .row = row, .col = visor.width(text[r.from..@min(c, r.to)], measure) };
         }
     }
 
@@ -273,16 +274,40 @@ pub const TextInput = struct {
         const measure = win.screen().measure;
         const cols = win.cols();
         const height: usize = win.rows();
-        const total = rowCount(t.text, cols, measure);
-        const cursor = place(t.text, cols, measure, t.cursor);
+
+        // The rows are read once: how many there are, where the cursor is
+        // among them, and where two of them start, the first the view showed
+        // and the cursor's.
+        const c = @min(t.cursor, t.text.len);
+        var it = rows(t.text, cols, measure);
+        var total: usize = 0;
+        var placed: ?Place = null;
+        var shown: Start = .{};
+        var cursors: Start = .{};
+        while (it.next()) |r| : (total += 1) {
+            if (total == state.first) shown = .{ .row = total, .from = r.from };
+            if (placed == null and it.holds(c)) {
+                placed = .{ .row = total, .col = visor.width(t.text[r.from..@min(c, r.to)], measure) };
+                cursors = .{ .row = total, .from = r.from };
+            }
+        }
+        const cursor = placed.?;
 
         if (cursor.row < state.first) state.first = cursor.row;
         if (cursor.row >= state.first + height) state.first = cursor.row + 1 - height;
         // Text that shrank does not leave the view scrolled past its end.
         state.first = @min(state.first, total -| height);
 
-        var it = rows(t.text, cols, measure);
-        var n: usize = 0;
+        // Drawing begins from the nearest row at or above the view's first
+        // whose start is known: that row itself, unless the view had to
+        // follow the cursor down or the text shrank.
+        var start: Start = .{};
+        for ([_]Start{ shown, cursors }) |known| {
+            if (known.row <= state.first and known.row > start.row) start = known;
+        }
+        it = rows(t.text, cols, measure);
+        it.own_at = start.from;
+        var n = start.row;
         while (it.next()) |r| : (n += 1) {
             if (n < state.first) continue;
             const y = n - state.first;
@@ -301,6 +326,9 @@ pub const TextInput = struct {
             win.showCursor(@intCast(@min(cursor.col, cols -| 1)), @intCast(cursor.row - state.first));
         }
     }
+
+    /// A row, and where in the text it starts.
+    const Start = struct { row: usize = 0, from: usize = 0 };
 
     /// Text being edited, owned: the cursor, a selection, and the edits to
     /// undo and redo. Every operation is one a program maps a key to; none
@@ -463,8 +491,8 @@ pub const TextInput = struct {
             const t = b.own_text.items;
             const here = place(t, cols, measure, b.own_cursor);
             const goal = b.goal orelse here.col;
-            const last = rowCount(t, cols, measure) - 1;
-            const row: usize = if (by < 0) here.row -| @abs(by) else @min(here.row +| @abs(by), last);
+            // A row past the last is the last to `at`.
+            const row = if (by < 0) here.row -| @abs(by) else here.row +| @abs(by);
             b.land(at(t, cols, measure, row, goal), extend);
             b.goal = goal;
         }
@@ -740,6 +768,7 @@ pub const TextInput = struct {
 const testing = std.testing;
 const expect = @import("shakedown").expect;
 const Harness = @import("../testing/widget_harness.zig").Harness;
+const text_access = @import("../testing/widget_harness.zig").text_access;
 const Spread = @import("spread").Spread;
 const shakedown = @import("shakedown");
 const aegis = @import("../dependencies.zig").aegis;
@@ -993,13 +1022,66 @@ fn layoutHolds(gpa: std.mem.Allocator, src: *Source, tally: ?*Tally) !void {
     // inside it.
     var h: Harness = try .init(gpa, cols, 3);
     defer h.deinit();
-    var state: TextInput.State = .{ .first = gen.int(src, u8) };
+    const was: usize = gen.int(src, u8);
+    var state: TextInput.State = .{ .first = was };
     const cursor = gen.intRange(src, usize, 0, (t.len + 1) - 1);
     try (TextInput{ .text = t, .cursor = cursor }).draw(h.window(), &state);
     try testing.expect(h.screen.cursor.visible);
     try testing.expect(h.screen.cursor.row < 3);
     try testing.expect(h.screen.cursor.col < cols);
     _ = try h.frame();
+
+    // The view is moved from where it was only as far as the cursor's place
+    // and the number of rows ask, and shows the rows from there.
+    const at = TextInput.place(t, cols, .unicode, cursor);
+    const nearest = std.math.clamp(was, at.row -| 2, at.row);
+    const first = @min(nearest, TextInput.rowCount(t, cols, .unicode) -| 3);
+    try expect.equal(first, state.first);
+    try expect.equal(at.row - first, h.screen.cursor.row);
+    var want: visor.Screen = try .init(gpa, .{ .cols = cols, .rows = 3 });
+    defer want.deinit();
+    want.method = .unicode;
+    var all = TextInput.rows(t, cols, .unicode);
+    var n: usize = 0;
+    while (all.next()) |r| : (n += 1) {
+        if (n < first or n >= first + 3) continue;
+        _ = try want.window().printSegment(.{ .text = t[r.from..r.to] }, .{ .row = @intCast(n - first), .wrap = .none });
+    }
+    for (0..3) |y| for (0..cols) |x| {
+        try testing.expectEqualStrings(want.textAt(@intCast(x), @intCast(y)), h.screen.textAt(@intCast(x), @intCast(y)));
+    };
+}
+
+test "a frame reads the text once and the rows it shows, and a move down a row only as far as that row" {
+    var frames: [2]usize = undefined;
+    var passes: [2]usize = undefined;
+    var moves: [2]usize = undefined;
+    inline for (.{ 100, 400 }, 0..) |lines, i| {
+        const text = shakedown.corpus.repeat("word word\n", lines);
+        var h: Harness = try .init(testing.allocator, 12, 5);
+        defer h.deinit();
+        const input: TextInput = .{ .text = text, .cursor = text.len };
+        var state: TextInput.State = .{};
+        try input.draw(h.window(), &state);
+        try expect.equal(@as(usize, lines + 1 - 5), state.first);
+
+        var before = text_access.reads();
+        try input.draw(h.window(), &state);
+        frames[i] = text_access.since(before).steps;
+        before = text_access.reads();
+        try expect.equal(@as(usize, lines + 1), TextInput.rowCount(text, 12, .unicode));
+        passes[i] = text_access.since(before).steps;
+
+        var b: Edited = try .initText(testing.allocator, text);
+        defer b.deinit();
+        b.moveTo(0, false);
+        before = text_access.reads();
+        b.moveRows(1, 12, .unicode, false);
+        moves[i] = text_access.since(before).steps;
+        try expect.equal(@as(usize, 10), b.cursor());
+    }
+    try expect.equal(passes[1] - passes[0], frames[1] - frames[0]);
+    try expect.equal(moves[0], moves[1]);
 }
 
 test "the layout covers every byte and every cluster has a place that leads back to it" {
