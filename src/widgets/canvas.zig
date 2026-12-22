@@ -9,7 +9,9 @@ const visor = @import("base.zig");
 const raster_mod = @import("canvas/raster.zig");
 const sextants = @import("sextants.zig");
 
-/// What a canvas draws its marks with.
+/// What a canvas draws its marks with. Where ambiguous characters are wide a
+/// block would take two columns: the marks made of blocks are drawn as the
+/// braille dots over the same part of the cell, and a dot as `*`.
 pub const Marker = enum {
     /// Eight marks a cell, two across and four down. The sharpest, and the
     /// one that needs a font with braille in it.
@@ -52,6 +54,13 @@ const braille_bits = [4][2]u8{
     .{ 0x04, 0x20 },
     .{ 0x40, 0x80 },
 };
+
+/// The dots over the top half of a cell, the bottom half, and all of it.
+const upper_dots = 0x1b;
+const lower_dots = 0xe4;
+const all_dots = 0xff;
+
+const bullet = "\u{2022}";
 
 /// The first braille cell, the one with no dots in it.
 const braille_base: u21 = 0x2800;
@@ -279,36 +288,47 @@ pub const Painter = struct {
         const row: u16 = @intCast(gy / down);
         if (col >= p.win.cols() or row >= p.win.rows()) return;
 
+        const measure = p.win.screen().measure;
+        const blocks = visor.drawsBlocks(measure);
         switch (p.canvas.marker) {
-            .braille => {
-                const bit = braille_bits[gy % down][gx % across];
-                var bytes: [4]u8 = undefined;
-                const now = existing(p.win, col, row);
-                const cp = soleCodepoint(now) orelse braille_base;
-                const had: u8 = if (cp >= braille_base and cp <= braille_base + 0xff)
-                    @intCast(cp - braille_base)
-                else
-                    0;
-                const n = std.unicode.utf8Encode(braille_base + (had | bit), &bytes) catch aegis.assert.never("braille_base plus a byte is U+2800 to U+28FF, every one a scalar value");
-                try p.win.write(col, row, bytes[0..n], style, .none);
-            },
+            .braille => try p.light(col, row, braille_bits[gy % down][gx % across], style),
             .sextant => {
+                if (!blocks) return p.light(col, row, braille_bits[gy % down][gx % across], style);
                 const bit: u6 = @as(u6, 1) << @intCast((gy % down) * 2 + gx % across);
                 const had = sextants.maskOf(existing(p.win, col, row)) orelse 0;
                 try p.win.write(col, row, sextants.sextant(had | bit), style, .none);
             },
             .half_block => {
+                const wants_top = gy % down == 0;
+                if (!blocks) return p.light(col, row, if (wants_top) upper_dots else lower_dots, style);
                 const now = existing(p.win, col, row);
                 const top = std.mem.eql(u8, now, "\u{2580}") or std.mem.eql(u8, now, "\u{2588}");
                 const bottom = std.mem.eql(u8, now, "\u{2584}") or std.mem.eql(u8, now, "\u{2588}");
-                const wants_top = gy % down == 0;
                 const glyph = glyphFor(top or wants_top, bottom or !wants_top);
                 try p.win.write(col, row, glyph, style, .none);
             },
-            .block => try p.win.write(col, row, "\u{2588}", style, .none),
-            .dot => try p.win.write(col, row, "\u{2022}", style, .none),
-            .bar => try p.win.write(col, row, "\u{2584}", style, .none),
+            .block => if (blocks)
+                try p.win.write(col, row, "\u{2588}", style, .none)
+            else
+                try p.light(col, row, all_dots, style),
+            .dot => try p.win.write(col, row, visor.fallback(bullet, &.{bullet}, "*", measure), style, .none),
+            .bar => if (blocks)
+                try p.win.write(col, row, "\u{2584}", style, .none)
+            else
+                try p.light(col, row, lower_dots, style),
         }
+    }
+
+    /// Lights braille dots in a cell, beside the ones already lit there.
+    fn light(p: Painter, col: u16, row: u16, dots: u8, style: visor.Style) visor.DrawError!void {
+        var bytes: [4]u8 = undefined;
+        const cp = soleCodepoint(existing(p.win, col, row)) orelse braille_base;
+        const had: u8 = if (cp >= braille_base and cp <= braille_base + 0xff)
+            @intCast(cp - braille_base)
+        else
+            0;
+        const n = std.unicode.utf8Encode(braille_base + (had | dots), &bytes) catch aegis.assert.never("braille_base plus a byte is U+2800 to U+28FF, every one a scalar value");
+        try p.win.write(col, row, bytes[0..n], style, .none);
     }
 
     /// The half-block glyph for a cell with those halves lit.

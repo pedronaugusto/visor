@@ -4,6 +4,9 @@
 //! of the largest is still visible. A bar chart with no labels and a width of
 //! one is a sparkline with a scale; the difference is that this one names
 //! what each bar is.
+//!
+//! Where ambiguous characters are wide a block would take two columns, and a
+//! cell is `#`, or `.` when less than half of it is full.
 
 const std = @import("std");
 const aegis = @import("../dependencies.zig").aegis;
@@ -80,6 +83,7 @@ pub const BarChart = struct {
         const label_row: ?u16 = if (labelled and win.rows() > 1) win.rows() - 1 else null;
         const rows = if (label_row) |r| r else win.rows();
         if (rows == 0) return;
+        const measure = win.screen().measure;
 
         var col: u16 = 0;
         for (c.bars) |b| {
@@ -92,7 +96,7 @@ pub const BarChart = struct {
                 while (row > 0) : (row -= 1) {
                     const here = @min(left, 8);
                     if (here == 0) break;
-                    try win.write(col + thick, row - 1, heights[here - 1], b.style, .none);
+                    try win.write(col + thick, row - 1, visor.eighth(&heights, here, measure), b.style, .none);
                     left -= here;
                 }
             }
@@ -110,6 +114,7 @@ pub const BarChart = struct {
         if (label_width != 0) label_width += 1;
         const cols = win.cols() -| label_width;
         if (cols == 0) return;
+        const measure = win.screen().measure;
 
         var row: u16 = 0;
         for (c.bars) |b| {
@@ -121,10 +126,10 @@ pub const BarChart = struct {
             while (thick < c.bar_width and row + thick < win.rows()) : (thick += 1) {
                 var col: u16 = 0;
                 while (col < whole) : (col += 1) {
-                    try win.write(label_width + col, row + thick, widths[7], b.style, .none);
+                    try win.write(label_width + col, row + thick, visor.eighth(&widths, 8, measure), b.style, .none);
                 }
                 if (part != 0 and whole < cols) {
-                    try win.write(label_width + whole, row + thick, widths[part - 1], b.style, .none);
+                    try win.write(label_width + whole, row + thick, visor.eighth(&widths, part, measure), b.style, .none);
                 }
             }
             if (label_width != 0) {

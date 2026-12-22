@@ -53,7 +53,21 @@ const table: [64][]const u8 = blk: {
     break :blk t;
 };
 
-/// A picture drawn in sextants.
+/// The braille cell for a pattern of lit sextants: a dot for each, the
+/// lowest pair of dots empty. It takes one column on every terminal, where
+/// the three patterns with older glyphs take two if ambiguous characters are
+/// wide.
+fn braille(mask: u6) [3]u8 {
+    const lit: u8 = mask;
+    // The dots count down the left column and then down the right.
+    const dots = (lit & 0x01) | (lit & 0x04) >> 1 | (lit & 0x10) >> 2 |
+        (lit & 0x02) << 2 | (lit & 0x08) << 1 | (lit & 0x20);
+    // U+2800 with its low six bits set.
+    return .{ 0xe2, 0xa0, 0x80 | dots };
+}
+
+/// A picture drawn in sextants, or in braille where ambiguous characters are
+/// wide.
 pub const Sextants = struct {
     /// The pixels, RGBA, row by row, four bytes each.
     pixels: []const u8,
@@ -75,6 +89,7 @@ pub const Sextants = struct {
         if (s.width == 0 or s.height == 0) return;
         // Prove that every pixel fits before multiplying dimensions or offsets.
         if (s.width > s.pixels.len / 4 / s.height) return;
+        const blocks = visor.drawsBlocks(win.screen().measure);
         var row: u16 = 0;
         while (row < win.rows()) : (row += 1) {
             var col: u16 = 0;
@@ -104,7 +119,8 @@ pub const Sextants = struct {
                 if (mask == 0) continue;
                 var style = s.style;
                 style.fg = .rgb(best[0], best[1], best[2]);
-                try win.write(col, row, sextant(mask), style, .none);
+                const dots = braille(mask);
+                try win.write(col, row, if (blocks) sextant(mask) else &dots, style, .none);
             }
         }
     }
@@ -123,6 +139,13 @@ test "the three patterns with older glyphs, and the order of the rest" {
     try testing.expectEqualStrings("\u{1FB3B}", sextant(62));
     for (0..64) |m| try expect.equal(@as(?u6, @intCast(m)), maskOf(sextant(@intCast(m))));
     try expect.equal(@as(?u6, null), maskOf("x"));
+}
+
+test "a pattern in braille has a dot where each sextant is lit" {
+    for ([_]u21{ 0x2801, 0x2808, 0x2802, 0x2810, 0x2804, 0x2820 }, 0..) |cp, bit| {
+        const bytes = braille(@as(u6, 1) << @intCast(bit));
+        try expect.equal(cp, try std.unicode.utf8Decode(&bytes));
+    }
 }
 
 test "a cell is the pattern of its lit pixels, in the brightest of their colours" {

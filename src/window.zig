@@ -28,6 +28,27 @@ pub fn WindowApi(comptime screen_module: type) type {
     return struct {
         const Screen = screen_module.Screen;
 
+        // Cooperation inside the package; this namespace is not exported by visor.
+        pub const internal = struct {
+            /// The glyphs a frame is drawn with on a screen measured by
+            /// `measure`: `given`, a named set's own replaced where they do
+            /// not measure one column.
+            pub fn borderGlyphs(given: Window.Border.Glyphs, measure: textmod.Measure) Window.Border.Glyphs {
+                if (measure.ambiguous == .narrow) return given;
+                const sets = [_]Window.Border.Glyphs{ .single, .rounded, .double, .heavy };
+                var drawn = given;
+                inline for (
+                    .{ "horizontal", "vertical", "top_left", "top_right", "bottom_left", "bottom_right" },
+                    .{ "-", "|", "+", "+", "+", "+" },
+                ) |name, ascii| {
+                    var defaults: [sets.len][]const u8 = undefined;
+                    for (sets, &defaults) |set, *default| default.* = @field(set, name);
+                    @field(drawn, name) = textmod.fallback(@field(given, name), &defaults, ascii, measure);
+                }
+                return drawn;
+            }
+        };
+
         /// A rectangle of cells.
         pub const Rect = geom.Rect;
         /// A place on the grid.
@@ -196,6 +217,10 @@ pub fn WindowApi(comptime screen_module: type) type {
                 };
 
                 /// The six glyphs a box is made of: two lines and four corners.
+                /// Where the screen measures ambiguous characters wide, the
+                /// lines and corners of the sets named here take two columns
+                /// and `-`, `|` and `+` are drawn for them; any other glyph
+                /// is drawn as given.
                 /// Inline printable clusters; invalid or oversized glyphs are skipped.
                 pub const Glyphs = struct {
                     /// The horizontal line, used above and below.
@@ -611,7 +636,7 @@ pub fn WindowApi(comptime screen_module: type) type {
                 const b = border.where;
                 const last_col = w.own_rect.cols -| 1;
                 const last_row = w.own_rect.rows -| 1;
-                const glyphs = border.glyphs;
+                const glyphs = internal.borderGlyphs(border.glyphs, w.own_screen.measure);
 
                 if (b.top) w.fillLine(0, glyphs.horizontal, border.style);
                 if (b.bottom and last_row != 0) w.fillLine(last_row, glyphs.horizontal, border.style);

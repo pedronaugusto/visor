@@ -17,7 +17,9 @@ pub const Rule = struct {
     /// Which way it runs.
     direction: Direction = .horizontal,
     /// The glyph it is made of. Null takes `solid` across and `vertical`
-    /// down.
+    /// down. Where ambiguous characters are wide, the lines named here that
+    /// would take two columns are drawn as `-` across and `|` down; any other
+    /// glyph is drawn as given.
     glyph: ?[]const u8 = null,
     /// The style it draws in.
     style: Style = .{},
@@ -40,15 +42,16 @@ pub const Rule = struct {
     /// column, the whole length of the window.
     pub fn draw(r: Rule, win: visor.Window) visor.DrawError!void {
         if (win.rect().isEmpty()) return;
+        const measure = win.screen().measure;
         switch (r.direction) {
             .horizontal => {
-                const glyph = r.glyph orelse solid;
-                const step = @max(visor.graphemeWidth(glyph, win.screen().measure), 1);
+                const glyph = visor.fallback(r.glyph orelse solid, &.{ solid, dashed, heavy, double }, "-", measure);
+                const step = @max(visor.graphemeWidth(glyph, measure), 1);
                 var col: u16 = 0;
                 while (@as(u32, col) + step <= win.cols()) : (col +|= step +| r.gap) try win.write(col, 0, glyph, r.style, .none);
             },
             .vertical => {
-                const glyph = r.glyph orelse vertical;
+                const glyph = visor.fallback(r.glyph orelse vertical, &.{vertical}, "|", measure);
                 var row: u16 = 0;
                 while (row < win.rows()) : (row +|= 1 +| r.gap) try win.write(0, row, glyph, r.style, .none);
             },

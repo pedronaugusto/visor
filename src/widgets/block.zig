@@ -78,10 +78,11 @@ pub const Block = struct {
         if (win.cols() >= 2 and win.rows() >= 2) {
             const right = win.cols() - 1;
             const bottom = win.rows() - 1;
-            if (b.corners.top_left) try win.write(0, 0, b.glyphs.top_left, b.border_style, .none);
-            if (b.corners.top_right) try win.write(right, 0, b.glyphs.top_right, b.border_style, .none);
-            if (b.corners.bottom_left) try win.write(0, bottom, b.glyphs.bottom_left, b.border_style, .none);
-            if (b.corners.bottom_right) try win.write(right, bottom, b.glyphs.bottom_right, b.border_style, .none);
+            const glyphs = visor.borderGlyphs(b.glyphs, win.screen().measure);
+            if (b.corners.top_left) try win.write(0, 0, glyphs.top_left, b.border_style, .none);
+            if (b.corners.top_right) try win.write(right, 0, glyphs.top_right, b.border_style, .none);
+            if (b.corners.bottom_left) try win.write(0, bottom, glyphs.bottom_left, b.border_style, .none);
+            if (b.corners.bottom_right) try win.write(right, bottom, glyphs.bottom_right, b.border_style, .none);
         }
 
         if (b.title) |t| try b.drawTitle(win, 0, t);

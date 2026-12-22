@@ -12,14 +12,19 @@ const layout = @import("layout.zig");
 const Direction = layout.Direction;
 const Style = visor.Style;
 
+const default_track = "\u{2502}";
+const default_thumb = "\u{2588}";
+
 /// Where a viewport is in something longer.
 pub const Scrollbar = struct {
     /// Which way the bar runs.
     direction: Direction = .vertical,
-    /// The glyph the track is drawn with.
-    track: []const u8 = "\u{2502}",
-    /// The glyph the thumb is drawn with.
-    thumb: []const u8 = "\u{2588}",
+    /// The glyph the track is drawn with. The default is `|` where ambiguous
+    /// characters are wide.
+    track: []const u8 = default_track,
+    /// The glyph the thumb is drawn with. The default is `#` where ambiguous
+    /// characters are wide.
+    thumb: []const u8 = default_thumb,
     /// A glyph at the near end, or null for none.
     begin: ?[]const u8 = null,
     /// A glyph at the far end, or null for none.
@@ -80,6 +85,9 @@ pub const Scrollbar = struct {
         }
         if (room == 0) return;
 
+        const measure = win.screen().measure;
+        const track_glyph = visor.fallback(b.track, &.{default_track}, "|", measure);
+        const thumb_glyph = visor.fallback(b.thumb, &.{default_thumb}, "#", measure);
         const thumb = state.thumbIn(room);
         var i: u16 = 0;
         while (i < room) : (i += 1) {
@@ -87,7 +95,7 @@ pub const Scrollbar = struct {
             try b.put(
                 win,
                 from + i,
-                if (on) b.thumb else b.track,
+                if (on) thumb_glyph else track_glyph,
                 if (on) b.thumb_style else b.style,
             );
         }

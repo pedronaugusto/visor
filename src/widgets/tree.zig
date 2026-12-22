@@ -27,6 +27,9 @@ const List = list_mod.List;
 const Item = list_mod.Item;
 const Style = visor.Style;
 
+const default_open = "▾ ";
+const default_closed = "▸ ";
+
 /// Nodes under nodes, with a selection.
 pub const Tree = struct {
     /// The nodes, in the order they are read: each followed by its
@@ -81,7 +84,9 @@ pub const Tree = struct {
     };
 
     /// The lines drawn in the columns before a node, one piece a level.
-    /// Every piece should be the same width; that width is the indent.
+    /// Every piece should be the same width; that width is the indent. Where
+    /// ambiguous characters are wide, `lines` and `rounded` are drawn as
+    /// `ascii`; any other piece is drawn as given.
     pub const Guides = struct {
         /// Before a node with a sibling after it.
         branch: []const u8,
@@ -100,12 +105,14 @@ pub const Tree = struct {
         pub const ascii: Guides = .{ .branch = "|- ", .last = "`- ", .through = "|  ", .blank = "   " };
     };
 
-    /// What says whether a node is open. Each should be the same width.
+    /// What says whether a node is open. Each should be the same width. A
+    /// default that is wider where ambiguous characters are wide is drawn as
+    /// `v` or `>`.
     pub const Symbols = struct {
         /// Before an open node.
-        open: []const u8 = "▾ ",
+        open: []const u8 = default_open,
         /// Before a closed node.
-        closed: []const u8 = "▸ ",
+        closed: []const u8 = default_closed,
         /// Before a node with no children.
         leaf: []const u8 = "  ",
     };
@@ -326,6 +333,7 @@ pub const Tree = struct {
         if (win.rect().isEmpty()) return;
         const shown = t.visible(win.rows(), state);
         var at = shown.first orelse return;
+        const drawn = t.withFallbacks(win.screen().measure);
         var row: usize = 0;
         var batch: [chunk]usize = undefined;
         while (row < shown.count) {
@@ -353,13 +361,32 @@ pub const Tree = struct {
             while (k > 0) {
                 k -= 1;
                 const node = batch[k];
-                try t.drawRow(win, @intCast(row + k), node, state.selected == node, &after);
+                try drawn.drawRow(win, @intCast(row + k), node, state.selected == node, &after);
                 var level = t.nodes[node].depth;
                 while (level < guide_levels) : (level += 1) after[level] = t.nodes[node].depth;
             }
             row += n;
             if (row < shown.count) at = t.nextShown(batch[n - 1]).?;
         }
+    }
+
+    /// The tree with the pieces it is drawn from on a screen measured by
+    /// `measure`.
+    fn withFallbacks(t: Tree, measure: visor.Measure) Tree {
+        if (measure.ambiguous == .narrow) return t;
+        var out = t;
+        const a: Guides = .lines;
+        const b: Guides = .rounded;
+        const ascii: Guides = .ascii;
+        if (t.guides) |g| out.guides = .{
+            .branch = visor.fallback(g.branch, &.{ a.branch, b.branch }, ascii.branch, measure),
+            .last = visor.fallback(g.last, &.{ a.last, b.last }, ascii.last, measure),
+            .through = visor.fallback(g.through, &.{ a.through, b.through }, ascii.through, measure),
+            .blank = g.blank,
+        };
+        out.symbols.open = visor.fallback(t.symbols.open, &.{default_open}, "v ", measure);
+        out.symbols.closed = visor.fallback(t.symbols.closed, &.{default_closed}, "> ", measure);
+        return out;
     }
 
     fn drawRow(t: Tree, win: visor.Window, y: u16, node: usize, chosen: bool, after: *const [guide_levels]u16) visor.DrawError!void {

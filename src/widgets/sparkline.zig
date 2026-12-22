@@ -4,6 +4,9 @@
 //! a series anyway. Taller windows are drawn as a column of blocks, so the
 //! same widget is a sparkline at one row and a bar chart of one-column bars
 //! at ten.
+//!
+//! Where ambiguous characters are wide a block would take two columns, and a
+//! cell is `#`, or `.` when less than half of it is full.
 
 const std = @import("std");
 const visor = @import("base.zig");
@@ -57,6 +60,7 @@ pub const Sparkline = struct {
         if (win.rect().isEmpty() or s.data.len == 0) return;
         const cols = win.cols();
         const rows = win.rows();
+        const measure = win.screen().measure;
 
         // A series longer than the window keeps its newest points.
         const shown = s.data[s.data.len -| cols..];
@@ -84,7 +88,7 @@ pub const Sparkline = struct {
             while (row > 0) : (row -= 1) {
                 const here = @min(left, 8);
                 if (here == 0) break;
-                try win.write(col, row - 1, eighths[here - 1], s.style, .none);
+                try win.write(col, row - 1, visor.eighth(&eighths, here, measure), s.style, .none);
                 left -= here;
             }
         }

@@ -1,5 +1,5 @@
 //! What the widgets draw on: the base's names, taken from the files that
-//! own them.
+//! own them, and which glyph a widget's default is drawn as.
 //!
 //! A widget reaches the grid, the window and the text measures through
 //! here as `visor.Window`, `visor.Rect`, and so on, the same spelling a
@@ -43,6 +43,24 @@ pub const width = text.width;
 pub const graphemeWidth = text.graphemeWidth;
 pub const wrap = text.wrap;
 pub const fit = text.fit;
+
+/// Which glyph is drawn for a widget's default, `text.fallback`: the default
+/// where it fits its place, and ASCII where ambiguous characters are wide.
+pub const fallback = text.fallback;
+/// The same for the six glyphs of a frame.
+pub const borderGlyphs = screen.window_api.internal.borderGlyphs;
+
+/// The block for `n` eighths of a cell, one to eight, out of `blocks`: where
+/// a block takes two columns, `.` under half a cell and `#` from there.
+pub fn eighth(blocks: *const [8][]const u8, n: usize, measure: Measure) []const u8 {
+    return fallback(blocks[n - 1], blocks, if (n < 4) "." else "#", measure);
+}
+
+/// Whether a block takes one column. Where it does not, what is made of
+/// blocks is drawn in braille, which is one column on every terminal.
+pub fn drawsBlocks(measure: Measure) bool {
+    return measure.ambiguous == .narrow;
+}
 
 pub const Layer = layer.Layer;
 pub const ImageId = layer.ImageId;

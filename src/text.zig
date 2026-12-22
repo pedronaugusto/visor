@@ -328,6 +328,21 @@ pub fn width(str: []const u8, measure: Measure) u16 {
     return @intCast(@min(widthWide(str, measure), std.math.maxInt(u16)));
 }
 
+/// What is drawn for `glyph` in a place whose default glyphs are `defaults`.
+///
+/// Lines, blocks, bullets and arrows are ambiguous characters, two columns on
+/// a terminal set to draw those wide. A default that is wider than its place
+/// there is replaced by `ascii`, printable ASCII exactly as wide as the
+/// place. Any other glyph is one the caller chose, and is drawn as given.
+pub fn fallback(glyph: []const u8, defaults: []const []const u8, ascii: []const u8, measure: Measure) []const u8 {
+    if (measure.ambiguous == .narrow) return glyph;
+    for (defaults) |default| {
+        if (!std.mem.eql(u8, glyph, default)) continue;
+        return if (width(glyph, measure) == ascii.len) glyph else ascii;
+    }
+    return glyph;
+}
+
 fn printableAscii(str: []const u8) bool {
     for (str) |b| if (b < 0x20 or b >= 0x7f) return false;
     return true;
@@ -879,4 +894,14 @@ test "the parts and the drift of an ambiguous cluster follow its width" {
     try testing.expect(!disagrees("\u{2194}\u{fe0f}", .wide));
     try testing.expect(combinesOnly("\u{2502}\u{301}"));
     try testing.expect(!combinesOnly("\u{2502}\u{200d}\u{2502}"));
+}
+
+test "a default glyph wider than its place is ASCII, and any other is drawn as given" {
+    const defaults = [_][]const u8{ "\u{2502}", "\u{254c}" };
+    const wide: Measure = .{ .ambiguous = .wide };
+    try testing.expectEqualStrings("\u{2502}", fallback("\u{2502}", &defaults, "|", .wcwidth));
+    try testing.expectEqualStrings("|", fallback("\u{2502}", &defaults, "|", wide));
+    // A dashed line is narrow on every terminal.
+    try testing.expectEqualStrings("\u{254c}", fallback("\u{254c}", &defaults, "|", wide));
+    try testing.expectEqualStrings("\u{2551}", fallback("\u{2551}", &defaults, "|", wide));
 }

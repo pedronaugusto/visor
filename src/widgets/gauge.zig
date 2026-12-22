@@ -3,7 +3,9 @@
 //! Both draw the part of a cell a fraction lands inside rather than rounding
 //! it away, so a gauge at one per cent of a twenty-column window shows
 //! something. The eighths are glyphs in the bar's own style, not a
-//! background, so a gauge reads the same on a terminal with no colour.
+//! background, so a gauge reads the same on a terminal with no colour. Where
+//! ambiguous characters are wide, blocks are `#`, and `.` for a part under
+//! half a cell.
 
 const std = @import("std");
 const corpus = @import("shakedown").corpus;
@@ -46,15 +48,16 @@ pub const Gauge = struct {
         const whole: u16 = @intCast(@min(total / 8, cols));
         const part: u16 = if (g.partial_cells) @intCast(total % 8) else 0;
 
+        const measure = win.screen().measure;
         try win.fill(.fromSize(win.size()), .blank(g.style));
         var row: u16 = 0;
         while (row < win.rows()) : (row += 1) {
             var col: u16 = 0;
             while (col < whole) : (col += 1) {
-                try win.write(col, row, eighths[7], g.filled_style, .none);
+                try win.write(col, row, visor.eighth(&eighths, 8, measure), g.filled_style, .none);
             }
             if (part != 0 and whole < cols) {
-                try win.write(whole, row, eighths[part - 1], g.filled_style, .none);
+                try win.write(whole, row, visor.eighth(&eighths, part, measure), g.filled_style, .none);
             }
         }
 
@@ -72,16 +75,21 @@ pub const Gauge = struct {
     }
 };
 
+const default_filled = "\u{2501}";
+const default_unfilled = "\u{2500}";
+
 /// A proportion, as a line one row tall.
 pub const LineGauge = struct {
     /// How full, from zero to one. Clamped.
     ratio: f64,
     /// Text drawn to the left of the line. Null for none.
     label: ?[]const u8 = null,
-    /// The glyph the full part is drawn with.
-    filled: []const u8 = "\u{2501}",
-    /// The glyph the empty part is drawn with.
-    unfilled: []const u8 = "\u{2500}",
+    /// The glyph the full part is drawn with. The default is `#` where
+    /// ambiguous characters are wide.
+    filled: []const u8 = default_filled,
+    /// The glyph the empty part is drawn with. The default is `-` where
+    /// ambiguous characters are wide.
+    unfilled: []const u8 = default_unfilled,
     /// The style the full part draws in.
     filled_style: Style = .{},
     /// The style the empty part draws in.
@@ -103,9 +111,12 @@ pub const LineGauge = struct {
         const room = win.cols() -| col;
         const clamped = @min(@max(g.ratio, 0), 1);
         const full: u16 = @intFromFloat(@round(clamped * @as(f64, @floatFromInt(room))));
+        const measure = win.screen().measure;
+        const filled = visor.fallback(g.filled, &.{default_filled}, "#", measure);
+        const unfilled = visor.fallback(g.unfilled, &.{default_unfilled}, "-", measure);
         var i: u16 = 0;
         while (i < room) : (i += 1) {
-            const glyph = if (i < full) g.filled else g.unfilled;
+            const glyph = if (i < full) filled else unfilled;
             const style = if (i < full) g.filled_style else g.unfilled_style;
             try win.write(col + i, 0, glyph, style, .none);
         }

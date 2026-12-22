@@ -3,7 +3,8 @@
 //! A chart is a canvas with a gutter round it: the plot is drawn in the
 //! caller's own numbers through `Canvas`, and this places the axes, the
 //! labels and the legend around it. The axes are drawn whether or not there
-//! are labels, because an unlabelled plot with no axes is a smudge.
+//! are labels, because an unlabelled plot with no axes is a smudge. They are
+//! `|`, `+` and `-` where ambiguous characters are wide.
 //!
 //! The labels are the caller's strings, not a formatter's: a chart of
 //! seconds and a chart of bytes want different words and neither wants this
@@ -59,6 +60,10 @@ pub const Dataset = struct {
     };
 };
 
+const axis_up = "\u{2502}";
+const axis_corner = "\u{2514}";
+const axis_along = "\u{2500}";
+
 /// Datasets on axes.
 pub const Chart = struct {
     /// The datasets, drawn in order, so the last is on top.
@@ -89,14 +94,18 @@ pub const Chart = struct {
             .rows = axis_row,
         });
 
+        const measure = win.screen().measure;
+        const up = visor.fallback(axis_up, &.{axis_up}, "|", measure);
+        const corner = visor.fallback(axis_corner, &.{axis_corner}, "+", measure);
+        const along = visor.fallback(axis_along, &.{axis_along}, "-", measure);
         var row: u16 = 0;
         while (row < axis_row) : (row += 1) {
-            try win.write(axis_col, row, "\u{2502}", c.y.style, .none);
+            try win.write(axis_col, row, up, c.y.style, .none);
         }
-        try win.write(axis_col, axis_row, "\u{2514}", c.x.style, .none);
+        try win.write(axis_col, axis_row, corner, c.x.style, .none);
         var col: u16 = axis_col + 1;
         while (col < win.cols()) : (col += 1) {
-            try win.write(col, axis_row, "\u{2500}", c.x.style, .none);
+            try win.write(col, axis_row, along, c.x.style, .none);
         }
 
         try c.drawYLabels(win, gutter, axis_row);

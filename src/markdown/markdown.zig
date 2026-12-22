@@ -58,8 +58,10 @@ pub const Markdown = struct {
     /// Draw visible rows. Links are interned in the destination Screen,
     /// once a span; a target with a control in it or longer than a link
     /// holds (65535 bytes) remains text. No parser or layout allocations occur.
+    /// The lines are `|`, `-` and `+` where ambiguous characters are wide.
     pub fn draw(m: Markdown, win: visor.Window) visor.DrawError!void {
         if (win.rect().isEmpty()) return;
+        const lines: Lines = .init(win.screen().measure);
         var rows = Rows.init(m.document, win.cols(), win.screen().measure);
         var skipped: usize = 0;
         while (skipped < m.scroll) : (skipped += 1) _ = rows.next() orelse return;
@@ -68,7 +70,7 @@ pub const Markdown = struct {
             const row = rows.next() orelse return;
             const block = row.block;
             var bar: u32 = 0;
-            while (bar < block.depth and bar * 2 < win.cols()) : (bar += 1) try win.write(@intCast(bar * 2), y, "│", m.theme.quote, .none);
+            while (bar < block.depth and bar * 2 < win.cols()) : (bar += 1) try win.write(@intCast(bar * 2), y, lines.vertical, m.theme.quote, .none);
             const prefix: u16 = @intCast(@min(@as(u32, block.depth) * 2 + block.indent, win.cols()));
             const style = switch (block.kind) {
                 .code => m.theme.code,
@@ -78,11 +80,11 @@ pub const Markdown = struct {
             };
             if (block.kind == .rule) {
                 var x = prefix;
-                while (x < win.cols()) : (x += 1) try win.write(x, y, "─", style, .none);
+                while (x < win.cols()) : (x += 1) try win.write(x, y, lines.horizontal, style, .none);
                 continue;
             }
             if (row.table) |line| {
-                try m.drawTableLine(win, y, prefix, row, line, rows.columns());
+                try m.drawTableLine(win, y, prefix, row, line, rows.columns(), lines);
                 continue;
             }
             if (row.first and block.marker.len > 0) _ = try win.printSegment(.{ .text = block.marker, .style = m.theme.list }, .{ .col = prefix, .row = y, .wrap = .none });
@@ -100,7 +102,7 @@ pub const Markdown = struct {
 
     /// One row of a table: its cells' lines side by side, or the rule under
     /// the header.
-    fn drawTableLine(m: Markdown, win: visor.Window, y: u16, prefix: u16, row: VisualRow, line: VisualTableLine, widths: []const u16) visor.DrawError!void {
+    fn drawTableLine(m: Markdown, win: visor.Window, y: u16, prefix: u16, row: VisualRow, line: VisualTableLine, widths: []const u16, lines: Lines) visor.DrawError!void {
         const table = row.block.table.?;
         const doc = m.document;
         var x: u32 = prefix;
@@ -110,12 +112,12 @@ pub const Markdown = struct {
             if (line.rule) {
                 const run = @as(u32, w) + @intFromBool(!last);
                 var k: u32 = 0;
-                while (k < run and x + k < win.cols()) : (k += 1) try win.write(@intCast(x + k), y, "─", m.theme.table_border, .none);
+                while (k < run and x + k < win.cols()) : (k += 1) try win.write(@intCast(x + k), y, lines.horizontal, m.theme.table_border, .none);
                 x += run;
-                if (!last and x < win.cols()) try win.write(@intCast(x), y, "┼", m.theme.table_border, .none);
+                if (!last and x < win.cols()) try win.write(@intCast(x), y, lines.cross, m.theme.table_border, .none);
                 x += 1;
                 if (!last) {
-                    if (x < win.cols()) try win.write(@intCast(x), y, "─", m.theme.table_border, .none);
+                    if (x < win.cols()) try win.write(@intCast(x), y, lines.horizontal, m.theme.table_border, .none);
                     x += 1;
                 }
                 continue;
@@ -137,7 +139,7 @@ pub const Markdown = struct {
             x += w;
             if (!last) {
                 x += 1;
-                if (x < win.cols()) try win.write(@intCast(x), y, "│", m.theme.table_border, .none);
+                if (x < win.cols()) try win.write(@intCast(x), y, lines.vertical, m.theme.table_border, .none);
                 x += 2;
             }
         }
@@ -198,6 +200,23 @@ pub const Markdown = struct {
             x += w;
         }
         return x;
+    }
+};
+
+/// The lines beside a quote, under a table's header and between its columns,
+/// each one column on the screen they are drawn on.
+const Lines = struct {
+    horizontal: []const u8 = "─",
+    vertical: []const u8 = "│",
+    cross: []const u8 = "┼",
+
+    /// ASCII where an ambiguous character, which each of them is, takes two
+    /// columns.
+    fn init(measure: visor.Measure) Lines {
+        return switch (measure.ambiguous) {
+            .narrow => .{},
+            .wide => .{ .horizontal = "-", .vertical = "|", .cross = "+" },
+        };
     }
 };
 

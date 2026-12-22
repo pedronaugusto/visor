@@ -293,3 +293,18 @@ test "markdown items nest by their parents' markers and an empty item is its mar
 test "the type a row iterator's public field holds is named from visor.markdown" {
     try t.expect(?widgets.RowIterator.TableState == @FieldType(widgets.RowIterator, "table"));
 }
+
+test "markdown's own lines take one column, narrow and wide" {
+    var doc = try widgets.Markdown.Document.init(t.allocator, "> q\n\n***\n\n| a | b |\n|---|---|\n| c | d |");
+    defer doc.deinit();
+    const md: widgets.Markdown = .{ .document = &doc, .theme = .{} };
+    for ([_]visor.Ambiguous{ .narrow, .wide }, [_][]const u8{
+        "\u{2502} q\n\n\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\n\na \u{2502} b\n\u{2500}\u{2500}\u{253c}\u{2500}\u{2500}\nc \u{2502} d\n",
+        "| q\n\n------\n\na | b\n--+--\nc | d\n",
+    }) |ambiguous, want| {
+        var h = try Harness.initMeasured(t.allocator, 6, 7, .{ .method = .unicode, .ambiguous = ambiguous });
+        defer h.deinit();
+        try md.draw(h.window());
+        try h.expectFrame(want);
+    }
+}

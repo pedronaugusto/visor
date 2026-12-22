@@ -10,6 +10,8 @@ const visor = @import("base.zig");
 
 const Style = visor.Style;
 
+const default_divider = "\u{2502}";
+
 /// Titles in a row, one of them chosen.
 pub const Tabs = struct {
     /// The titles, left to right.
@@ -20,8 +22,9 @@ pub const Tabs = struct {
     style: Style = .{},
     /// The style the chosen one draws in.
     selected_style: Style = .{ .bold = true, .reverse = true },
-    /// Drawn between two titles. Empty for none.
-    divider: []const u8 = "\u{2502}",
+    /// Drawn between two titles. Empty for none. The default is `|` where
+    /// ambiguous characters are wide.
+    divider: []const u8 = default_divider,
     /// The style the divider draws in, or null to leave the columns between
     /// two titles as they are: spacing the tabs apart without drawing over
     /// what is under them.
@@ -86,7 +89,7 @@ pub const Tabs = struct {
             if (spans.divider != 0 and span.which + 1 < t.titles.len and divider_col < win.cols()) {
                 const divider_style = t.divider_style orelse continue;
                 _ = try win.printSegment(
-                    .{ .text = t.divider, .style = divider_style },
+                    .{ .text = t.dividerDrawn(spans.measure), .style = divider_style },
                     .{ .col = @intCast(divider_col), .row = 0, .wrap = .none },
                 );
             }
@@ -96,7 +99,11 @@ pub const Tabs = struct {
     // Drawing, measuring and hit testing consume the same logical spans.
     // Keep them wide until a coordinate is known to fit in the window.
     fn spanIterator(t: Tabs, measure: visor.Measure) Spans {
-        return .{ .tabs = t, .measure = measure, .divider = visor.width(t.divider, measure) };
+        return .{ .tabs = t, .measure = measure, .divider = visor.width(t.dividerDrawn(measure), measure) };
+    }
+
+    fn dividerDrawn(t: Tabs, measure: visor.Measure) []const u8 {
+        return visor.fallback(t.divider, &.{default_divider}, "|", measure);
     }
 
     const Spans = struct {
