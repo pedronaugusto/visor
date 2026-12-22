@@ -356,7 +356,7 @@ const Tty = @import("tty.zig").Tty;
 const expect = @import("shakedown").expect;
 
 test "a session coalesces sizes, resizes both grids, and asks for cell pixels again" {
-    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 8, .rows = 3 }, .cell = .{ .width = 9, .height = 20 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 8, .rows = 3 }, .cell = .{ .width = 9, .height = 20 } }, .{ .graphics_id = try morse.graphics.QueryImageId.fromRaw(1) });
     defer s.deinit();
     var out: Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
@@ -379,7 +379,7 @@ test "a session coalesces sizes, resizes both grids, and asks for cell pixels ag
 }
 
 test "a session repaints an unchanged in-band size, including pictures" {
-    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 8, .rows = 3 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 8, .rows = 3 } }, .{ .graphics_id = try morse.graphics.QueryImageId.fromRaw(1) });
     defer s.deinit();
     var out: Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
@@ -427,7 +427,7 @@ test "the mouse unit follows the modes, with an input and without" {
     const cells: render.Modes = .{ .mouse = .{ .motion = .press } };
     const pixels: render.Modes = .{ .mouse = .{ .motion = .drag, .encoding = .sgr_pixels } };
     for ([_]?*Input{ &in, null }) |input| {
-        var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 8, .rows = 3 }, .cell = .{ .width = 9, .height = 20 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+        var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 8, .rows = 3 }, .cell = .{ .width = 9, .height = 20 } }, .{ .graphics_id = try morse.graphics.QueryImageId.fromRaw(1) });
         defer s.deinit();
         _ = try s.setCaps(&out.writer, .{ .sgr_pixels = true });
         try testing.expect(!s.mousePixels());
@@ -452,7 +452,7 @@ test "the mouse unit follows the modes, with an input and without" {
 }
 
 test "a mode the terminal lacks is not asked for, and is once it is learned" {
-    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 8, .rows = 3 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 8, .rows = 3 } }, .{ .graphics_id = try morse.graphics.QueryImageId.fromRaw(1) });
     defer s.deinit();
     var out: Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
@@ -492,7 +492,7 @@ test "a mode the terminal lacks is not asked for, and is once it is learned" {
 
 test "a second session entry leaves the mouse unit as it was" {
     for ([_]bool{ false, true }) |partial| {
-        var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 4, .rows = 2 }, .cell = .{ .width = 9, .height = 20 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+        var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 4, .rows = 2 }, .cell = .{ .width = 9, .height = 20 } }, .{ .graphics_id = try morse.graphics.QueryImageId.fromRaw(1) });
         defer s.deinit();
         var tty = unreadable();
         var parser_buffer: [256]u8 = undefined;
@@ -518,7 +518,7 @@ test "a second session entry leaves the mouse unit as it was" {
 }
 
 test "capabilities change without entering again" {
-    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 8, .rows = 3 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 8, .rows = 3 } }, .{ .graphics_id = try morse.graphics.QueryImageId.fromRaw(1) });
     defer s.deinit();
     var out: Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
@@ -531,7 +531,7 @@ test "capabilities change without entering again" {
 }
 
 test "an inline screen takes the rows asked for at the next resize, and never more than the terminal has" {
-    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 8, .rows = 6 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 8, .rows = 6 } }, .{ .graphics_id = try morse.graphics.QueryImageId.fromRaw(1) });
     defer s.deinit();
     var out: Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
@@ -578,7 +578,7 @@ test "an inline screen takes the rows asked for at the next resize, and never mo
 }
 
 test "the probe wait keeps DA1 quiet time and the overall deadline on caller time" {
-    var probe: Caps.Probe = .init(.{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+    var probe: Caps.Probe = .init(.{ .graphics_id = try morse.graphics.QueryImageId.fromRaw(1) });
     const wait = ProbeWait.init(ms(1000), .fromMilliseconds(500), .fromMilliseconds(50));
     try expect.equal(@as(?std.Io.Duration, .fromMilliseconds(500)), wait.remaining(&probe, ms(1000)));
     probe.feed(.{ .reply = morse.Reply.parse("\x1b[?62c").? }, ms(1010));
@@ -600,7 +600,7 @@ test "a failed session resize keeps both grids and their borrowed content togeth
     var no_resize: NoResize = .init(testing.allocator);
     try testing.checkAllAllocationFailures(no_resize.allocator(), struct {
         fn run(gpa: Allocator) !void {
-            var s = try Session.init(gpa, .{ .cells = .{ .cols = 4, .rows = 1 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+            var s = try Session.init(gpa, .{ .cells = .{ .cols = 4, .rows = 1 } }, .{ .graphics_id = try morse.graphics.QueryImageId.fromRaw(1) });
             defer s.deinit();
             var sink: Writer.Discarding = .init(&.{});
             try testing.expect(try s.setCaps(&sink.writer, .{ .width_method = .unicode }));
@@ -635,7 +635,7 @@ test "a failed session resize keeps both grids and their borrowed content togeth
 }
 
 test "session allocation and coordinated state stay behind their owner" {
-    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 3, .rows = 2 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 3, .rows = 2 } }, .{ .graphics_id = try morse.graphics.QueryImageId.fromRaw(1) });
     defer s.deinit();
     try expect.equal(s.windowSize().cells, s.screen().dimensions());
     try expect.equal(s.screen().dimensions(), s.renderer().dimensions());
@@ -651,7 +651,7 @@ test "session allocation and coordinated state stay behind their owner" {
 }
 
 test "a session retries learned capabilities after failed output" {
-    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 2, .rows = 1 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 2, .rows = 1 } }, .{ .graphics_id = try morse.graphics.QueryImageId.fromRaw(1) });
     defer s.deinit();
     var bytes: [1024]u8 = undefined;
     var out: Writer = .fixed(&bytes);
@@ -683,7 +683,7 @@ test "session housekeeping survives failed capability output" {
         .{ .reply = .{ .graphics = .{ .id = .fromRaw(2), .message = "OK" } } },
     };
     for (events) |event| {
-        var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 2, .rows = 1 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+        var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 2, .rows = 1 } }, .{ .graphics_id = try morse.graphics.QueryImageId.fromRaw(1) });
         defer s.deinit();
         var bytes: [4096]u8 = undefined;
         var out: Writer = .fixed(&bytes);
@@ -720,7 +720,7 @@ test "session housekeeping survives failed capability output" {
 }
 
 test "session policy can cancel pending learned capabilities at the current value" {
-    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 2, .rows = 1 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 2, .rows = 1 } }, .{ .graphics_id = try morse.graphics.QueryImageId.fromRaw(1) });
     defer s.deinit();
     var bytes: [1024]u8 = undefined;
     var out: Writer = .fixed(&bytes);
@@ -738,7 +738,7 @@ test "session policy can cancel pending learned capabilities at the current valu
 }
 
 test "a late probe answer keeps the caller's capability overrides" {
-    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 2, .rows = 1 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 2, .rows = 1 } }, .{ .graphics_id = try morse.graphics.QueryImageId.fromRaw(1) });
     defer s.deinit();
     var bytes: [1024]u8 = undefined;
     var out: Writer = .fixed(&bytes);
@@ -768,7 +768,7 @@ test "a late probe answer keeps the caller's capability overrides" {
 }
 
 test "learning mode 2027 keeps the program's ambiguous width" {
-    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 4, .rows = 1 } }, .{ .graphics_id = try morse.QueryImageId.fromRaw(1) });
+    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 4, .rows = 1 } }, .{ .graphics_id = try morse.graphics.QueryImageId.fromRaw(1) });
     defer s.deinit();
     var out: Writer.Allocating = .init(testing.allocator);
     defer out.deinit();

@@ -204,8 +204,9 @@ pub const Tty = struct {
     }
 
     /// The mode as it was found, and the screen and input modes a `Terminal`
-    /// entered undone as well. Safe to call when nothing was changed; POSIX output is best effort when the terminal is full.
-    /// What was put back, step by step.
+    /// entered undone as well. Safe to call when nothing was changed; POSIX
+    /// output is best effort when the terminal is full. What was put back,
+    /// step by step.
     pub fn restore(t: *Tty) Restored {
         const was = t.saved orelse return .{};
         const r = t.own_renderer;

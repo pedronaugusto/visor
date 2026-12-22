@@ -135,7 +135,7 @@ pub const Terminal = struct {
     /// The image id the probe's graphics question carries: the largest there
     /// is, since programs number their pictures from one. Never send a
     /// picture under it, and give it to `ImageIds.init`.
-    pub const probe_id: morse.QueryImageId = morse.QueryImageId.fromRaw(std.math.maxInt(u32)) catch aegis.assert.never("the largest id is not zero");
+    pub const probe_id: morse.graphics.QueryImageId = morse.graphics.QueryImageId.fromRaw(std.math.maxInt(u32)) catch aegis.assert.never("the largest id is not zero");
 
     /// Anything writing to the terminal can fail with, cancellation included.
     pub const WriteError = Io.File.Writer.Error;

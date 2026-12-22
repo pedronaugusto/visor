@@ -46,11 +46,11 @@ const Allocator = std.mem.Allocator;
 const Rect = geom.Rect;
 
 /// The id of a picture, the protocol's `i=`: morse's, so a program's ids and the ones it asks the terminal about are the same type.
-pub const ImageId = morse.ImageId;
+pub const ImageId = morse.graphics.ImageId;
 /// Which placement of a picture, the protocol's `p=`.
-pub const PlacementId = morse.PlacementId;
+pub const PlacementId = morse.graphics.PlacementId;
 /// A size or an offset in pixels.
-pub const Pixels = morse.Pixels;
+pub const Pixels = morse.graphics.Pixels;
 const Writer = std.Io.Writer;
 
 /// Pixels the terminal was sent, under the id the program chose.
@@ -143,7 +143,7 @@ pub const Layer = struct {
     /// at its own size from the top-left cell.
     rect: Rect,
     /// The part of the image to show, in pixels. All zero shows all of it.
-    source: morse.GraphicsRect = .{},
+    source: morse.graphics.Rect = .{},
     /// How far into the first cell the image starts, in pixels.
     x_offset: Pixels = .fromRaw(0),
     /// The same vertically.
@@ -245,7 +245,7 @@ pub const Prepared = struct {
 /// How an image is sent.
 pub const Transmit = struct {
     /// The shape of the bytes: RGBA, RGB or PNG.
-    format: morse.GraphicsFormat = .rgba,
+    format: morse.graphics.Format = .rgba,
     /// How wide, in pixels. Required for RGBA and RGB.
     width: Pixels = .fromRaw(0),
     /// How tall, in pixels.
@@ -280,7 +280,7 @@ pub const ImageIds = struct {
     pub const InitError = error{InvalidIdRange};
 
     /// Ids from `first` to `last`, never handing out `graphics_id`.
-    pub fn init(first: ImageId, last: ImageId, graphics_id: morse.QueryImageId) InitError!ImageIds {
+    pub fn init(first: ImageId, last: ImageId, graphics_id: morse.graphics.QueryImageId) InitError!ImageIds {
         const probe: ImageId = .fromRaw(graphics_id.raw());
         if (first.eql(.fromRaw(0)) or first.compare(last) == .gt or (first.eql(last) and first.eql(probe))) return error.InvalidIdRange;
         return .{ .first = first, .last = last, .graphics_id = probe, .next = first };
@@ -819,7 +819,7 @@ pub const Layers = struct {
         });
 
         errdefer l.find(id).?.refuse();
-        try morse.transmitImage(w, .{
+        try morse.graphics.transmit(w, .{
             .image = .{ .id = id },
             .format = how.format,
             .width = how.width,
@@ -892,7 +892,7 @@ pub const Layers = struct {
         });
         l.shared_objects.appendAssumeCapacity(object);
         errdefer l.find(id).?.refuse();
-        try morse.transmitImage(w, .{
+        try morse.graphics.transmit(w, .{
             .image = .{ .id = id },
             .format = how.format,
             .medium = .shared_memory,
@@ -983,7 +983,7 @@ pub const Layers = struct {
     /// The terminal answered about an image: ready or refused. An answer
     /// about an id this program never sent — the answer to a probe, say —
     /// changes nothing. A failed image stays refused until transmitted again.
-    pub fn ack(l: *Layers, response: morse.GraphicsResponse) void {
+    pub fn ack(l: *Layers, response: morse.graphics.Response) void {
         const id = response.id orelse return;
         const held = l.find(id) orelse return;
         l.answers = true;
@@ -1004,7 +1004,7 @@ pub const Layers = struct {
     /// with, so the terminal's memory and this list stay as small as what
     /// is alive.
     pub fn deleteImage(l: *Layers, w: *Writer, id: ImageId) Writer.Error!void {
-        if (l.image(id) == null or l.image(id).?.protocol == .kitty) try morse.deleteImage(w, .{ .target = .{ .image = .{ .id = id } }, .free = true, .quiet = .silent });
+        if (l.image(id) == null or l.image(id).?.protocol == .kitty) try morse.graphics.delete(w, .{ .target = .{ .image = .{ .id = id } }, .free = true, .quiet = .silent });
         var i: usize = 0;
         while (i < l.own_images.items.len) {
             if (l.own_images.items[i].id == id) {
@@ -1188,7 +1188,7 @@ pub const Layers = struct {
                 var row: u32 = was.rect.row;
                 const bottom = @min(@as(u32, was.rect.row) + was.rect.rows, l.size.cells.rows);
                 while (row < bottom) : (row += 1) {
-                    try morse.cursorTo(w, row + 1, @as(u32, was.rect.col) + 1);
+                    try morse.cursorTo(w, .{ .row = row + 1, .col = @as(u32, was.rect.col) + 1 });
                     try morse.eraseChars(w, cols);
                 }
             }
@@ -1248,13 +1248,13 @@ pub const Layers = struct {
                     image_data.height = height;
                     image_data.palette = original.palette[0..@min(original.palette.len, @max(1, caps.sixel_registers))];
                     image_data.pixels = .{ .rgba = held.scratch[0 .. @as(usize, width) * height * 4] };
-                    try morse.cursorTo(w, @as(u32, layer.rect.row) + 1, @as(u32, layer.rect.col) + 1);
+                    try morse.cursorTo(w, .{ .row = @as(u32, layer.rect.row) + 1, .col = @as(u32, layer.rect.col) + 1 });
                     try morse.sixel(w, image_data);
                 } else {
                     // iTerm2 has no source rectangle: its caller supplies a
                     // cropped file. Nonzero source/offsets are not representable.
-                    if (!std.meta.eql(layer.source, morse.GraphicsRect{}) or !layer.x_offset.eql(.fromRaw(0)) or !layer.y_offset.eql(.fromRaw(0))) continue;
-                    try morse.cursorTo(w, @as(u32, layer.rect.row) + 1, @as(u32, layer.rect.col) + 1);
+                    if (!std.meta.eql(layer.source, morse.graphics.Rect{}) or !layer.x_offset.eql(.fromRaw(0)) or !layer.y_offset.eql(.fromRaw(0))) continue;
+                    try morse.cursorTo(w, .{ .row = @as(u32, layer.rect.row) + 1, .col = @as(u32, layer.rect.col) + 1 });
                     const file: morse.ItermFile = .{ .width = .{ .cells = cols }, .height = .{ .cells = rows }, .preserve_aspect_ratio = false, .do_not_move_cursor = true };
                     if (held.part_bytes == 0) try morse.itermImage(w, file, held.data) else try morse.itermImageMultipart(w, file, held.data, held.part_bytes);
                 }
@@ -1270,8 +1270,8 @@ pub const Layers = struct {
 
     /// One placement, drawn from the cell it is put at.
     fn writePlace(w: *Writer, layer: Layer, z: i32) Writer.Error!void {
-        try morse.cursorTo(w, @as(u32, layer.rect.row) + 1, @as(u32, layer.rect.col) + 1);
-        try morse.placeImage(w, .{
+        try morse.cursorTo(w, .{ .row = @as(u32, layer.rect.row) + 1, .col = @as(u32, layer.rect.col) + 1 });
+        try morse.graphics.place(w, .{
             .image = .{ .id = layer.image },
             .quiet = .silent,
             .placement = .{
@@ -1292,7 +1292,7 @@ pub const Layers = struct {
     /// One placement gone, named as narrowly as the protocol allows, and
     /// with the image's pixels kept.
     fn writeDelete(w: *Writer, layer: Layer) Writer.Error!void {
-        try morse.deleteImage(w, .{
+        try morse.graphics.delete(w, .{
             .target = .{ .image = .{ .id = layer.image, .placement = layer.placement } },
             .free = false,
             .quiet = .silent,

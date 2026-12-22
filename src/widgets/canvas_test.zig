@@ -75,7 +75,7 @@ test "canvas shapes use sextant and braille fallback or the picture owner" {
     defer out.deinit();
     h.screen.clear();
     try (Canvas{}).draw(h.window(), shapes, .{ .caps = .{ .kitty_graphics = true }, .picture = .{ .surface = &surface, .layers = &layers, .writer = &out.writer, .image = .fromRaw(10) } });
-    try expect.equal(visor.morse.Pixels.fromRaw(8), layers.image(.fromRaw(10)).?.width);
+    try expect.equal(visor.morse.graphics.Pixels.fromRaw(8), layers.image(.fromRaw(10)).?.width);
     _ = try layers.commitFrame(&out.writer, .{ .kitty_graphics = true });
     try expect.equal(@as(usize, 1), layers.count());
     try h.expectFrame("\n");

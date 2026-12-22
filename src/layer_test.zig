@@ -637,7 +637,7 @@ test "a prepared picture holds its id, and taken back leaves nothing" {
     var l: Layers = .init(gpa);
     l.configureSharedMemory(true);
     defer l.deinit();
-    var ids = try ImageIds.init(.fromRaw(1), .fromRaw(3), try morse.QueryImageId.fromRaw(3));
+    var ids = try ImageIds.init(.fromRaw(1), .fromRaw(3), try morse.graphics.QueryImageId.fromRaw(3));
     _ = try l.prepare(.fromRaw(1), 8, .{ .width = .fromRaw(2), .height = .fromRaw(1) });
     const name = if (l.prepared.?.shared) |created| created.object.name else null;
     // the id is taken while it is prepared, though no image has it yet
@@ -676,7 +676,7 @@ test "a medium turned off while a picture was prepared sends it in the escape co
 test "a replacement written where it is sent from: one in flight, a failed write asks again" {
     var f: Fixture = try .init(testing.allocator, 20, 6);
     defer f.deinit();
-    var ids = try ImageIds.init(.fromRaw(6), .fromRaw(9), try morse.QueryImageId.fromRaw(8));
+    var ids = try ImageIds.init(.fromRaw(6), .fromRaw(9), try morse.graphics.QueryImageId.fromRaw(8));
     var p: Replacement = .{};
     var sink: Writer.Discarding = .init(&.{});
     const at: Layer = .{ .image = .fromRaw(0), .rect = .{ .col = 2, .row = 1, .cols = 8, .rows = 4 } };
@@ -705,7 +705,7 @@ test "a replacement written where it is sent from: one in flight, a failed write
 test "a replacement lands over the old picture, placed before dropped before freed" {
     var f: Fixture = try .init(testing.allocator, 20, 6);
     defer f.deinit();
-    var ids = try ImageIds.init(.fromRaw(6), .fromRaw(9), try morse.QueryImageId.fromRaw(8));
+    var ids = try ImageIds.init(.fromRaw(6), .fromRaw(9), try morse.graphics.QueryImageId.fromRaw(8));
     var p: Replacement = .{};
     var sink: Writer.Discarding = .init(&.{});
     const pixels: [16]u8 = @splat(0);
@@ -741,7 +741,7 @@ test "a replacement lands over the old picture, placed before dropped before fre
 test "replacement grace, refusals and failed output leave another picture due" {
     var f: Fixture = try .init(testing.allocator, 20, 6);
     defer f.deinit();
-    var ids = try ImageIds.init(.fromRaw(1), .fromRaw(5), try morse.QueryImageId.fromRaw(1));
+    var ids = try ImageIds.init(.fromRaw(1), .fromRaw(5), try morse.graphics.QueryImageId.fromRaw(1));
     var p: Replacement = .{};
     var sink: Writer.Discarding = .init(&.{});
     const at: Layer = .{ .image = .fromRaw(0), .rect = .{ .cols = 2, .rows = 2 } };
@@ -781,9 +781,9 @@ test "replacement grace, refusals and failed output leave another picture due" {
 test "image ids stay within their range and refuse exhaustion" {
     var l: Layers = .init(testing.allocator);
     defer l.deinit();
-    try expect.failure(error.InvalidIdRange, ImageIds.init(.fromRaw(0), .fromRaw(3), try morse.QueryImageId.fromRaw(1)));
-    try expect.failure(error.InvalidIdRange, ImageIds.init(.fromRaw(3), .fromRaw(2), try morse.QueryImageId.fromRaw(1)));
-    var ids = try ImageIds.init(.fromRaw(std.math.maxInt(u32) - 1), .fromRaw(std.math.maxInt(u32)), try morse.QueryImageId.fromRaw(1));
+    try expect.failure(error.InvalidIdRange, ImageIds.init(.fromRaw(0), .fromRaw(3), try morse.graphics.QueryImageId.fromRaw(1)));
+    try expect.failure(error.InvalidIdRange, ImageIds.init(.fromRaw(3), .fromRaw(2), try morse.graphics.QueryImageId.fromRaw(1)));
+    var ids = try ImageIds.init(.fromRaw(std.math.maxInt(u32) - 1), .fromRaw(std.math.maxInt(u32)), try morse.graphics.QueryImageId.fromRaw(1));
     const id = try ids.acquire(&l);
     try layer_access.record(&l, .{ .id = id });
     const next = try ids.acquire(&l);
@@ -795,7 +795,7 @@ test "image ids stay within their range and refuse exhaustion" {
 test "a retired first picture is freed even when the frame has no text or placements" {
     var f: Fixture = try .init(testing.allocator, 20, 6);
     defer f.deinit();
-    var ids = try ImageIds.init(.fromRaw(2), .fromRaw(5), try morse.QueryImageId.fromRaw(1));
+    var ids = try ImageIds.init(.fromRaw(2), .fromRaw(5), try morse.graphics.QueryImageId.fromRaw(1));
     var p: Replacement = .{};
     var sink: Writer.Discarding = .init(&.{});
     const sent = try p.send(&f.layers, &sink.writer, &ids, "pixels", .{ .answer = true });
@@ -978,7 +978,7 @@ test "managed layers keep one allocator through pictures placements and retireme
             defer layers.deinit();
             var out: Writer.Allocating = .init(testing.allocator);
             defer out.deinit();
-            var ids = try ImageIds.init(.fromRaw(1), .fromRaw(4), try morse.QueryImageId.fromRaw(9));
+            var ids = try ImageIds.init(.fromRaw(1), .fromRaw(4), try morse.graphics.QueryImageId.fromRaw(9));
             var replacement: Replacement = .{};
             const sent = try replacement.send(&layers, &out.writer, &ids, "rgba", .{ .width = .fromRaw(1), .height = .fromRaw(1) });
             try expect.equal(@as(usize, 1), layers.images().len);
@@ -997,7 +997,7 @@ test "a replacement settles without declaring or hiding placements" {
         fn run(gpa: Allocator) !void {
             var layers = Layers.init(gpa);
             defer layers.deinit();
-            var ids = try ImageIds.init(.fromRaw(2), .fromRaw(8), try morse.QueryImageId.fromRaw(1));
+            var ids = try ImageIds.init(.fromRaw(2), .fromRaw(8), try morse.graphics.QueryImageId.fromRaw(1));
             var p: Replacement = .{};
             var sink = Writer.Discarding.init(&.{});
             const first = try p.send(&layers, &sink.writer, &ids, "rgba", .{ .answer = true, .now = ms(100) });

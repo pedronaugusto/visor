@@ -659,7 +659,7 @@ pub const Renderer = struct {
         switch (mode) {
             .alt => {
                 try morse.clearScreen(w, .all);
-                try morse.cursorTo(w, 1, 1);
+                try morse.cursorTo(w, .{ .row = 1, .col = 1 });
             },
             .@"inline" => {
                 // From the start of the row the prompt left the cursor on.
@@ -1933,7 +1933,7 @@ pub const Renderer = struct {
         } else if (r.own_cursor) |at| {
             try writeMove(out, at, there);
         } else {
-            try morse.cursorTo(out, row + 1, col + 1);
+            try morse.cursorTo(out, .{ .row = row + 1, .col = col + 1 });
         }
         r.own_cursor = there;
         stats.moves += 1;
@@ -2399,7 +2399,7 @@ fn sameRunLen(comptime fit: Profile, cells: []const Cell, col: u16, to: u16, sam
 
 /// The bytes an absolute move costs: `CSI row ; col H`.
 fn absoluteCost(to: Point) usize {
-    return morse.cost.cursorTo(@as(u32, to.row) + 1, @as(u32, to.col) + 1);
+    return morse.cost.cursorTo(.{ .row = @as(u32, to.row) + 1, .col = @as(u32, to.col) + 1 });
 }
 
 /// Writes the cheapest sequence that moves the cursor from `at` to `to` on
@@ -2467,7 +2467,7 @@ fn plan(at: Point, to: Point, addressing: Addressing) struct { choice: Move, cos
 /// Writes one planned move.
 fn emitMove(out: *Writer, at: Point, to: Point, choice: Move) Writer.Error!void {
     switch (choice) {
-        .absolute => try morse.cursorTo(out, to.row + 1, to.col + 1),
+        .absolute => try morse.cursorTo(out, .{ .row = to.row + 1, .col = to.col + 1 }),
         .carriage_return => try out.writeByte('\r'),
         .column => try morse.cursorColumn(out, to.col + 1),
         .row => try morse.cursorRow(out, to.row + 1),
@@ -4541,7 +4541,7 @@ test "untrustCursor settles a cursor moved between otherwise unchanged frames" {
     // This query changes no tracked state; the next frame remains empty.
     try morse.requestCursorPosition(&f.out.writer);
     try f.expectBytes("");
-    try morse.cursorTo(&f.out.writer, 3, 9);
+    try morse.cursorTo(&f.out.writer, .{ .row = 3, .col = 9 });
     f.renderer.untrustCursor();
     try f.expectBytes("\x1b[2;5H");
     try f.expectBytes("");
