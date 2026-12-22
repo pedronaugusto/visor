@@ -500,10 +500,11 @@ to the grid, without preserving aspect ratio. Neither inline path supports
 pixel placement offsets; supply a prepared image and a nonzero rectangle.
 
 Inline pictures are stored here rather than in a terminal id. A changed
-placement or text damage invalidates the text baseline, restores the grid
-and sends every declared inline picture again after the text pass. This
-also handles removal, scroll, resize, repaint and failed output. An
-unchanged frame still writes nothing. These protocols paint over the
+placement or a changed cell invalidates the text baseline, restores the
+grid and sends every declared inline picture again after the text pass.
+This also handles removal, scroll, resize, repaint and failed output. An
+unchanged frame still writes nothing, whether the program left the screen
+alone or cleared it and drew the same. These protocols paint over the
 cells they occupy; `under` orders inline pictures but cannot put them
 under independent text as kitty does. Sixels reserve the bottom row when
 cursor-right mode is unavailable. With reported mode 8452 support,

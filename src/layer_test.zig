@@ -1154,6 +1154,29 @@ test "inline pictures redraw after text damage, moves, removals and repaint, but
     }
 }
 
+test "a frame cleared and drawn the same sends no inline picture, and one changed cell sends it" {
+    inline for (.{ Caps.Pictures.sixel, Caps.Pictures.iterm }) |protocol| {
+        var f = try inlineFixture(protocol);
+        defer f.deinit();
+        const picture: Layer = .{ .image = .fromRaw(7), .rect = .{ .col = 1, .row = 0, .cols = 2, .rows = 2 } };
+        for (0..3) |frame| {
+            f.screen.window().clear();
+            try f.screen.write(5, 1, "a", .{ .bold = true }, .none);
+            try f.screen.write(0, 3, "\u{4e2d}", .{}, .none);
+            try f.layers.declare(picture);
+            const stats = try f.draw();
+            try expect.equal(@as(u32, if (frame == 0) 1 else 0), stats.placements);
+            if (frame != 0) try expect.equal(@as(usize, 0), stats.bytes);
+            try testing.expect(!f.screen.damage.any());
+        }
+        f.screen.window().clear();
+        try f.screen.write(5, 1, "b", .{ .bold = true }, .none);
+        try f.screen.write(0, 3, "\u{4e2d}", .{}, .none);
+        try f.layers.declare(picture);
+        try expect.equal(@as(u32, 1), (try f.draw()).placements);
+    }
+}
+
 test "a frame with an inline picture reads back as the screen it drew" {
     inline for (.{ Caps.Pictures.sixel, Caps.Pictures.iterm }) |protocol| {
         var f = try inlineFixture(protocol);

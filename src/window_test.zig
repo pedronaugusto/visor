@@ -571,7 +571,7 @@ test "a border glyph wider than two columns is refused and leaves its cells as t
     const glyph = "\u{d4e}\u{4e2d}";
     var s = try made(8, 3);
     defer s.deinit();
-    s.method = .wcwidth;
+    s.measure = .wcwidth;
     try expect.equal(@as(u16, 3), textmod.graphemeWidth(glyph, .wcwidth));
     _ = s.window().child(.{ .border = .{ .where = .{ .top = true }, .glyphs = .{ .horizontal = glyph } } });
     try testing.expect(!s.damage.any());

@@ -545,15 +545,15 @@ pub const Renderer = struct {
             l.size.cells = s.dimensions();
             l.sixel_cursor_right = r.own_written.sixel_cursor_right;
             const protocol_changed = l.protocol != null and l.protocol != caps.pictures();
-            if (caps.pictures() == .sixel or caps.pictures() == .iterm or protocol_changed) {
-                if (protocol_changed or l.inlineChanged() or r.repaint_all or s.damage.any() or r.anyForced() or printing != null) {
-                    // Inline images have no ids. Repaint the old text before
-                    // their new placements; damage can erase any image pixel.
-                    if (l.hasFrameWork() or l.inline_dirty) {
-                        @memset(r.force, true);
-                        @memset(r.prev, unknown);
-                        l.repaint();
-                    }
+            const inline_pictures = caps.pictures() == .sixel or caps.pictures() == .iterm or protocol_changed;
+            if (inline_pictures and (l.hasFrameWork() or l.inline_dirty)) {
+                // Inline images have no ids. Repaint the old text before
+                // their new placements; a cell written can erase any image
+                // pixel, and a damaged row that shows what it did writes none.
+                if (protocol_changed or l.inlineChanged() or r.repaint_all or r.anyForced() or printing != null or r.anyChanged(s)) {
+                    @memset(r.force, true);
+                    @memset(r.prev, unknown);
+                    l.repaint();
                 }
             }
         }
@@ -980,6 +980,18 @@ pub const Renderer = struct {
     /// Whether any row carries the renderer's own reason to be written.
     fn anyForced(r: *const Renderer) bool {
         for (r.force) |f| if (f) return true;
+        return false;
+    }
+
+    /// Whether any damaged row holds what the terminal is not showing, by the
+    /// comparison `drawRows` skips a row on.
+    fn anyChanged(r: *const Renderer, s: *const Screen) bool {
+        switch (r.caps.colorProfile()) {
+            inline else => |fit| for (0..r.dimensions().rows) |row| {
+                const span = s.damage.row(@intCast(row)) orelse continue;
+                if (!r.rowUnchanged(fit, s, @intCast(row), span.first, span.last)) return true;
+            },
+        }
         return false;
     }
 
