@@ -747,11 +747,32 @@ pub const Screen = struct {
             while (top < r.row + shift) : (top += 1) s.blankRun(r.col, top, r.cols, blank);
         }
 
-        // A wide grapheme cut by the rectangle's side, and a block cut by
-        // any of its edges or torn by the rows moving out from under its
-        // head, are cleared; a block reaches at most six rows past the
-        // rectangle, so that is how far the sweep goes.
-        s.heal(r.row -| max_reach, @intCast(@min(r.bottom() - 1 + max_reach, s.dimensions().rows - 1)));
+        s.healScrolled(r, shift, n > 0);
+    }
+
+    /// The rows a scroll of `r` by `shift` can have torn, healed.
+    ///
+    /// A wide grapheme cut by the rectangle's side, and a block cut by any
+    /// of its edges or torn by the rows moving out from under its head, are
+    /// cleared; a block reaches at most six rows past the rectangle, so that
+    /// is how far the sweep goes. Rows moved from side to side of the grid
+    /// carry their blocks whole, so only blocks that met one of the
+    /// rectangle's edges, or the edge of the rows that were dropped, can be
+    /// torn: those are within six rows of where that edge now is, the rows
+    /// vacated between the two at one end.
+    fn healScrolled(s: *Screen, r: Rect, shift: u16, up: bool) void {
+        const first = r.row -| max_reach;
+        const last: u16 = @intCast(@min(r.bottom() - 1 + max_reach, s.dimensions().rows - 1));
+        if (r.col == 0 and r.cols == s.dimensions().cols) {
+            const above = @as(u32, r.row) + max_reach - 1 + if (up) 0 else shift;
+            const below = r.bottom() -| (@as(u32, max_reach) + if (up) shift else 0);
+            if (above + 1 < below) {
+                s.heal(first, @intCast(above));
+                s.heal(@intCast(below), last);
+                return;
+            }
+        }
+        s.heal(first, last);
     }
 
     /// Bytes into the pool, deduplicated; inline when they fit.
@@ -1013,6 +1034,7 @@ pub const Screen = struct {
     fn heal(s: *Screen, top: u16, bottom: u16) void {
         var row_n = top;
         while (row_n <= bottom and row_n < s.dimensions().rows) : (row_n += 1) {
+            if (builtin.is_test) _ = test_access.healed.fetchAddWrapping(.fromRaw(1), .monotonic);
             var col: u16 = 0;
             while (col < s.dimensions().cols) : (col += 1) {
                 const i = s.index(col, row_n);
@@ -1404,6 +1426,63 @@ test "a scroll that tears a block clears what is left of it" {
     try testing.expectEqualStrings("a", s.textAt(1, 1));
     try testing.expect(s.readCell(2, 2).?.isTail());
     try checkInvariants(&s);
+}
+
+test "a scroll across the whole width sweeps the rows beside its edges, however tall the screen is" {
+    for ([_]i32{ 1, -1, 3, -3 }) |n| {
+        var swept: [2]usize = undefined;
+        for ([_]u16{ 60, 600 }, &swept) |rows, *count| {
+            var s = try made(8, rows);
+            defer s.deinit();
+            for (0..rows) |row| try s.write(2, @intCast(row), "\u{4e2d}", .{}, .none);
+            const before = test_access.healed.load(.monotonic).raw();
+            s.scroll(.fromSize(s.dimensions()), n);
+            count.* = test_access.healed.load(.monotonic).raw() - before;
+        }
+        try expect.equal(swept[0], swept[1]);
+        try testing.expect(swept[0] <= 4 * max_reach + @abs(n));
+    }
+}
+
+test "a scroll across the whole width leaves the grid a sweep of every row leaves" {
+    var prng: std.Random.DefaultPrng = .init(0x5c011);
+    const random = prng.random();
+    const glyphs = [_][]const u8{ "x", "\u{4e2d}", "\u{e9}" };
+    for (0..400) |_| {
+        const rows = random.intRangeAtMost(u16, 1, 40);
+        var s = try made(16, rows);
+        defer s.deinit();
+        var swept = try made(16, rows);
+        defer swept.deinit();
+        for (0..60) |_| {
+            const col = random.uintLessThan(u16, 16);
+            const row = random.uintLessThan(u16, rows);
+            const glyph = glyphs[random.uintLessThan(usize, glyphs.len)];
+            const style: Style = .{ .bold = random.boolean(), .italic = random.boolean() };
+            const scale = random.int(u3);
+            inline for (.{ &s, &swept }) |grid| _ = try grid.writeScaled(col, row, glyph, style, .none, scale);
+        }
+        try checkInvariants(&s);
+        const top = random.uintLessThan(u16, rows);
+        const tall = random.intRangeAtMost(u16, 1, rows - top);
+        const shift = random.uintLessThan(u16, tall);
+        const up = random.boolean();
+        const distance: i32 = shift;
+        s.scroll(.{ .col = 0, .row = top, .cols = 16, .rows = tall }, if (up) distance else -distance);
+        // The same rows moved, and then every row of the grid swept.
+        const cells = swept.own_cells[@as(usize, top) * 16 ..][0 .. @as(usize, tall) * 16];
+        const moved = @as(usize, shift) * 16;
+        if (up) {
+            @memmove(cells[0 .. cells.len - moved], cells[moved..]);
+            @memset(cells[cells.len - moved ..], .blank(.{}));
+        } else {
+            @memmove(cells[moved..], cells[0 .. cells.len - moved]);
+            @memset(cells[0..moved], .blank(.{}));
+        }
+        swept.heal(0, rows - 1);
+        for (s.own_cells, swept.own_cells) |a, b| try testing.expect(a.eql(b));
+        try checkInvariants(&s);
+    }
 }
 
 test "a scroll that moves a block's head into another block clears the moved one and keeps the other" {
@@ -2112,6 +2191,9 @@ test "filling with a wide or scaled cell lays whole blocks side by side" {
 pub const test_access = if (builtin.is_test) struct {
     pub const made = madeFixture;
     pub const checkInvariants = invariantsFixture;
+    const Count = aegis.units.Count(struct {}, usize);
+    /// Rows `heal` has swept.
+    var healed: aegis.Atomic(Count) = .init(.fromRaw(0));
 } else struct {};
 const madeFixture = made;
 const invariantsFixture = checkInvariants;
