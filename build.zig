@@ -304,7 +304,7 @@ pub fn dev(b: *std.Build, tools: type) void {
         const run_example = b.addRunArtifact(example);
         if (std.mem.eql(u8, source, "examples/live.zig")) {
             run_example.addArg("--check");
-            const live_step = b.step("live", "Run the session example in a terminal");
+            const live_step = b.step("live", "Run the live example in a terminal");
             live_step.dependOn(&b.addRunArtifact(example).step);
         }
         examples_step.dependOn(&run_example.step);

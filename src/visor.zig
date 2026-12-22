@@ -41,6 +41,7 @@ const render_mod = @import("render.zig");
 const session_mod = @import("session.zig");
 const screen_mod = @import("screen.zig");
 const term_mod = @import("term.zig");
+const terminal_mod = @import("terminal.zig");
 const text_mod = @import("text.zig");
 const tty_mod = @import("tty.zig");
 const window_mod = @import("screen.zig").window_api;
@@ -212,7 +213,11 @@ pub const ImageIds = layer_mod.ImageIds;
 // The terminal, and a terminal to test against.
 //=========================================================================
 
-/// This program's own terminal, for a program that wants one.
+/// This program's terminal, whole: opened, entered, asked what it can do,
+/// read, drawn to and given back.
+pub const Terminal = terminal_mod.Terminal;
+/// The terminal's file, its mode and its size, for a program that puts the
+/// parts together itself.
 pub const Tty = tty_mod.Tty;
 /// The terminal's input, read and framed: morse's events, one at a time,
 /// with the lone escape settled on the caller's timeout and a resize woken
@@ -280,6 +285,8 @@ test {
     _ = screen_mod;
     _ = session_mod;
     _ = term_mod;
+    _ = terminal_mod;
+    _ = @import("terminal_test.zig");
     _ = text_mod;
     _ = tty_mod;
     _ = window_mod;

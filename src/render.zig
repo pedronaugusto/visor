@@ -406,8 +406,7 @@ pub const Renderer = struct {
 
     /// Gives the previous frame back.
     ///
-    /// A `Tty` borrowing it must release it through `leave`, `restore` or
-    /// `close` before this call.
+    /// The terminal it is entered on is left or restored before this call.
     pub fn deinit(r: *Renderer) void {
         r.release();
         r.* = undefined;
@@ -2170,7 +2169,8 @@ fn apartCost(text: []const u8) usize {
 /// nothing a program reaches: `Renderer` is re-exported, this file's own
 /// declarations are not, so these are the package's and not its API.
 pub const internal = struct {
-    // A flush failure leaves cleanup intent available to Tty.restore.
+    /// `Renderer.leave`, flushed. A failure leaves the renderer entered, so
+    /// that `Tty.restore` can undo it still.
     pub fn leaveFlushed(r: *Renderer, out: *Writer) Renderer.Error!void {
         const entered = r.own_entered;
         const region = r.region;

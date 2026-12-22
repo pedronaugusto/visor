@@ -43,6 +43,39 @@ const Io = std.Io;
 const Writer = std.Io.Writer;
 const is_windows = builtin.target.os.tag == .windows;
 
+// Cooperation inside the package; this namespace is not exported by visor.
+pub const internal = struct {
+    /// Has every way back (`restore`, `close`, `restoreGlobal` and `Panic`)
+    /// undo the modes `r` has on at the time as well as the terminal's own
+    /// mode. Armed before the first byte of entering is written, so there is
+    /// no moment a panic leaves the screen taken. `t` is raw, and `r` stays
+    /// alive and at the same address until `restore` or `close` releases it.
+    pub fn arm(t: *Tty, r: *Renderer) void {
+        aegis.assert.invariant(t.saved != null, "a renderer is armed on a raw terminal");
+        aegis.assert.invariant(t.own_renderer == null, "a terminal has one renderer at a time");
+        t.own_renderer = r;
+    }
+
+    /// `close`, but for the file of an adopted terminal, which is the
+    /// caller's again and stays open.
+    pub fn giveBack(t: *Tty, io: Io) void {
+        // What failed before this is what the caller is told.
+        _ = t.restore();
+        t.unwatchResize(io);
+        if (t.controlling) |*own| own.close(io);
+        if (t.adopted) |*own| {
+            var file: Io.File = undefined; // `take` fills it; the caller holds the same handle
+            own.take(&file);
+        }
+        t.* = undefined;
+    }
+
+    /// One write of `bytes`, and how many of them the terminal took.
+    pub fn writeSome(t: *Tty, io: Io, bytes: []const u8) Io.File.Writer.Error!usize {
+        return t.outputFile().writeStreaming(io, &.{}, &.{bytes}, 1);
+    }
+};
+
 /// Raw terminals registered for panic restoration. Each terminal owns its
 /// saved mode and renderer association; the list only makes them reachable.
 // A panic handler walks it, which can take no lock and may run on any thread; every change is on the one thread `Tty`'s contract names
@@ -63,8 +96,7 @@ const Saved = if (is_windows) struct {
 /// The descriptor, the saved mode, and the way back.
 /// Keep its address stable between `raw` and `restore`, and call these
 /// operations, including resize registration for every terminal, from one
-/// thread. An entered renderer must stay alive and at the same address until
-/// `leave`, `restore` or `close` releases it.
+/// thread.
 pub const Tty = struct {
     /// Private: the terminal itself when adopted, its keys and replies read from it too, which
     /// `close` closes once; null when `open` made it, whose files are borrowed from
@@ -171,9 +203,8 @@ pub const Tty = struct {
         t.register();
     }
 
-    /// The mode as it was found, and the screen and input modes a renderer
-    /// entered through `enter` undone as well. Safe to call when nothing
-    /// was changed; POSIX output is best effort when the terminal is full.
+    /// The mode as it was found, and the screen and input modes a `Terminal`
+    /// entered undone as well. Safe to call when nothing was changed; POSIX output is best effort when the terminal is full.
     /// What was put back, step by step.
     pub fn restore(t: *Tty) Restored {
         const was = t.saved orelse return .{};
@@ -199,46 +230,6 @@ pub const Tty = struct {
             }
             slot = &held.next_raw;
         }
-    }
-
-    /// Anything entering or leaving a screen can fail with.
-    pub const EnterError = ModeError || Renderer.Error || error{AlreadyEntered};
-
-    /// Takes the screen: raw mode, then everything `Renderer.enter` writes,
-    /// flushed. From here the way back — `leave`, `restore`, `close`,
-    /// `restoreGlobal` and `Panic` — undoes the modes the renderer has on at
-    /// the time as well as the terminal's mode. An already-entered terminal
-    /// or renderer returns `AlreadyEntered` before raw mode changes.
-    pub fn enter(
-        t: *Tty,
-        io: Io,
-        r: *Renderer,
-        mode: render.Mode,
-        modes: render.Modes,
-    ) EnterError!void {
-        if (t.own_renderer != null or r.entered() != null) return error.AlreadyEntered;
-        try t.raw(io);
-        t.own_renderer = r;
-        var buffer: [256]u8 = undefined;
-        var out = t.writer(io, &buffer);
-        try r.enter(&out.interface, mode, modes);
-        try out.interface.flush();
-    }
-
-    /// Gives the screen back: everything `Renderer.leave` writes, flushed,
-    /// and then the terminal's mode as it was found.
-    pub fn leave(t: *Tty, io: Io) Renderer.Error!void {
-        const r = t.own_renderer orelse {
-            _ = t.restore();
-            return;
-        };
-        defer _ = t.restore();
-        // Keep the restoration intent until the terminal accepts the leave
-        // bytes, including the flush. On failure `restore` retries through
-        // the saved descriptor using the still-entered renderer.
-        var buffer: [256]u8 = undefined;
-        var out = t.writer(io, &buffer);
-        try render.internal.leaveFlushed(r, &out.interface);
     }
 
     /// How big the terminal is, from the operating system: the grid, and
@@ -376,8 +367,8 @@ fn modeError(err: terminal.RawModeError) Tty.ModeError {
     };
 }
 
-/// Puts every registered terminal back: the modes a renderer entered through
-/// `Tty.enter` undone — keyboard flags popped, mouse, paste, focus and
+/// Puts every registered terminal back: the modes a `Terminal` entered
+/// undone — keyboard flags popped, mouse, paste, focus and
 /// colour-scheme reports off, the alternate screen left, the cursor shown —
 /// and the terminal's own mode. POSIX restores raw mode first.
 ///
@@ -534,7 +525,18 @@ fn attributesOf(io: Io, handle: terminal.Handle) !std.posix.termios {
     return found.termios;
 }
 
-test "entering through the terminal arms the way back, and the panic path undoes exactly that" {
+/// A screen taken as `Terminal` takes one: raw, the way back armed, and then
+/// what the renderer writes.
+fn take(t: *Tty, io: Io, r: *Renderer, modes: render.Modes) !void {
+    try t.raw(io);
+    internal.arm(t, r);
+    var buffer: [256]u8 = undefined;
+    var out = t.writer(io, &buffer);
+    try r.enter(&out.interface, .alt, modes);
+    try out.interface.flush();
+}
+
+test "an armed renderer is undone on the panic path, exactly as it was entered" {
     if (is_windows) return error.SkipZigTest;
     var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
     defer pair.close(testing.io);
@@ -548,7 +550,7 @@ test "entering through the terminal arms the way back, and the panic path undoes
         .mouse = .{ .motion = .press },
         .paste = true,
     };
-    try t.enter(testing.io, &r, .alt, modes);
+    try take(&t, testing.io, &r, modes);
     try testing.expect(t.own_renderer == &r);
     try testing.expect(t.saved != null);
 
@@ -582,29 +584,6 @@ test "entering through the terminal arms the way back, and the panic path undoes
     try expect.equal(before.lflag, after.lflag);
     try expect.equal(before.iflag, after.iflag);
     try testing.expect(t.saved == null);
-    _ = t.restore();
-}
-
-test "leaving through the terminal releases its renderer before destruction" {
-    if (is_windows) return error.SkipZigTest;
-    var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
-    defer pair.close(testing.io);
-    var t: Tty = .adopt(pair.slaveFile());
-
-    var r: Renderer = try .init(testing.allocator, .{ .cols = 4, .rows = 2 }, .{});
-    try t.enter(testing.io, &r, .alt, .{ .paste = true });
-    var seen: [256]u8 = undefined;
-    const bytes = try readUntil(testing.io, pair.readFile(), &seen, "\x1b[?2004h");
-    try testing.expect(std.mem.find(u8, bytes, "\x1b[?2004h") != null);
-
-    // left with nothing reading the master: the way out must not wait on it
-    try t.leave(testing.io);
-    try testing.expect(t.own_renderer == null);
-    try testing.expect(t.saved == null);
-    const undone = try readUntil(testing.io, pair.readFile(), &seen, "\x1b[?1049l");
-    try testing.expect(std.mem.find(u8, undone, "\x1b[?2004l") != null);
-
-    r.deinit();
     _ = t.restore();
 }
 
@@ -663,25 +642,6 @@ pub fn pipe() PipeError![2]std.posix.fd_t {
     return system.pipe();
 }
 
-test "two terminals cannot borrow the same entered renderer" {
-    if (is_windows) return error.SkipZigTest;
-    var first = try conduit.Pty.open(testing.allocator, testing.io, .{});
-    defer first.close(testing.io);
-    var second = try conduit.Pty.open(testing.allocator, testing.io, .{});
-    defer second.close(testing.io);
-    var a: Tty = .adopt(first.slaveFile());
-    var b: Tty = .adopt(second.slaveFile());
-    var r = try Renderer.init(testing.allocator, .{ .cols = 4, .rows = 2 }, .{});
-    defer r.deinit();
-    defer _ = a.restore();
-    defer _ = b.restore();
-    try a.enter(testing.io, &r, .alt, .{ .paste = true });
-    try expect.failure(error.AlreadyEntered, b.enter(testing.io, &r, .alt, .{ .focus = true }));
-    try testing.expect(b.saved == null);
-    try testing.expect(r.own_entered.?.modes.paste);
-    try testing.expect(!r.own_entered.?.modes.focus);
-}
-
 test "restoring one entered terminal leaves the other renderer armed" {
     if (is_windows) return error.SkipZigTest;
     var first = try conduit.Pty.open(testing.allocator, testing.io, .{});
@@ -696,8 +656,8 @@ test "restoring one entered terminal leaves the other renderer armed" {
     defer rb.deinit();
     defer _ = a.restore();
     defer _ = b.restore();
-    try a.enter(testing.io, &ra, .alt, .{ .paste = true });
-    try b.enter(testing.io, &rb, .alt, .{ .focus = true });
+    try take(&a, testing.io, &ra, .{ .paste = true });
+    try take(&b, testing.io, &rb, .{ .focus = true });
     var seen: [1024]u8 = undefined;
     _ = try readUntil(testing.io, first.readFile(), &seen, "\x1b[?2004h");
     _ = try readUntil(testing.io, second.readFile(), &seen, "\x1b[?1004h");
@@ -731,47 +691,20 @@ test "panic restoration restores every raw terminal and clears its registration"
     try testing.expect(b.saved == null);
 }
 
-test "an entered terminal refuses to replace its renderer association" {
+test "giving a terminal back leaves an adopted file open and in the mode it was found in" {
     if (is_windows) return error.SkipZigTest;
     var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
     defer pair.close(testing.io);
+    const before = try attributesOf(testing.io, pair.slaveFile().handle);
     var t: Tty = .adopt(pair.slaveFile());
-    var r = try Renderer.init(testing.allocator, .{ .cols = 4, .rows = 2 }, .{});
-    defer r.deinit();
-    defer _ = t.restore();
-    try t.enter(testing.io, &r, .alt, .{ .paste = true });
-    try expect.failure(error.AlreadyEntered, t.enter(testing.io, &r, .alt, .{ .focus = true }));
-    try testing.expect(r.own_entered.?.modes.paste);
-    try testing.expect(!r.own_entered.?.modes.focus);
-}
-
-test "a failed leave flush still restores the entered modes on the saved terminal" {
-    if (is_windows) return error.SkipZigTest;
-    var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
-    defer pair.close(testing.io);
-    var t: Tty = .adopt(pair.slaveFile());
-    var r = try Renderer.init(testing.allocator, .{ .cols = 4, .rows = 2 }, .{});
-    defer r.deinit();
-    defer _ = t.restore();
-    try t.enter(testing.io, &r, .alt, .{ .paste = true });
-    var seen: [1024]u8 = undefined;
-    _ = try readUntil(testing.io, pair.readFile(), &seen, "\x1b[?25l");
-    // Fail the buffered writer, while the saved terminal remains usable by
-    // the primitive restoration path. Nothing closes the real descriptor.
-    const file = t.adopted.?.borrowMut();
-    const handle = file.handle;
-    file.handle = -1;
-    defer file.handle = handle;
-    try expect.failure(error.WriteFailed, t.leave(testing.io));
-    try testing.expect(t.saved == null);
-    try testing.expect(r.own_entered == null);
-    const master = pair.readFile().handle;
-    try system.setStatusFlags(master, @bitCast(std.posix.O{ .NONBLOCK = true }));
-    const n = std.posix.system.read(master, &seen, seen.len);
-    try testing.expect(std.posix.errno(n) == .SUCCESS);
-    const count: usize = @intCast(n);
-    try testing.expect(std.mem.find(u8, seen[0..count], "\x1b[?2004l") != null);
-    try testing.expect(std.mem.find(u8, seen[0..count], "\x1b[?1049l") != null);
+    try t.raw(testing.io);
+    try t.watchResize(testing.io);
+    internal.giveBack(&t, testing.io);
+    try testing.expect(open_ttys == null);
+    // A closed file has no attributes to read.
+    const after = try attributesOf(testing.io, pair.slaveFile().handle);
+    try expect.equal(before.oflag, after.oflag);
+    try expect.equal(before.iflag, after.iflag);
 }
 
 test "primitive restoration output does not wait for a full descriptor" {

@@ -44,6 +44,9 @@ pub const layers: []const gantry.rules.Layer = &.{
     .{ .name = "session", .patterns = &.{
         "src/session.zig",
     } },
+    .{ .name = "terminal owner", .patterns = &.{
+        "src/terminal.zig",
+    } },
     // The widgets, on the base. They look down at the base through one file,
     // and the root names them last, so the base never reaches them. What
     // several widgets share sits under the widgets; the widgets are peers in

@@ -182,7 +182,7 @@ pub const Session = struct {
     /// own, which sets `parser.mouse_pixels = session.mousePixels()` after
     /// this call and after `setModes`.
     ///
-    /// Raw mode and restoration are the caller's (`Tty.enter` can do them).
+    /// Raw mode and restoration are the caller's; `Terminal` does both.
     /// A live or partial entry returns `AlreadyEntered` and changes nothing,
     /// the unit included.
     pub fn enter(s: *Session, w: *Writer, input: ?*Input, mode: render.Mode, modes: render.Modes) Error!void {
