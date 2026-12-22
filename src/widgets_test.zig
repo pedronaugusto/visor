@@ -18,6 +18,7 @@ test {
     _ = @import("widgets/scrollbar.zig");
     _ = @import("widgets/canvas.zig");
     _ = @import("widgets/canvas_test.zig");
+    _ = @import("widgets/canvas/raster.zig");
     _ = @import("widgets/calendar.zig");
     _ = @import("testing/widget_harness.zig");
     _ = @import("widgets/text_input.zig");

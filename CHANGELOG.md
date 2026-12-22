@@ -96,6 +96,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `TextInput.draw` reads the text once, and from the first row it shows, where it read the whole text three times; `TextInput.place` stops at the cursor's row and `Buffer.moveRows` at the row it moves to.
 - A `Canvas` circle or disc drawn in cells tests the marks around it, where it tested every mark of the window.
 - `Canvas` lines and polylines whose points are inside the plane are drawn from the points as they are, with no clipping arithmetic.
+- A line on a `Canvas` pixel surface visits in each row the pixels beside it, where it visited the whole box around it: a slanted line costs its length and not its area.
 
 ## [0.6.1] - 2026-12-20
 

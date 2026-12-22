@@ -1,6 +1,8 @@
 //! RGBA storage and bounded, antialiased terminal drawing primitives.
 //! Pixels are straight alpha. No palette, glow, transport or clock lives here.
+const builtin = @import("builtin");
 const std = @import("std");
+const aegis = @import("../../dependencies.zig").aegis;
 const visor = @import("../base.zig");
 
 pub const Blend = enum { normal, additive };
@@ -105,16 +107,40 @@ pub const Surface = struct {
         const length = dx * dx + dy * dy;
         var y = area[1];
         while (y < area[3]) : (y += 1) {
-            var x = area[0];
-            while (x < area[2]) : (x += 1) {
+            const py: f64 = @floatFromInt(y);
+            const across = s.reached(a, b, r, py);
+            var x = @max(area[0], across[0]);
+            const end = @min(area[2], across[1]);
+            while (x < end) : (x += 1) {
+                if (builtin.is_test) _ = test_access.visited.fetchAddWrapping(.fromRaw(1), .monotonic);
                 const px: f64 = @floatFromInt(x);
-                const py: f64 = @floatFromInt(y);
                 const t = if (length == 0) 0 else std.math.clamp(((px - a[0]) * dx + (py - a[1]) * dy) / length, 0, 1);
                 const ex = px - a[0] - t * dx;
                 const ey = py - a[1] - t * dy;
                 s.blend(x, y, paint, std.math.clamp(r + 0.5 - @sqrt(ex * ex + ey * ey), 0, 1));
             }
         }
+    }
+
+    /// The pixels of row `py` a stroke of half width `r` from `a` to `b` can
+    /// cover: the first, and one past the last. A pixel is covered from no
+    /// further than `r` and a half, so only the part of the segment whose
+    /// height is that near the row counts, and that much to its sides.
+    /// Widened by more than what the arithmetic here and of a pixel's own
+    /// distance rounds, so no pixel with any coverage is left out.
+    fn reached(s: *const Surface, a: [2]f64, b: [2]f64, r: f64, py: f64) [2]u32 {
+        const extent = @abs(a[0]) + @abs(a[1]) + @abs(b[0]) + @abs(b[1]) + r + @as(f64, @floatFromInt(s.width)) + @as(f64, @floatFromInt(s.height));
+        const reach = r + 0.5 + extent * 1e-12;
+        const dx = b[0] - a[0];
+        const dy = b[1] - a[1];
+        // Where along the segment it enters and leaves the row's reach.
+        var from = a[0];
+        var to = b[0];
+        if (dy != 0) {
+            from = a[0] + std.math.clamp((py - reach - a[1]) / dy, 0, 1) * dx;
+            to = a[0] + std.math.clamp((py + reach - a[1]) / dy, 0, 1) * dx;
+        }
+        return .{ edge(@ceil(@min(from, to) - reach), s.width), edge(@floor(@max(from, to) + reach) + 1, s.width) };
     }
 
     /// A circle transformed into an ellipse by the plot's axes.
@@ -203,4 +229,81 @@ fn valid(p: [2]f64) bool {
 // Squared distances and ellipse gradients stay within f64 in this range.
 fn needsWide(p: [2]f64) bool {
     return @abs(p[0]) > 1e50 or @abs(p[1]) > 1e50;
+}
+
+/// How many pixels strokes have visited, for the test that bounds it.
+const test_access = if (builtin.is_test) struct {
+    const Count = aegis.units.Count(struct {}, usize);
+    var visited: aegis.Atomic(Count) = .init(.fromRaw(0));
+} else struct {};
+
+const testing = std.testing;
+const shakedown = @import("shakedown");
+const gen = shakedown.gen;
+const expect = shakedown.expect;
+
+test "a slanted stroke visits the pixels beside it in each row, and not the box around it" {
+    for ([_]u32{ 50, 200 }) |side| {
+        var s: Surface = try .init(testing.allocator, side, side);
+        defer s.deinit();
+        const last: f64 = @floatFromInt(side - 1);
+        const before = test_access.visited.load(.monotonic).raw();
+        s.line(.{ 0, 0 }, .{ last, last }, .{});
+        const visited = test_access.visited.load(.monotonic).raw() - before;
+        // One pixel wide: two columns either way of the row's own, no more.
+        try testing.expect(visited >= side);
+        try testing.expect(visited <= 5 * side);
+    }
+}
+
+test "a stroke is the pixels a visit to every pixel of its box gives" {
+    try shakedown.check(testing.allocator, {}, struct {
+        fn body(_: void, case: *shakedown.Case) !void {
+            const src = case.source;
+            const width = gen.intRange(src, u32, 1, 24);
+            const height = gen.intRange(src, u32, 1, 24);
+            const a: [2]f64 = .{ coordinate(src), coordinate(src) };
+            // Level and upright strokes, and ones a hair off either, are
+            // where the row's part of the segment is hardest to find.
+            const near = gen.oneOf(src, f64, &.{ 0, 1e-300, -1e-14, 1e-9, -1e-3 });
+            const b: [2]f64 = switch (gen.intRange(src, u8, 0, 3)) {
+                0 => .{ coordinate(src), a[1] + near },
+                1 => .{ a[0] + near, coordinate(src) },
+                else => .{ coordinate(src), coordinate(src) },
+            };
+            const paint: Paint = .{
+                .rgba = .{ 200, 100, 50, gen.oneOf(src, u8, &.{ 255, 128, 1 }) },
+                .blend = gen.oneOf(src, Blend, &.{ .normal, .additive }),
+                .width = gen.oneOf(src, f64, &.{ 1e-3, 0.5, 1, 1.75, 6, 80, 1e20 }),
+            };
+            var drawn: Surface = try .init(testing.allocator, width, height);
+            defer drawn.deinit();
+            var want: Surface = try .init(testing.allocator, width, height);
+            defer want.deinit();
+            drawn.line(a, b, paint);
+
+            const r = paint.width / 2;
+            const dx = b[0] - a[0];
+            const dy = b[1] - a[1];
+            const length = dx * dx + dy * dy;
+            const area = want.box(.{ @min(a[0], b[0]) - r - 0.5, @min(a[1], b[1]) - r - 0.5 }, .{ @max(a[0], b[0]) + r + 0.5, @max(a[1], b[1]) + r + 0.5 });
+            for (0..height) |y| for (0..width) |x| {
+                if (x < area[0] or x >= area[2] or y < area[1] or y >= area[3]) continue;
+                const px: f64 = @floatFromInt(x);
+                const py: f64 = @floatFromInt(y);
+                const t = if (length == 0) 0 else std.math.clamp(((px - a[0]) * dx + (py - a[1]) * dy) / length, 0, 1);
+                const ex = px - a[0] - t * dx;
+                const ey = py - a[1] - t * dy;
+                want.blend(@intCast(x), @intCast(y), paint, std.math.clamp(r + 0.5 - @sqrt(ex * ex + ey * ey), 0, 1));
+            };
+            try expect.equalSlices(u8, want.pixels(), drawn.pixels());
+        }
+    }.body, .{});
+}
+
+/// A pixel coordinate: most of the time one in or near a small surface, a
+/// fraction of a pixel included, and otherwise one far outside it.
+fn coordinate(src: *shakedown.Source) f64 {
+    if (gen.intRange(src, u8, 0, 7) == 0) return gen.oneOf(src, f64, &.{ 0, 1e-300, 1e6, -1e6, 1e13, -1e30, 1e49 });
+    return @as(f64, @floatFromInt(gen.intRange(src, u16, 0, 800))) / 16 - 12;
 }
