@@ -123,7 +123,7 @@ pub const Graphemes = struct {
 
     /// The next cluster and where it starts, or null at the end.
     pub fn nextAt(g: *Graphemes) ?struct { bytes: []const u8, start: usize } {
-        if (builtin.is_test) _ = test_access.steps.fetchAddWrapping(.fromRaw(1), .monotonic);
+        if (builtin.is_test and !@inComptime()) _ = test_access.steps.fetchAddWrapping(.fromRaw(1), .monotonic);
         const at = g.own_at;
         if (at >= g.ascii_end) g.readAscii();
         if (at < g.ascii_end) {
@@ -158,9 +158,9 @@ pub const Graphemes = struct {
 /// whichever way the cluster is measured.
 pub fn graphemeWidth(grapheme: []const u8, measure: Measure) u16 {
     if (grapheme.len == 1 and grapheme[0] >= 0x20 and grapheme[0] < 0x7f) return 1;
-    if (builtin.is_test) _ = test_access.lookups.fetchAddWrapping(.fromRaw(1), .monotonic);
-    switch (measure) {
-        .wcwidth => return codepointsWidth(grapheme),
+    if (builtin.is_test and !@inComptime()) _ = test_access.lookups.fetchAddWrapping(.fromRaw(1), .monotonic);
+    switch (measure.method) {
+        .wcwidth => return codepointsWidth(grapheme, measure.ambiguous),
         .unicode => {
             const whole = clusterColumns(grapheme, measure.ambiguous);
             return if (whole != 0 and !standsAlone(grapheme, whole, measure.ambiguous)) 0 else whole;
@@ -519,6 +519,7 @@ pub fn fitEnd(str: []const u8, cols: u16, ellipsis: []const u8, measure: Measure
 }
 
 /// How much text has been read, for the tests that bound what a drawing reads.
+/// What is read at compile time is not counted: there is no counter there.
 pub const test_access = if (builtin.is_test) struct {
     const Count = aegis.units.Count(struct {}, usize);
     var steps: aegis.Atomic(Count) = .init(.fromRaw(0));
@@ -782,6 +783,15 @@ test "no wrapping reads a line as far as the row's edge, however long the line i
     try expect.equal(@as(usize, 2), wrap("abcd\n", 3, .none, .unicode, &rows));
     try expect.equal(Row{ .start = 5, .end = 5, .columns = 0 }, rows[1]);
     try expect.equal(@as(usize, 1), wrap("abcd\nef", 3, .none, .unicode, rows[0..1]));
+}
+
+test "clusters are found at compile time, where nothing is counted" {
+    const second = comptime found: {
+        var it: Graphemes = .init("ab");
+        _ = it.next();
+        break :found it.next().?;
+    };
+    try testing.expectEqualStrings("b", second);
 }
 
 test "a wide grapheme never straddles the end of a row" {

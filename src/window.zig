@@ -72,11 +72,11 @@ pub fn WindowApi(comptime screen_module: type) type {
                 aegis.assert.invariant(!step.isEmpty(), "each glyph is a step past the last");
                 const inside = area.intersect(.fromSize(w.size()));
                 if (inside.isEmpty()) return;
-                const text = (try screen_module.internal.printable(glyph, w.own_screen.method)) orelse return;
+                const text = (try screen_module.internal.printable(glyph, w.own_screen.measure)) orelse return;
                 // One cell serves every place unless an ink styles each apart,
                 // the glyph is pooled, or measured by codepoint it takes a
                 // cell for each part.
-                const whole = text.method != .wcwidth or textmod.combinesOnly(text.bytes);
+                const whole = text.measure.method != .wcwidth or textmod.combinesOnly(text.bytes);
                 const same: ?Cell = if (w.own_ink == null and whole and text.bytes.len <= Cell.Text.max_inline) Window.inlineCell(text, style) else null;
                 var row = inside.row;
                 while (row < inside.bottom()) : (row +|= step.rows) {
