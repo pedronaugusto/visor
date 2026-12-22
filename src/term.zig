@@ -307,12 +307,11 @@ pub const Term = struct {
                 .shape = .{ .kind = if (w == 2) .wide else .narrow, .drift = textmod.disagrees(grapheme, t.scr.measure.ambiguous) },
             }));
         } else {
-            // unreachable: the link is this screen's own and live, and the
-            // grapheme is one sanitized cluster, or one part of one, that
-            // takes columns by this measure -- which `write` draws and never
-            // refuses.
-            t.scr.write(t.col, t.own_row, grapheme, t.style, t.link) catch |err| switch (err) {
-                error.InvalidHandle, error.InvalidCell => unreachable,
+            // unreachable: the link is this screen's own and live. The
+            // grapheme is one sanitized cluster, or one part of one, measured
+            // above by this measure, which is what `writePrintable` asks for.
+            screen_internal.writePrintable(&t.scr, t.col, t.own_row, .{ .bytes = grapheme, .cols = w, .measure = t.scr.measure }, t.style, t.link) catch |err| switch (err) {
+                error.InvalidHandle => unreachable,
                 error.OutOfMemory => return error.OutOfMemory,
             };
         }
@@ -352,7 +351,8 @@ pub const Term = struct {
         @memcpy(buf[0..held.len], held);
         @memcpy(buf[held.len..][0..grapheme.len], grapheme);
         const joined = buf[0 .. held.len + grapheme.len];
-        const w: u16 = @max(left.width(), @min(textmod.graphemeWidth(joined, t.scr.measure), 2));
+        const measured = textmod.graphemeWidth(joined, t.scr.measure);
+        const w: u16 = @max(left.width(), @min(measured, 2));
         var head = at;
         var row = t.own_row;
         if (@as(u32, head) + w > cols) {
@@ -371,7 +371,7 @@ pub const Term = struct {
             .text = text,
             .style = left.style,
             .link = left.link,
-            .shape = .{ .kind = if (w == 2) .wide else .narrow, .drift = textmod.disagrees(joined, t.scr.measure.ambiguous) },
+            .shape = .{ .kind = if (w == 2) .wide else .narrow, .drift = textmod.drifts(joined, measured, t.scr.measure) },
         }));
         t.previous = firstCodepoint(joined);
         t.wrap_pending = false;
@@ -1161,6 +1161,18 @@ test "measuring by codepoint, a cluster of wide codepoints is printed a cell eac
     try t.feed("\u{1f468}\u{200d}\u{1f469}");
     try testing.expectEqualStrings("\u{1f468}\u{200d}", t.screen().textAt(0, 1));
     try testing.expectEqualStrings("\u{1f469}", t.screen().textAt(2, 1));
+}
+
+test "a cluster printed is measured once by each width model" {
+    for ([_]textmod.Method{ .wcwidth, .unicode }) |method| {
+        var t = try made(8, 1);
+        defer t.deinit();
+        t.setMethod(method);
+        const before = textmod.test_access.reads();
+        try t.feed("\u{4e2d}");
+        try expect.equal(@as(usize, 2), textmod.test_access.since(before).lookups);
+        try testing.expectEqualStrings("\u{4e2d}", textAt(&t, 0, 0));
+    }
 }
 
 test "plain text lands where the cursor is" {

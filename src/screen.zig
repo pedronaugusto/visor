@@ -60,12 +60,31 @@ pub const Cursor = struct {
 
 // Cooperation inside the package; this namespace is not exported by visor.
 pub const internal = struct {
-    pub fn printable(text: []const u8, measure: textmod.Measure) Screen.PrintableError!?[]const u8 {
+    /// One cluster as `Screen.write` puts it in the grid, checked and
+    /// measured once: UTF-8 the pool can name, with no control in it, and
+    /// the columns it takes by `measure`, at least one.
+    pub const Printable = struct {
+        bytes: []const u8,
+        cols: u16,
+        measure: textmod.Measure,
+    };
+    pub fn printable(text: []const u8, measure: textmod.Measure) Screen.PrintableError!?Printable {
         return Screen.printable(text, measure);
     }
-    /// Whether `bytes` are one cluster `s` draws in at least one column, as a cell's text must be.
-    pub fn isGlyph(s: *const Screen, bytes: []const u8) bool {
-        return Screen.isGlyph(bytes, s.measure);
+    /// `Screen.write` for a cluster already checked. The link is looked at
+    /// here: a window's ink runs between its own look and this one.
+    pub fn writePrintable(s: *Screen, col: u16, row_n: u16, text: Printable, style: Style, to: Link) (Allocator.Error || Screen.HandleError)!void {
+        if (to != .none and s.target(to) == null) return error.InvalidHandle;
+        return s.writePrintable(col, row_n, text, style, to);
+    }
+    /// `Screen.writeScaled` for a cluster already checked.
+    pub fn writeScaledPrintable(s: *Screen, col: u16, row_n: u16, text: Printable, style: Style, to: Link, scale: u3) (Allocator.Error || Screen.HandleError)!bool {
+        if (to != .none and s.target(to) == null) return error.InvalidHandle;
+        return s.writeScaledPrintable(col, row_n, text, style, to, scale);
+    }
+    /// The columns `s` draws `bytes` in, or zero when they are not one cluster it draws, as a cell's text must be.
+    pub fn glyphColumns(s: *const Screen, bytes: []const u8) u16 {
+        return Screen.glyphColumns(bytes, s.measure);
     }
     pub fn placeCell(s: *Screen, col: u16, row_n: u16, checked: Cell) void {
         s.placeOwnedCell(col, row_n, cellmod.internal.store(checked));
@@ -398,17 +417,18 @@ pub const Screen = struct {
     }
 
     fn validateCell(c: Cell, bytes: []const u8, measure: textmod.Measure) error{InvalidCell}!Cell {
-        try checkGlyph(bytes, measure);
+        const cols = glyphColumns(bytes, measure);
+        if (cols == 0) return error.InvalidCell;
         if (c.shape.reserved != 0 or !std.mem.allEqual(u8, &c.reserved, 0)) return error.InvalidCell;
         if (!c.text.isPooled()) {
             if (c.text.generation() != cellmod.PoolGeneration.fromRaw(0) or !std.mem.allEqual(u8, c.text.buf[c.text.len..], 0)) return error.InvalidCell;
         } else if (c.text.length().compare(.fromRaw(Cell.Text.max_inline)) != .gt) return error.InvalidCell;
         if (c.shape.kind == .spacer_head) {
             if (!Cell.Text.eql(c.text, .space) or c.link != .none or c.shape.scale != 0 or c.shape.drift) return error.InvalidCell;
-        } else if (c.isHead() and textmod.graphemeWidth(bytes, measure) != c.glyphWidth()) return error.InvalidCell;
+        } else if (c.isHead() and cols != c.glyphWidth()) return error.InvalidCell;
         var checked = c;
         checked.setStyle(c.style);
-        if (c.shape.kind != .spacer_head) checked.shape.drift = textmod.disagrees(bytes, measure.ambiguous);
+        if (c.shape.kind != .spacer_head) checked.shape.drift = textmod.drifts(bytes, cols, measure);
         return checked;
     }
 
@@ -429,23 +449,17 @@ pub const Screen = struct {
         s.placeOwnedCell(col, row, cellmod.internal.store(c));
     }
 
-    /// Whether `bytes` are one cluster a terminal measuring by `measure`
-    /// draws in at least one column: UTF-8, no control (C0, DEL or C1), and
-    /// not a cluster that takes no column, which is a different set of
-    /// clusters under each method.
-    fn checkGlyph(bytes: []const u8, measure: textmod.Measure) error{InvalidCell}!void {
-        if (!isGlyph(bytes, measure)) return error.InvalidCell;
-    }
-
-    /// `checkGlyph`'s answer as a value, for a caller that refuses a glyph by
-    /// leaving its cell as it was.
-    fn isGlyph(bytes: []const u8, measure: textmod.Measure) bool {
-        if (bytes.len == 1 and bytes[0] >= 0x20 and bytes[0] < 0x7f) return true;
-        if (bytes.len == 0 or !std.unicode.utf8ValidateSlice(bytes)) return false;
-        if (hasControl(bytes)) return false;
+    /// The columns a terminal measuring by `measure` draws `bytes` in, or
+    /// zero when they are not one cluster it draws: UTF-8, no control (C0,
+    /// DEL or C1), and not a cluster that takes no column, which is a
+    /// different set of clusters under each method.
+    fn glyphColumns(bytes: []const u8, measure: textmod.Measure) u16 {
+        if (bytes.len == 1 and bytes[0] >= 0x20 and bytes[0] < 0x7f) return 1;
+        if (bytes.len == 0 or !std.unicode.utf8ValidateSlice(bytes)) return 0;
+        if (hasControl(bytes)) return 0;
         var clusters = textmod.Graphemes.init(bytes);
-        const first = clusters.next() orelse return false;
-        return first.len == bytes.len and textmod.graphemeWidth(bytes, measure) != 0;
+        const first = clusters.next() orelse return 0;
+        return if (first.len == bytes.len) textmod.graphemeWidth(bytes, measure) else 0;
     }
 
     fn hasControl(bytes: []const u8) bool {
@@ -464,15 +478,15 @@ pub const Screen = struct {
     /// takes no column under `measure` -- a combining mark that begins a
     /// segment, a zero-width space -- are skipped. Only text that is more
     /// than one cluster is the caller's mistake, and returns `InvalidCell`.
-    fn printable(text: []const u8, measure: textmod.Measure) PrintableError!?[]const u8 {
+    fn printable(text: []const u8, measure: textmod.Measure) PrintableError!?internal.Printable {
         if (text.len == 0 or text[0] < 0x20 or text[0] == 0x7f) return null;
         const grapheme = valid(text);
-        if (grapheme.len == 1 and grapheme[0] < 0x80) return grapheme;
+        if (grapheme.len == 1 and grapheme[0] < 0x80) return .{ .bytes = grapheme, .cols = 1, .measure = measure };
         var clusters = textmod.Graphemes.init(grapheme);
         if (clusters.next().?.len != grapheme.len) return error.InvalidCell;
-        // UTF-8 and one cluster by now, so a refusal is a control or no width.
-        if (!isGlyph(grapheme, measure)) return null;
-        return grapheme;
+        if (hasControl(grapheme)) return null;
+        const cols = textmod.graphemeWidth(grapheme, measure);
+        return if (cols == 0) null else .{ .bytes = grapheme, .cols = cols, .measure = measure };
     }
 
     // The grid's own cells have already passed the handle checks.
@@ -568,39 +582,39 @@ pub const Screen = struct {
         to: Link,
     ) DrawError!void {
         if (to != .none and s.target(to) == null) return error.InvalidHandle;
-        const grapheme = (try printable(text, s.measure)) orelse return;
-        const ascii = grapheme.len == 1 and grapheme[0] < 0x80;
-        if (!ascii and s.measure.method == .wcwidth and !textmod.combinesOnly(grapheme)) {
-            var parts: textmod.Parts = .init(grapheme, s.measure.ambiguous);
+        const checked = (try printable(text, s.measure)) orelse return;
+        return s.writePrintable(col, row, checked, style, to);
+    }
+
+    /// `write` for a cluster `printable` passed and a link of this screen's.
+    fn writePrintable(s: *Screen, col: u16, row: u16, text: internal.Printable, style: Style, to: Link) Allocator.Error!void {
+        aegis.assert.invariant(text.cols > 0, "text.cols > 0");
+        const ascii = text.bytes.len == 1 and text.bytes[0] < 0x80;
+        if (!ascii and text.measure.method == .wcwidth and !textmod.combinesOnly(text.bytes)) {
+            var parts: textmod.Parts = .init(text.bytes, text.measure.ambiguous);
             var at: u32 = col;
             while (parts.next()) |part| {
                 if (part.cols == 0) continue;
                 if (at >= s.dimensions().cols) break;
-                try s.writeOne(@intCast(at), row, part.bytes, part.cols, style, to);
+                try s.writeOne(@intCast(at), row, .{ .bytes = part.bytes, .cols = part.cols, .measure = text.measure }, style, to);
                 at += part.cols;
             }
             return;
         }
-        const w = if (ascii) 1 else textmod.graphemeWidth(grapheme, s.measure);
-        aegis.assert.invariant(w > 0, "w > 0");
-        return s.writeOne(col, row, grapheme, @intCast(w), style, to);
+        return s.writeOne(col, row, text, style, to);
     }
 
-    /// One cell's worth of text, already measured at one or two columns.
-    fn writeOne(s: *Screen, col: u16, row: u16, grapheme: []const u8, w: u2, style: Style, to: Link) Allocator.Error!void {
-        const ascii = grapheme.len == 1 and grapheme[0] < 0x80;
-        const t = try s.internShort(grapheme);
+    /// One cell's worth of text, one or two columns wide.
+    fn writeOne(s: *Screen, col: u16, row: u16, text: internal.Printable, style: Style, to: Link) Allocator.Error!void {
+        // Worked out once, here, and read by the drift rule every frame
+        // after: re-measuring a row costs as much as drawing one.
+        const drift = textmod.drifts(text.bytes, text.cols, text.measure);
+        const t = try s.internShort(text.bytes);
         s.placeOwnedCell(col, row, cellmod.internal.store(.{
             .text = t,
             .style = cellmod.canonical(style),
             .link = to,
-            .shape = .{
-                .kind = if (w == 2) .wide else .narrow,
-                // Worked out once, here, and read by the drift rule every
-                // frame after: re-measuring a row costs as much as drawing
-                // one.
-                .drift = if (ascii) false else textmod.disagrees(grapheme, s.measure.ambiguous),
-            },
+            .shape = .{ .kind = if (text.cols == 2) .wide else .narrow, .drift = drift },
         }));
     }
 
@@ -621,27 +635,33 @@ pub const Screen = struct {
         scale: u3,
     ) DrawError!bool {
         if (to != .none and s.target(to) == null) return error.InvalidHandle;
+        const checked = (try printable(text, s.measure)) orelse return scale <= 1;
+        return s.writeScaledPrintable(col, row, checked, style, to, scale);
+    }
+
+    /// `writeScaled` for a cluster `printable` passed and a link of this
+    /// screen's.
+    fn writeScaledPrintable(s: *Screen, col: u16, row: u16, text: internal.Printable, style: Style, to: Link, scale: u3) Allocator.Error!bool {
         if (scale <= 1) {
-            try s.write(col, row, text, style, to);
+            try s.writePrintable(col, row, text, style, to);
             return true;
         }
-        const grapheme = (try printable(text, s.measure)) orelse return false;
-        const ascii = grapheme.len == 1 and grapheme[0] < 0x80;
+        aegis.assert.invariant(text.cols > 0, "text.cols > 0");
+        const ascii = text.bytes.len == 1 and text.bytes[0] < 0x80;
         // A cluster a terminal measuring by codepoint splits across cells
         // is not one glyph to scale.
-        if (!ascii and s.measure.method == .wcwidth and !textmod.combinesOnly(grapheme)) return false;
-        const w = if (ascii) 1 else textmod.graphemeWidth(grapheme, s.measure);
-        aegis.assert.invariant(w > 0, "w > 0");
-        if (@as(u32, col) + @as(u32, w) * scale > s.dimensions().cols) return false;
+        if (!ascii and text.measure.method == .wcwidth and !textmod.combinesOnly(text.bytes)) return false;
+        if (@as(u32, col) + @as(u32, text.cols) * scale > s.dimensions().cols) return false;
         if (@as(u32, row) + scale > s.dimensions().rows) return false;
-        const t = try s.internShort(grapheme);
+        const drift = textmod.drifts(text.bytes, text.cols, text.measure);
+        const t = try s.internShort(text.bytes);
         s.placeOwnedCell(col, row, cellmod.internal.store(.{
             .text = t,
             .style = cellmod.canonical(style),
             .link = to,
             .shape = .{
-                .kind = if (w == 2) .wide else .narrow,
-                .drift = if (ascii) false else textmod.disagrees(grapheme, s.measure.ambiguous),
+                .kind = if (text.cols == 2) .wide else .narrow,
+                .drift = drift,
                 .scale = scale,
             },
         }));
@@ -1966,6 +1986,30 @@ test "a cell's glyph is printable by the screen's own width method" {
     try s.writeOwnedCell(1, 0, mark);
     s.measure = .unicode;
     try expect.failure(error.InvalidCell, s.writeOwnedCell(1, 0, mark));
+}
+
+test "a cluster is found once and measured once by each width model, however it reaches the grid" {
+    const text_access = textmod.test_access;
+    for ([_]textmod.Method{ .wcwidth, .unicode }) |method| {
+        var s = try made(4, 2);
+        defer s.deinit();
+        s.measure = .{ .method = method };
+        for ([_][]const u8{ "\u{4e2d}", "e\u{301}" }) |cluster| {
+            const once: text_access.Reads = .{ .steps = 1, .lookups = 2 };
+            var before = text_access.reads();
+            try s.write(0, 0, cluster, .{}, .none);
+            try expect.equal(once, text_access.since(before));
+            before = text_access.reads();
+            try s.window().write(0, 0, cluster, .{}, .none);
+            try expect.equal(once, text_access.since(before));
+            before = text_access.reads();
+            _ = try s.cell(s.readCell(0, 0).?);
+            try expect.equal(once, text_access.since(before));
+            before = text_access.reads();
+            try testing.expect(try s.window().writeScaled(0, 0, cluster, .{}, .none, 2));
+            try expect.equal(once, text_access.since(before));
+        }
+    }
 }
 
 test "text a terminal draws nothing for is skipped, under every width method" {

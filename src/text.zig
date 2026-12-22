@@ -832,6 +832,26 @@ pub fn disagrees(grapheme: []const u8, ambiguous: Ambiguous) bool {
         graphemeWidth(grapheme, .{ .method = .unicode, .ambiguous = ambiguous });
 }
 
+/// `disagrees` for a cluster already measured: `cols` is its width by
+/// `measure`, so only the model that did not measure it is asked.
+pub fn drifts(grapheme: []const u8, cols: u16, measure: Measure) bool {
+    if (grapheme.len == 1 and grapheme[0] >= 0x20 and grapheme[0] < 0x7f) return false;
+    return switch (measure.method) {
+        .wcwidth => cols != graphemeWidth(grapheme, .{ .method = .unicode, .ambiguous = measure.ambiguous }),
+        .unicode => cols != graphemeWidth(grapheme, .{ .method = .wcwidth, .ambiguous = measure.ambiguous }),
+        // A told width is neither model's.
+        .explicit => disagrees(grapheme, measure.ambiguous),
+    };
+}
+
+test "a measured cluster drifts exactly when the two models disagree about it" {
+    const clusters = [_][]const u8{ "a", "\u{7f}", "\u{e9}", "e\u{301}", "\u{4e2d}", "\u{301}", "\u{26a0}\u{fe0f}", "\u{200b}", "\u{1f469}\u{200d}\u{1f680}", "\u{d4e}a", "\u{1f3fd}", "\u{1f1e6}\u{1f1e7}", "\xe4\xb8", "\u{1100}\u{1161}" };
+    for (clusters) |g| for ([_]Method{ .wcwidth, .unicode, .explicit }) |method| for ([_]Ambiguous{ .narrow, .wide }) |ambiguous| {
+        const measure: Measure = .{ .method = method, .ambiguous = ambiguous };
+        try expect.equal(disagrees(g, ambiguous), drifts(g, graphemeWidth(g, measure), measure));
+    };
+}
+
 test "the canonical disagreement is the warning sign with a presentation selector" {
     // U+26A0 followed by VS16: a narrow dingbat and a zero-width combiner to
     // one model, a wide emoji to the other.
