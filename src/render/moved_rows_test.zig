@@ -17,6 +17,7 @@
 
 const std = @import("std");
 const render = @import("../render.zig");
+const rows_access = @import("moved_rows.zig").test_access;
 const Screen = @import("../screen.zig").Screen;
 const term = @import("../term.zig");
 const Renderer = render.Renderer;
@@ -127,6 +128,35 @@ test "a frame that is not a scroll is not written as one" {
     const stats = try f.draw();
     try expect.equal(@as(u32, 0), stats.scrolled);
     try testing.expect(std.mem.find(u8, f.out.written(), "S") == null);
+}
+
+test "a frame cleared and drawn the same but for one row hashes no row" {
+    var f: Fixture = try .init(testing.allocator, 10, 12);
+    defer f.deinit();
+    try f.number();
+    _ = try f.draw();
+
+    f.screen.clear();
+    try f.number();
+    try f.screen.write(5, 3, "x", .{}, .none);
+    const before = rows_access.hashed();
+    const stats = try f.draw();
+    try expect.equal(before, rows_access.hashed());
+    try expect.equal(@as(u32, 0), stats.scrolled);
+    try testing.expect(std.mem.find(u8, f.out.written(), "x") != null);
+}
+
+test "a scroll inside the screen hashes a row that stayed once, and one that changed twice" {
+    var f: Fixture = try .init(testing.allocator, 10, 12);
+    defer f.deinit();
+    try f.number();
+    _ = try f.draw();
+
+    f.screen.scroll(.{ .col = 0, .row = 2, .cols = 10, .rows = 8 }, 1);
+    const before = rows_access.hashed();
+    const stats = try f.draw();
+    try testing.expect(stats.scrolled > 0);
+    try expect.equal(@as(usize, 4 + 2 * 8), rows_access.hashed() - before);
 }
 
 test "the detector is off unless the caller asks for it" {

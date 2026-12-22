@@ -1779,9 +1779,9 @@ pub const Renderer = struct {
 
     /// How the cluster at `col` goes out so that it lands in its own cell.
     fn landing(r: *const Renderer, comptime fit: Profile, s: *Screen, row: u16, col: u16, c: Cell, text: []const u8, caps: Caps) Landing {
-        if (r.marksApart(c, text, caps)) return .by_codepoint;
+        if (r.marksApart(c, text)) return .by_codepoint;
         const left = joinedTo(fit, s, row, col, c, text, caps) orelse return .plain;
-        if (apartFits(c, text)) return .by_codepoint;
+        if (apartFits(c, text, caps)) return .by_codepoint;
         // One that would join a blank as well: no order of writing keeps it
         // apart.
         if (textmod.joinsCell(" ", text)) return .plain;

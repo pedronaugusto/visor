@@ -15,6 +15,7 @@
 //! What this file will never do: guess. A row that matches by hash and not by
 //! cells is not a match.
 
+const builtin = @import("builtin");
 const std = @import("std");
 const morse = @import("../dependencies.zig").morse;
 const cellmod = @import("../cell.zig");
@@ -79,13 +80,23 @@ pub fn Rows(comptime render: type) type {
             if (s.damage.count() < min_dirty_rows) return null;
             for (r.force) |f| if (f) return null;
 
+            // Fewer rows that changed than an offset must explain is no
+            // scroll, however many were cleared and drawn the same.
+            var changed: u32 = 0;
+            for (0..rows) |i| {
+                if (!rowsEqual(fit, screen.internal.row(s, @intCast(i)), render.internal.prevRow(r, @intCast(i)), caps)) changed += 1;
+                if (changed == min_moved_rows) break;
+            } else return null;
+
             // Two hashes a row, this frame's and the last one's, sized at resize.
             assert(r.hashes.len == @as(usize, rows) * 2, "r.hashes.len == @as(usize, rows) * 2");
             const now = r.hashes[0..rows];
             const was = r.hashes[rows..][0..rows];
             for (0..rows) |i| {
-                now[i] = hashRow(fit, screen.internal.row(s, @intCast(i)), caps);
-                was[i] = hashRow(fit, render.internal.prevRow(r, @intCast(i)), caps);
+                const held = screen.internal.row(s, @intCast(i));
+                const before = render.internal.prevRow(r, @intCast(i));
+                now[i] = hashRow(fit, held, caps);
+                was[i] = if (rowsEqual(fit, held, before, caps)) now[i] else hashRow(fit, before, caps);
             }
 
             const offset = bestOffset(now, was) orelse return null;
@@ -126,6 +137,7 @@ pub fn Rows(comptime render: type) type {
         /// A row's contents as one number, so two frames can be compared row by row
         /// before they are compared cell by cell.
         fn hashRow(comptime fit: Profile, cells: []const Cell, caps: Caps) u64 {
+            if (builtin.is_test) _ = test_access.hashes.fetchAddWrapping(.fromRaw(1), .monotonic);
             if (render.heldAs(fit, caps)) return std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(cells));
             // What the terminal shows, a stretch of cells at a time: fed to the hash
             // one cell at a time, the streaming state costs more than the hashing.
@@ -241,3 +253,13 @@ fn longestBand(now: []const u64, was: []const u64, offset: i32) ?struct { first:
     if (best_first < 0) return null;
     return .{ .first = @intCast(best_first), .last = @intCast(best_last) };
 }
+
+pub const test_access = if (builtin.is_test) struct {
+    const Count = aegis.units.Count(struct {}, usize);
+    var hashes: aegis.Atomic(Count) = .init(.fromRaw(0));
+
+    /// Rows hashed so far.
+    pub fn hashed() usize {
+        return hashes.load(.monotonic).raw();
+    }
+} else struct {};

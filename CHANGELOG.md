@@ -100,6 +100,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A sixel picture stored as indexed pixels is sent in the registers its pixels name, with no color looked up a pixel; one with more registers than the terminal has finds the nearest of each once.
 - `Layers` keeps one buffer to cut sixel pictures in, as long as the largest one's pixels, where it kept one of four bytes a pixel for every picture.
 - Under mode 2027 a frame holds each cluster that is not ASCII against the cell on its left once, where it did so twice.
+- With `Caps.scroll_detection`, a frame in which fewer than two rows changed is not searched for a scroll, however many rows were cleared and drawn the same.
 
 ## [0.6.1] - 2026-12-20
 
