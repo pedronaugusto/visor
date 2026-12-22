@@ -16,6 +16,9 @@
 const std = @import("std");
 const visor = @import("../widgets/base.zig");
 
+/// How much text has been read, for a widget's test to bound.
+pub const text_access = @import("../text.zig").test_access;
+
 const testing = std.testing;
 const expect = @import("shakedown").expect;
 

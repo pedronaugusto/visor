@@ -80,6 +80,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Markdown.Document.init` bounds the empty cells it fills short table rows with, as cmark-gfm does: a document whose cells pass its length in bytes by more than 524,288 fails with `ExpansionTooLarge`, so the cells a document holds are bounded by its size.
 - `TextInput.Buffer.reset` and `replaceAll` change nothing when their allocation fails: the text, the cursor, the selection and the history stay as they were. Undoing a `replaceAll` puts back the selection it replaced, as undoing any other edit does.
 
+### Changed
+
+- An unwrapped `Paragraph` reads only the rows it draws, as far as the window's edge: a row above `scroll` costs the search for its newline, and `rowCount` counts newlines, so a long log costs the same wherever it is scrolled to but for that search. `wrap` under `.none` passes over what it drops the same way.
+
 ## [0.6.1] - 2026-12-20
 
 ### Changed

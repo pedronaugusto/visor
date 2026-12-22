@@ -55,14 +55,20 @@ pub const Paragraph = struct {
     ///
     /// What a scrollbar's content length is, and what a caller clamps its
     /// own scroll against. Counts every row, which costs one pass over the
-    /// text and no memory.
+    /// text and no memory; with nothing wrapped, only its newlines are
+    /// looked for.
     pub fn rowCount(p: Paragraph, cols: u16, measure: visor.Measure) usize {
         if (cols == 0) return 0;
         var total: usize = 0;
         for (p.lines) |line| {
-            var ended: Ended = .init(line.text, p.scroll_columns, measure);
-            while (ended.next()) |body| {
-                var it: Rows = .init(body, cols, p.wrap, measure);
+            // Unwrapped, a piece is one row whatever is in it.
+            if (p.wrap == .none) {
+                total += std.mem.countScalar(u8, line.text, '\n') + 1;
+                continue;
+            }
+            var ended: Ended = .init(line.text);
+            while (ended.next()) |piece| {
+                var it: Rows = .init(skipColumns(piece, p.scroll_columns, measure), cols, p.wrap, measure);
                 while (it.next()) |_| total += 1;
             }
         }
@@ -76,11 +82,18 @@ pub const Paragraph = struct {
         var row: u16 = 0;
         const measure = win.screen().measure;
         for (p.lines) |line| {
-            // The columns come off before the wrap, because a row that was
-            // cut to the window's width and then shifted left would be a
-            // window on a window.
-            var ended: Ended = .init(line.text, p.scroll_columns, measure);
-            while (ended.next()) |body| {
+            var ended: Ended = .init(line.text);
+            while (ended.next()) |piece| {
+                // Unwrapped, a piece is one row whatever is in it, so one
+                // above the window is passed without being read.
+                if (p.wrap == .none and produced < p.scroll) {
+                    produced += 1;
+                    continue;
+                }
+                // The columns come off before the wrap, because a row that
+                // was cut to the window's width and then shifted left would
+                // be a window on a window.
+                const body = skipColumns(piece, p.scroll_columns, measure);
                 var it: Rows = .init(body, win.cols(), p.wrap, measure);
                 while (it.next()) |r| {
                     if (produced < p.scroll) {
@@ -88,9 +101,8 @@ pub const Paragraph = struct {
                         continue;
                     }
                     produced += 1;
-                    if (row >= win.rows()) return;
                     const text = body[r.start..r.end];
-                    const taken = @min(visor.width(text, measure), win.cols());
+                    const taken = @min(r.columns, win.cols());
                     _ = try win.printSegment(.{
                         .text = text,
                         .style = line.style,
@@ -101,6 +113,7 @@ pub const Paragraph = struct {
                         .wrap = .none,
                     });
                     row += 1;
+                    if (row >= win.rows()) return;
                 }
             }
         }
@@ -108,30 +121,26 @@ pub const Paragraph = struct {
 };
 
 /// A line's text cut at the newlines that end its rows, each piece without
-/// its line break and with the skipped columns off its left. Never empty: a
-/// text with no newline is one piece, and so is an empty one.
+/// its line break. Never empty: a text with no newline is one piece, and so
+/// is an empty one.
 const Ended = struct {
     /// What is left of the text, or null after the last piece.
     rest: ?[]const u8,
-    /// How many columns come off each piece.
-    skip: u16,
-    /// What clusters are measured by.
-    measure: visor.Measure,
 
-    fn init(text: []const u8, skip: u16, measure: visor.Measure) Ended {
-        return .{ .rest = text, .skip = skip, .measure = measure };
+    fn init(text: []const u8) Ended {
+        return .{ .rest = text };
     }
 
     fn next(e: *Ended) ?[]const u8 {
         const text = e.rest orelse return null;
         const newline = std.mem.findScalar(u8, text, '\n') orelse {
             e.rest = null;
-            return skipColumns(text, e.skip, e.measure);
+            return text;
         };
         e.rest = text[newline + 1 ..];
         // A carriage return before the newline is part of the line break.
         const end = if (newline > 0 and text[newline - 1] == '\r') newline - 1 else newline;
-        return skipColumns(text[0..end], e.skip, e.measure);
+        return text[0..end];
     }
 };
 
@@ -211,6 +220,7 @@ fn skipColumns(text: []const u8, n: u16, measure: visor.Measure) []const u8 {
 const testing = std.testing;
 const expect = @import("shakedown").expect;
 const Harness = @import("../testing/widget_harness.zig").Harness;
+const text_access = @import("../testing/widget_harness.zig").text_access;
 
 test "a paragraph wraps by word and stops at the last row" {
     var h: Harness = try .init(testing.allocator, 12, 3);
@@ -241,6 +251,30 @@ test "a paragraph scrolls by rows and counts them" {
         \\four
         \\
     );
+}
+
+test "an unwrapped paragraph reads only the rows it draws, and only as far as the window's edge" {
+    const drawn = 10;
+    const long = corpus.repeat(corpus.repeat("a", 100) ++ "\n", 1000);
+    const short = corpus.repeat(corpus.repeat("a", 90) ++ "\n", drawn);
+    for ([_]Align{ .left, .center, .right }) |where| {
+        var scrolled: Harness = try .init(testing.allocator, 80, drawn);
+        defer scrolled.deinit();
+        var whole: Harness = try .init(testing.allocator, 80, drawn);
+        defer whole.deinit();
+
+        var before = text_access.reads();
+        try (Paragraph{ .lines = &.{.{ .text = short }}, .where = where }).draw(whole.window());
+        const least = text_access.since(before).steps;
+        before = text_access.reads();
+        try (Paragraph{ .lines = &.{.{ .text = long }}, .where = where, .scroll = 990 }).draw(scrolled.window());
+        try expect.equal(least, text_access.since(before).steps);
+        try testing.expectEqualStrings(try whole.frame(), try scrolled.frame());
+    }
+
+    const before = text_access.reads();
+    try expect.equal(@as(usize, 1001), (Paragraph{ .lines = &.{.{ .text = long }} }).rowCount(80, .unicode));
+    try expect.equal(@as(usize, 0), text_access.since(before).steps);
 }
 
 test "a paragraph aligns each row in the window's width" {

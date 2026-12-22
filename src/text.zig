@@ -13,6 +13,7 @@
 //! cells does not need them, and a terminal that does has its own.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const corpus = @import("shakedown").corpus;
 const deps = @import("dependencies.zig");
 const xenoglyph = deps.xenoglyph;
@@ -122,6 +123,7 @@ pub const Graphemes = struct {
 
     /// The next cluster and where it starts, or null at the end.
     pub fn nextAt(g: *Graphemes) ?struct { bytes: []const u8, start: usize } {
+        if (builtin.is_test) _ = test_access.steps.fetchAddWrapping(.fromRaw(1), .monotonic);
         const at = g.own_at;
         if (at >= g.ascii_end) g.readAscii();
         if (at < g.ascii_end) {
@@ -156,8 +158,9 @@ pub const Graphemes = struct {
 /// whichever way the cluster is measured.
 pub fn graphemeWidth(grapheme: []const u8, measure: Measure) u16 {
     if (grapheme.len == 1 and grapheme[0] >= 0x20 and grapheme[0] < 0x7f) return 1;
-    switch (measure.method) {
-        .wcwidth => return codepointsWidth(grapheme, measure.ambiguous),
+    if (builtin.is_test) _ = test_access.lookups.fetchAddWrapping(.fromRaw(1), .monotonic);
+    switch (measure) {
+        .wcwidth => return codepointsWidth(grapheme),
         .unicode => {
             const whole = clusterColumns(grapheme, measure.ambiguous);
             return if (whole != 0 and !standsAlone(grapheme, whole, measure.ambiguous)) 0 else whole;
@@ -401,8 +404,8 @@ pub fn wrap(str: []const u8, cols: u16, mode: Wrap, measure: Measure, rows_out: 
     var break_columns: u16 = 0;
     // Whether the spaces ahead are the ones the last break swallowed.
     var swallowing = false;
-    // Where in `str` the iterator's string starts: a break begins it again
-    // at the start of the next row.
+    // Where in `str` the iterator's string starts: a break, and a line cut
+    // under `.none`, begin it again at the start of the next row.
     var base: usize = 0;
     var it: Graphemes = .init(str);
 
@@ -428,21 +431,15 @@ pub fn wrap(str: []const u8, cols: u16, mode: Wrap, measure: Measure, rows_out: 
         if (@as(u32, row.columns) + w > cols) {
             if (mode == .none) {
                 // Everything to the end of this line is dropped, but a
-                // newline still starts a row.
-                while (it.nextAt()) |skip| {
-                    if (isLineBreak(skip.bytes)) {
-                        const after = base + skip.start + skip.bytes.len;
-                        rows_out[written] = .{ .start = row.start, .end = at, .columns = row.columns };
-                        written += 1;
-                        if (written == rows_out.len) return written;
-                        row = .{ .start = after, .end = after, .columns = 0 };
-                        break;
-                    }
-                } else {
-                    rows_out[written] = .{ .start = row.start, .end = at, .columns = row.columns };
-                    return written + 1;
-                }
-                break_at = null;
+                // newline still starts a row. A newline always ends its
+                // cluster, so the next row is read from the byte after it.
+                rows_out[written] = .{ .start = row.start, .end = at, .columns = row.columns };
+                written += 1;
+                const newline = std.mem.findScalarPos(u8, str, at, '\n') orelse return written;
+                if (written == rows_out.len) return written;
+                base = newline + 1;
+                it = .init(str[base..]);
+                row = .{ .start = base, .end = base, .columns = 0 };
                 continue;
             }
             // A cluster wider than the whole row takes a row of its own
@@ -520,6 +517,28 @@ pub fn fitEnd(str: []const u8, cols: u16, ellipsis: []const u8, measure: Measure
     }
     return str[str.len..];
 }
+
+/// How much text has been read, for the tests that bound what a drawing reads.
+pub const test_access = if (builtin.is_test) struct {
+    const Count = aegis.units.Count(struct {}, usize);
+    var steps: aegis.Atomic(Count) = .init(.fromRaw(0));
+    var lookups: aegis.Atomic(Count) = .init(.fromRaw(0));
+
+    /// Clusters looked for by `Graphemes`, and clusters `graphemeWidth`
+    /// measured from the tables, which printable ASCII never is.
+    pub const Reads = struct { steps: usize, lookups: usize };
+
+    /// Everything read so far.
+    pub fn reads() Reads {
+        return .{ .steps = steps.load(.monotonic).raw(), .lookups = lookups.load(.monotonic).raw() };
+    }
+
+    /// What was read after `before`.
+    pub fn since(before: Reads) Reads {
+        const now = reads();
+        return .{ .steps = now.steps - before.steps, .lookups = now.lookups - before.lookups };
+    }
+} else struct {};
 
 const testing = std.testing;
 const expect = @import("shakedown").expect;
@@ -744,6 +763,25 @@ test "no wrapping drops the rest of the line and keeps the next" {
     try expect.equal(@as(usize, 2), n);
     try testing.expectEqualStrings("abc", str[rows[0].start..rows[0].end]);
     try testing.expectEqualStrings("gh", str[rows[1].start..rows[1].end]);
+}
+
+test "no wrapping reads a line as far as the row's edge, however long the line is" {
+    const long = corpus.repeat("a", 4096) ++ "\r\ngh";
+    var rows: [8]Row = undefined;
+    const before = test_access.reads();
+    const n = wrap(long, 3, .none, .unicode, &rows);
+    // Four clusters to the edge of the first row, and the second row's two
+    // and its end.
+    try expect.equal(@as(usize, 7), test_access.since(before).steps);
+    try expect.equal(@as(usize, 2), n);
+    try testing.expectEqualStrings("aaa", long[rows[0].start..rows[0].end]);
+    try testing.expectEqualStrings("gh", long[rows[1].start..rows[1].end]);
+
+    // A cut line whose newline ends the text is followed by an empty row,
+    // and rows past what the caller has room for are left.
+    try expect.equal(@as(usize, 2), wrap("abcd\n", 3, .none, .unicode, &rows));
+    try expect.equal(Row{ .start = 5, .end = 5, .columns = 0 }, rows[1]);
+    try expect.equal(@as(usize, 1), wrap("abcd\nef", 3, .none, .unicode, rows[0..1]));
 }
 
 test "a wide grapheme never straddles the end of a row" {
