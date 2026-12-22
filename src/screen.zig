@@ -706,12 +706,7 @@ pub const Screen = struct {
 
     /// Every cell blank and default.
     pub fn clear(s: *Screen) void {
-        const blank: StoredCell = .blank(.{});
-        for (s.own_cells, 0..) |*c, i| {
-            if (c.eql(blank)) continue;
-            c.* = blank;
-            s.damage.mark(@intCast(i % s.dimensions().cols), @intCast(i / s.dimensions().cols));
-        }
+        for (0..s.dimensions().rows) |row| s.blankRun(0, @intCast(row), s.dimensions().cols, .blank(.{}));
     }
 
     /// A rectangle moved by `n` rows, the vacated rows blank.
@@ -978,8 +973,9 @@ pub const Screen = struct {
     //=====================================================================
 
     /// Stores a cell and marks it changed, or does neither when it is what
-    /// was already there. This is the only place damage is marked, which is
-    /// what makes the map exact in both directions.
+    /// was already there. Damage is marked here, by the write of one cell
+    /// over another in `placeOwnedCell` and for the runs `copyRun` and
+    /// `blankRun` store, each only for a cell that differs.
     fn place(s: *Screen, i: usize, c: StoredCell) void {
         if (s.own_cells[i].eql(c)) return;
         s.own_cells[i] = c;
@@ -1119,17 +1115,32 @@ pub const Screen = struct {
         return false;
     }
 
-    /// Copies a run of cells from one row to another, marking what changed.
+    /// Copies a run of cells from one row to another, marking what changed:
+    /// the cells from the first that differs to the last.
     fn copyRun(s: *Screen, from_col: u16, from_row: u16, to_col: u16, to_row: u16, cols: u16) void {
-        const src = s.index(from_col, from_row);
-        const dst = s.index(to_col, to_row);
-        for (0..cols) |k| s.place(dst + k, s.own_cells[src + k]);
+        if (cols == 0) return;
+        const from = s.own_cells[s.index(from_col, from_row)..][0..cols];
+        const to = s.own_cells[s.index(to_col, to_row)..][0..cols];
+        var first: u16 = 0;
+        while (first < cols and to[first].eql(from[first])) first += 1;
+        if (first == cols) return;
+        var last = cols - 1;
+        while (to[last].eql(from[last])) last -= 1;
+        @memcpy(to[first .. @as(usize, last) + 1], from[first .. @as(usize, last) + 1]);
+        s.damage.markSpan(to_col + first, to_col + last, to_row);
     }
 
-    /// Blanks a run of cells, marking what changed.
+    /// Blanks a run of cells, marking what changed as `copyRun` does.
     fn blankRun(s: *Screen, col: u16, row_n: u16, cols: u16, blank: StoredCell) void {
-        const at = s.index(col, row_n);
-        for (0..cols) |k| s.place(at + k, blank);
+        if (cols == 0) return;
+        const cells = s.own_cells[s.index(col, row_n)..][0..cols];
+        var first: u16 = 0;
+        while (first < cols and cells[first].eql(blank)) first += 1;
+        if (first == cols) return;
+        var last = cols - 1;
+        while (cells[last].eql(blank)) last -= 1;
+        @memset(cells[first .. @as(usize, last) + 1], blank);
+        s.damage.markSpan(col + first, col + last, row_n);
     }
 
     /// Puts the cursor back inside a grid that shrank.
@@ -1426,6 +1437,39 @@ test "a scroll that tears a block clears what is left of it" {
     try testing.expectEqualStrings("a", s.textAt(1, 1));
     try testing.expect(s.readCell(2, 2).?.isTail());
     try checkInvariants(&s);
+}
+
+test "a scroll and a clear mark each row they change once, over the columns that changed" {
+    var s = try made(20, 6);
+    defer s.deinit();
+    // Each row differs from its neighbours in columns four to nine.
+    for (0..6) |row| {
+        for (4..10) |col| try s.write(@intCast(col), @intCast(row), if (row % 2 == 0) "a" else "b", .{}, .none);
+        try s.write(12, @intCast(row), "c", .{}, .none);
+    }
+    s.damage.clear();
+    var before = damage_mod.test_access.marked();
+    s.scroll(.fromSize(s.dimensions()), 1);
+    try expect.equal(@as(usize, 6), damage_mod.test_access.marked() - before);
+    for (0..5) |row| try expect.equal(damage_mod.Span{ .first = 4, .last = 9 }, s.damage.row(@intCast(row)).?);
+    // The row vacated lost what it held.
+    try expect.equal(damage_mod.Span{ .first = 4, .last = 12 }, s.damage.row(5).?);
+
+    // One column scrolled inside the screen marks that column.
+    s.damage.clear();
+    s.scroll(.{ .col = 6, .row = 0, .cols = 2, .rows = 3 }, -1);
+    try expect.equal(@as(usize, 3), s.damage.count());
+    try expect.equal(damage_mod.Span{ .first = 6, .last = 7 }, s.damage.row(1).?);
+    try testing.expectEqualStrings("b", s.textAt(7, 1));
+
+    s.damage.clear();
+    before = damage_mod.test_access.marked();
+    s.clear();
+    // The last row was blank already.
+    try expect.equal(@as(usize, 5), damage_mod.test_access.marked() - before);
+    try expect.equal(damage_mod.Span{ .first = 4, .last = 12 }, s.damage.row(1).?);
+    try testing.expect(s.damage.row(5) == null);
+    for (s.own_cells) |c| try testing.expect(c.eql(.blank(.{})));
 }
 
 test "a scroll across the whole width sweeps the rows beside its edges, however tall the screen is" {

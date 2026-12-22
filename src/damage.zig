@@ -81,6 +81,7 @@ pub const Damage = struct {
 
     /// Records that a cell changed.
     pub fn mark(d: *Damage, col: u16, r: u16) void {
+        if (builtin.is_test) _ = test_access.marks.fetchAddWrapping(.fromRaw(1), .monotonic);
         if (r >= d.rows.len) return;
         const e = &d.rows[r];
         if (e.first > e.last) {
@@ -94,6 +95,7 @@ pub const Damage = struct {
 
     /// Records that a range of columns in a row changed, both ends inside.
     pub fn markSpan(d: *Damage, first: u16, last: u16, r: u16) void {
+        if (builtin.is_test) _ = test_access.marks.fetchAddWrapping(.fromRaw(1), .monotonic);
         if (r >= d.rows.len or first > last) return;
         const e = &d.rows[r];
         if (e.first > e.last) d.dirty += 1;
@@ -134,6 +136,18 @@ pub const Damage = struct {
         return d.dirty;
     }
 };
+
+/// How often a change was recorded, for the tests that bound what a write to
+/// the grid costs.
+pub const test_access = if (builtin.is_test) struct {
+    const Count = aegis.units.Count(struct {}, usize);
+    var marks: aegis.Atomic(Count) = .init(.fromRaw(0));
+
+    /// Marks and spans recorded so far.
+    pub fn marked() usize {
+        return marks.load(.monotonic).raw();
+    }
+} else struct {};
 
 const testing = std.testing;
 const expect = @import("shakedown").expect;

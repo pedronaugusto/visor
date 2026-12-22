@@ -89,6 +89,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Rule`, `Gauge`, `LineGauge`, `BarChart`, `Sparkline`, `Scrollbar`, a chart's axes and the rules of a Markdown document check a glyph once for each run of it they draw, and a `Gauge` writes each cell under its label once: one that has no label and has not moved marks no damage, and an ink sees a cell of the bar as the bar alone, not as a blank before it.
 - A frame cleared and drawn the same writes nothing on a sixel or iTerm2 terminal, as on any other: the declared pictures and the text go out again only when a cell or a placement changed.
 - A scroll of the screen's whole width repairs only the rows beside its edges, where a glyph can be torn, so its repair costs the same however tall the screen is.
+- `Screen.scroll`, `Window.scroll` and `Screen.clear` store and mark each row they change in one piece, from its first changed cell to its last.
 
 ## [0.6.1] - 2026-12-20
 
