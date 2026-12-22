@@ -31,6 +31,7 @@
 //! timeout, a flush of the caller's writer, or an allocation on the frame
 //! path.
 
+const builtin = @import("builtin");
 const std = @import("std");
 const morse = @import("dependencies.zig").morse;
 
@@ -1860,7 +1861,8 @@ pub const Renderer = struct {
     fn setStyle(r: *Renderer, out: *Writer, to: Style, stats: *Stats) Error!void {
         if (cellmod.sameBytes(Style, &r.style, &to)) return;
         const from = r.style;
-        if (r.styleCache().get(from, to)) |sequence| {
+        const at = r.styleCache().lookup(from, to);
+        if (at.sequence()) |sequence| {
             try out.writeAll(sequence);
         } else {
             var bytes: [StyleSequenceCache.max_len]u8 = undefined;
@@ -1872,7 +1874,7 @@ pub const Renderer = struct {
                 return;
             };
             const sequence = fixed.buffered();
-            r.styleCache().put(from, to, sequence);
+            r.styleCache().put(at, from, to, sequence);
             try out.writeAll(sequence);
         }
         r.style = to;
@@ -2056,24 +2058,47 @@ pub const StyleSequenceCache = struct {
         return @intCast(hash & (count / ways - 1));
     }
 
-    fn find(cache: *StyleSequenceCache, from: Style, to: Style) ?*Entry {
-        const start = bucket(from, to) * ways;
-        for (cache.entries[start..][0..ways]) |*found| {
-            if ((found.valid or found.cost_valid) and matches(found, from, to)) return found;
+    /// Where a transition is kept, or where it is to be: what one look
+    /// through its bucket finds, good until the cache is next filled.
+    const Slot = struct {
+        entry: *Entry,
+        /// Whether the entry is this transition's already.
+        found: bool,
+
+        /// The bytes of the transition, when they are kept.
+        fn sequence(at: Slot) ?[]const u8 {
+            if (!at.found or !at.entry.valid) return null;
+            return at.entry.bytes[0..at.entry.len];
         }
-        return null;
+
+        /// What the transition costs, when that is kept.
+        fn price(at: Slot) ?usize {
+            if (!at.found or !at.entry.cost_valid) return null;
+            return at.entry.cost;
+        }
+    };
+
+    /// The entry holding a transition, or the one it goes in: the bucket's
+    /// first empty one, or its next to be given up. Entries are filled in
+    /// order and never emptied, so nothing is kept past an empty one.
+    fn lookup(cache: *StyleSequenceCache, from: Style, to: Style) Slot {
+        const index = bucket(from, to);
+        const entries = cache.entries[index * ways ..][0..ways];
+        for (entries) |*held| {
+            if (builtin.is_test) _ = test_access.styles_visited.fetchAddWrapping(.fromRaw(1), .monotonic);
+            if (!held.valid and !held.cost_valid) return .{ .entry = held, .found = false };
+            if (matches(held, from, to)) return .{ .entry = held, .found = true };
+        }
+        return .{ .entry = &entries[cache.victims[index]], .found = false };
     }
 
-    fn entry(cache: *StyleSequenceCache, from: Style, to: Style) *Entry {
-        if (cache.find(from, to)) |found| return found;
-        const slot = bucket(from, to);
-        const start = slot * ways;
-        for (cache.entries[start..][0..ways]) |*found| {
-            if (!found.valid and !found.cost_valid) return found;
-        }
-        const victim = cache.victims[slot];
-        cache.victims[slot] +%= 1;
-        return &cache.entries[start + victim];
+    /// The entry of `at` for a transition to be written in. One that held
+    /// another is given up, and the bucket's next is the next to be.
+    fn take(cache: *StyleSequenceCache, at: Slot, from: Style, to: Style) *Entry {
+        if (!at.found and (at.entry.valid or at.entry.cost_valid)) cache.victims[bucket(at.entry.from, at.entry.to)] +%= 1;
+        at.entry.from = from;
+        at.entry.to = to;
+        return at.entry;
     }
 
     /// A cheap index for the fixed-layout style. Equality is still checked
@@ -2087,38 +2112,22 @@ pub const StyleSequenceCache = struct {
             (@as(u64, std.mem.readInt(u16, bytes[20..22], .little)) *% 0x85ebca77c2b2ae63);
     }
 
-    fn get(cache: *StyleSequenceCache, from: Style, to: Style) ?[]const u8 {
-        const found = cache.find(from, to) orelse return null;
-        if (!found.valid) return null;
-        return found.bytes[0..found.len];
-    }
-
-    fn getCost(cache: *StyleSequenceCache, from: Style, to: Style) ?usize {
-        const found = cache.find(from, to) orelse return null;
-        if (!found.cost_valid) return null;
-        return found.cost;
-    }
-
-    fn put(cache: *StyleSequenceCache, from: Style, to: Style, sequence: []const u8) void {
+    fn put(cache: *StyleSequenceCache, at: Slot, from: Style, to: Style, sequence: []const u8) void {
         aegis.assert.invariant(sequence.len <= max_len, "sequence.len <= max_len");
-        const found = cache.entry(from, to);
-        found.from = from;
-        found.to = to;
-        @memcpy(found.bytes[0..sequence.len], sequence);
-        found.len = @intCast(sequence.len);
-        found.cost = @intCast(sequence.len);
-        found.valid = true;
-        found.cost_valid = true;
+        const held = cache.take(at, from, to);
+        @memcpy(held.bytes[0..sequence.len], sequence);
+        held.len = @intCast(sequence.len);
+        held.cost = @intCast(sequence.len);
+        held.valid = true;
+        held.cost_valid = true;
     }
 
-    fn putCost(cache: *StyleSequenceCache, from: Style, to: Style, cost: usize) void {
+    fn putCost(cache: *StyleSequenceCache, at: Slot, from: Style, to: Style, cost: usize) void {
         aegis.assert.invariant(cost <= max_len, "cost <= max_len");
-        const found = cache.entry(from, to);
-        found.from = from;
-        found.to = to;
-        found.cost = @intCast(cost);
-        found.valid = false;
-        found.cost_valid = true;
+        const held = cache.take(at, from, to);
+        held.cost = @intCast(cost);
+        held.valid = false;
+        held.cost_valid = true;
     }
 
     fn matches(found: *const Entry, from: Style, to: Style) bool {
@@ -2129,9 +2138,10 @@ pub const StyleSequenceCache = struct {
 fn setStyleCost(r: *Renderer, state: *CostState, to: Style) usize {
     if (cellmod.sameBytes(Style, &state.style, &to)) return 0;
     const from = state.style;
-    const n = r.styleCache().getCost(from, to) orelse cost: {
+    const at = r.styleCache().lookup(from, to);
+    const n = at.price() orelse cost: {
         const computed = morse.cost.diffStyle(from, to);
-        r.styleCache().putCost(from, to, computed);
+        r.styleCache().putCost(at, from, to, computed);
         break :cost computed;
     };
     state.style = to;
@@ -2619,6 +2629,13 @@ const Frame = struct {
         f.n += morse.cost.setMode(morse.syncOutput.number, false);
     }
 };
+
+/// How many kept style transitions have been looked at, for the test that
+/// bounds a lookup.
+const test_access = if (builtin.is_test) struct {
+    const Count = aegis.units.Count(struct {}, usize);
+    var styles_visited: aegis.Atomic(Count) = .init(.fromRaw(0));
+} else struct {};
 
 const testing = std.testing;
 const expect = @import("shakedown").expect;
@@ -4981,7 +4998,7 @@ test "style cache retains recurring RGB transitions across frames" {
             var bytes: [128]u8 = undefined;
             var out: Writer = .fixed(&bytes);
             try morse.diffStyle(&out, from, to);
-            cache.put(from, to, out.buffered());
+            cache.put(cache.lookup(from, to), from, to, out.buffered());
         }
     }
     for (0..2) |salt| {
@@ -4991,10 +5008,10 @@ test "style cache retains recurring RGB transitions across frames" {
             var bytes: [128]u8 = undefined;
             var out: Writer = .fixed(&bytes);
             try morse.diffStyle(&out, from, to);
-            const cached = cache.get(from, to);
+            const cached = cache.lookup(from, to).sequence();
             try testing.expect(cached != null);
             try expect.equalSlices(u8, out.buffered(), cached.?);
-            try expect.equal(out.buffered().len, cache.getCost(from, to).?);
+            try expect.equal(out.buffered().len, cache.lookup(from, to).price().?);
         }
     }
 }
@@ -5019,21 +5036,47 @@ test "style cache collisions never substitute a different transition" {
         var out: Writer = .fixed(&bytes);
         try morse.diffStyle(&out, from, to);
         const sequence = out.buffered();
-        if (cache.get(from, to)) |hit| try expect.equalSlices(u8, sequence, hit);
-        if (cache.getCost(from, to)) |hit| try expect.equal(sequence.len, hit);
-        cache.putCost(from, to, morse.cost.diffStyle(from, to));
-        try expect.equal(sequence.len, cache.getCost(from, to).?);
-        try testing.expect(cache.get(from, to) == null);
-        cache.put(from, to, sequence);
-        try expect.equalSlices(u8, sequence, cache.get(from, to).?);
-        try expect.equal(sequence.len, cache.getCost(from, to).?);
-        if (cache.get(to, from)) |hit| {
+        if (cache.lookup(from, to).sequence()) |hit| try expect.equalSlices(u8, sequence, hit);
+        if (cache.lookup(from, to).price()) |hit| try expect.equal(sequence.len, hit);
+        cache.putCost(cache.lookup(from, to), from, to, morse.cost.diffStyle(from, to));
+        try expect.equal(sequence.len, cache.lookup(from, to).price().?);
+        try testing.expect(cache.lookup(from, to).sequence() == null);
+        cache.put(cache.lookup(from, to), from, to, sequence);
+        try expect.equalSlices(u8, sequence, cache.lookup(from, to).sequence().?);
+        try expect.equal(sequence.len, cache.lookup(from, to).price().?);
+        if (cache.lookup(to, from).sequence()) |hit| {
             var reverse_bytes: [128]u8 = undefined;
             var reverse: Writer = .fixed(&reverse_bytes);
             try morse.diffStyle(&reverse, to, from);
             try expect.equalSlices(u8, reverse.buffered(), hit);
         }
     }
+}
+
+test "a style transition that is not kept is looked for once, and the oldest of a full bucket goes for it" {
+    var r: Renderer = try .init(testing.allocator, .{ .cols = 4, .rows = 2 });
+    defer r.deinit();
+    const ways = StyleSequenceCache.ways;
+    // One more transition of one bucket than it has room for.
+    var same: [ways + 1]Style = undefined;
+    var n: usize = 0;
+    var i: usize = 0;
+    while (n < same.len) : (i += 1) {
+        const to: Style = .{ .fg = .rgb(@truncate(i), @truncate(i >> 8), 1) };
+        if (StyleSequenceCache.bucket(.{}, to) != 0) continue;
+        same[n] = to;
+        n += 1;
+    }
+    for (same, 0..) |to, held| {
+        const before = test_access.styles_visited.load(.monotonic).raw();
+        var state: CostState = .{ .style = .{}, .link = .none, .cursor = null };
+        try expect.equal(morse.cost.diffStyle(.{}, to), setStyleCost(&r, &state, to));
+        // The transitions kept, and the empty entry after them.
+        try expect.equal(@as(usize, @min(held + 1, ways)), test_access.styles_visited.load(.monotonic).raw() - before);
+    }
+    const cache = r.styleCache();
+    try testing.expect(cache.lookup(.{}, same[0]).price() == null);
+    for (same[1..]) |to| try testing.expect(cache.lookup(.{}, to).price() != null);
 }
 
 test "a renderer is small enough to return and hold by value" {
