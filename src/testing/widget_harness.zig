@@ -27,7 +27,6 @@ pub const Harness = struct {
     term: visor.Term,
     out: std.Io.Writer.Allocating,
     text: std.Io.Writer.Allocating,
-    caps: visor.Caps,
 
     /// A grid that size, measured by cluster, with a terminal to match.
     pub fn init(gpa: std.mem.Allocator, cols: u16, rows: u16) !Harness {
@@ -41,7 +40,7 @@ pub const Harness = struct {
         var screen: visor.Screen = try .init(gpa, size);
         errdefer screen.deinit();
         screen.measure = measure;
-        var renderer: visor.Renderer = try .init(gpa, size);
+        var renderer: visor.Renderer = try .init(gpa, size, .{ .width_method = measure.method, .ambiguous = measure.ambiguous, .truecolor = true, .osc8 = true });
         errdefer renderer.deinit();
         var term: visor.Term = try .init(gpa, size);
         errdefer term.deinit();
@@ -53,7 +52,6 @@ pub const Harness = struct {
             .term = term,
             .out = .init(gpa),
             .text = .init(gpa),
-            .caps = .{ .width_method = measure.method, .ambiguous = measure.ambiguous, .truecolor = true, .osc8 = true },
         };
     }
 
@@ -78,12 +76,12 @@ pub const Harness = struct {
     /// whatever the widget just drew.
     pub fn frame(h: *Harness) ![]const u8 {
         h.out.clearRetainingCapacity();
-        _ = try h.renderer.draw(&h.out.writer, &h.screen, null, h.caps);
+        _ = try h.renderer.draw(&h.out.writer, &h.screen, null);
         try h.term.feed(h.out.written());
         try visor.expectScreensEqual(&h.screen, h.term.screen());
 
         h.out.clearRetainingCapacity();
-        const again = try h.renderer.draw(&h.out.writer, &h.screen, null, h.caps);
+        const again = try h.renderer.draw(&h.out.writer, &h.screen, null);
         try expect.equal(@as(usize, 0), again.bytes);
 
         h.text.clearRetainingCapacity();

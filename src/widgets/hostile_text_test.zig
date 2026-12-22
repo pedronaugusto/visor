@@ -37,7 +37,7 @@ test "text widgets draw any text under every width method" {
             var h = try Harness.initMeasured(t.allocator, 9, 5, measure);
             defer h.deinit();
             // Measuring by what the terminal was told needs it told.
-            h.caps.explicit_width = measure.method == .explicit;
+            h.renderer.caps.explicit_width = measure.method == .explicit;
 
             const wrap: visor.Wrap = switch (random.uintLessThan(u8, 3)) {
                 0 => .none,

@@ -28,7 +28,6 @@ const Fixture = struct {
     screen: Screen,
     renderer: Renderer,
     out: std.Io.Writer.Allocating,
-    caps: Caps,
     layers: Layers,
 
     fn init(gpa: Allocator, cols: u16, rows: u16) !Fixture {
@@ -36,7 +35,7 @@ const Fixture = struct {
         var s: Screen = try .init(gpa, size);
         errdefer s.deinit();
         s.measure = .unicode;
-        var r: Renderer = try .init(gpa, size);
+        var r: Renderer = try .init(gpa, size, .{ .width_method = .unicode, .osc8 = true, .kitty_graphics = true });
         errdefer r.deinit();
         r.shown = false;
         r.own_cursor = .{ .col = 0, .row = 0 };
@@ -46,7 +45,6 @@ const Fixture = struct {
             .screen = s,
             .renderer = r,
             .out = .init(gpa),
-            .caps = .{ .width_method = .unicode, .osc8 = true, .kitty_graphics = true },
         };
     }
 
@@ -60,7 +58,7 @@ const Fixture = struct {
 
     fn draw(f: *Fixture) !Renderer.Stats {
         f.out.clearRetainingCapacity();
-        return f.renderer.draw(&f.out.writer, &f.screen, &f.layers, f.caps);
+        return f.renderer.draw(&f.out.writer, &f.screen, &f.layers);
     }
 
     fn written(f: *Fixture) []const u8 {
@@ -430,7 +428,7 @@ test "a layer over the text gets a z at or above zero" {
 test "a terminal with no graphics gets no graphics commands" {
     var f: Fixture = try .init(testing.allocator, 20, 6);
     defer f.deinit();
-    f.caps.kitty_graphics = false;
+    f.renderer.caps.kitty_graphics = false;
     try f.layers.declare(.{
         .image = .fromRaw(1),
         .rect = .{ .col = 0, .row = 0, .cols = 2, .rows = 2 },
@@ -766,17 +764,17 @@ test "replacement grace, refusals and failed output leave another picture due" {
     _ = try p.declare(&f.layers, at, ms(3001), .fromMilliseconds(250));
     var no_room: [0]u8 = .{};
     var blocked: Writer = .fixed(&no_room);
-    try expect.failure(error.WriteFailed, f.renderer.draw(&blocked, &f.screen, &f.layers, f.caps));
+    try expect.failure(error.WriteFailed, f.renderer.draw(&blocked, &f.screen, &f.layers));
     try testing.expect(f.layers.image(.fromRaw(2)) != null);
     _ = try f.draw();
     try testing.expect(f.layers.image(.fromRaw(2)) == null);
     try testing.expect(std.mem.find(u8, f.written(), "a=p,q=2,i=4") != null);
     // A free itself can fail too; retirement and the image survive.
     try p.retire(&f.layers);
-    _ = try f.layers.emit(&sink.writer, f.caps);
-    try expect.failure(error.WriteFailed, f.layers.commitFrame(&blocked, f.caps));
+    _ = try f.layers.emit(&sink.writer, f.renderer.caps);
+    try expect.failure(error.WriteFailed, f.layers.commitFrame(&blocked, f.renderer.caps));
     try testing.expect(f.layers.image(.fromRaw(4)) != null);
-    _ = try f.layers.commitFrame(&sink.writer, f.caps);
+    _ = try f.layers.commitFrame(&sink.writer, f.renderer.caps);
     try testing.expect(f.layers.image(.fromRaw(4)) == null);
 }
 
@@ -1073,7 +1071,7 @@ const inline_pixels = [_]u8{ 1, 1, 1, 1 };
 
 fn inlineFixture(protocol: Caps.Pictures) !Fixture {
     var f = try Fixture.init(testing.allocator, 8, 4);
-    f.caps.picture_protocol = protocol;
+    f.renderer.caps.picture_protocol = protocol;
     f.layers.configureSize(.{ .cells = .{ .cols = 8, .rows = 4 }, .cell = .{ .width = 1, .height = 1 } });
     if (protocol == .sixel) try f.layers.storeSixel(.fromRaw(7), .{ .width = 2, .height = 2, .pixels = .{ .indexed = &inline_pixels }, .palette = &inline_palette }) else try f.layers.storeIterm(.fromRaw(7), "PNG", 0);
     return f;
@@ -1117,18 +1115,18 @@ test "inline pictures golden bytes use morse's single writers with clipped cells
     defer f.deinit();
     try f.layers.declare(.{ .image = .fromRaw(7), .rect = .{ .col = 7, .row = 2, .cols = 2, .rows = 2 } });
     f.out.clearRetainingCapacity();
-    try expect.equal(@as(usize, 1), try f.layers.emit(&f.out.writer, f.caps));
+    try expect.equal(@as(usize, 1), try f.layers.emit(&f.out.writer, f.renderer.caps));
     try testing.expectEqualStrings("\x1b[3;8H\x1bP0;1;0q\"1;1;1;1#0;2;0;0;0#1;2;100;0;0#1@\x1b\\", f.written());
-    _ = try f.layers.commitFrame(&f.out.writer, f.caps);
+    _ = try f.layers.commitFrame(&f.out.writer, f.renderer.caps);
     try f.layers.storeIterm(.fromRaw(7), "PNG", 0);
-    f.caps.picture_protocol = .iterm;
+    f.renderer.caps.picture_protocol = .iterm;
     try f.layers.declare(.{ .image = .fromRaw(7), .rect = .{ .col = 7, .row = 2, .cols = 2, .rows = 2 } });
     f.out.clearRetainingCapacity();
-    _ = try f.layers.emit(&f.out.writer, f.caps);
+    _ = try f.layers.emit(&f.out.writer, f.renderer.caps);
     try testing.expectEqualStrings("\x1b[3;8H\x1b]1337;File=size=3;width=1;height=2;preserveAspectRatio=0;inline=1;doNotMoveCursor=1:UE5H\x1b\\", f.written());
     try f.layers.storeIterm(.fromRaw(7), "PNGmore", 3);
     f.out.clearRetainingCapacity();
-    _ = try f.layers.emit(&f.out.writer, f.caps);
+    _ = try f.layers.emit(&f.out.writer, f.renderer.caps);
     try testing.expectEqualStrings("\x1b[3;8H\x1b]1337;MultipartFile=size=7;width=1;height=2;preserveAspectRatio=0;inline=1;doNotMoveCursor=1\x1b\\\x1b]1337;FilePart=UE5H\x1b\\\x1b]1337;FilePart=bW9y\x1b\\\x1b]1337;FilePart=ZQ==\x1b\\\x1b]1337;FileEnd\x1b\\", f.written());
 }
 
@@ -1147,12 +1145,14 @@ test "inline pictures recover after a refused frame and restore the screen curso
         const picture: Layer = .{ .image = .fromRaw(7), .rect = .{ .col = 1, .row = 0, .cols = 2, .rows = 2 } };
         try f.layers.declare(picture);
         var blocked: Writer = .failing;
-        try expect.failure(error.WriteFailed, f.renderer.draw(&blocked, &f.screen, &f.layers, f.caps));
+        try expect.failure(error.WriteFailed, f.renderer.draw(&blocked, &f.screen, &f.layers));
         try expect.equal(@as(usize, 0), f.layers.count());
         try expect.equal(@as(u32, 1), (try f.draw()).placements);
         try f.layers.declare(picture);
         try expect.equal(@as(usize, 0), (try f.draw()).bytes);
-        f.caps.picture_protocol = .cells;
+        var caps = f.renderer.capabilities();
+        caps.picture_protocol = .cells;
+        try f.renderer.setCaps(&f.out.writer, caps);
         try f.layers.declare(picture);
         try testing.expect((try f.draw()).bytes > 0);
         try expect.equal(@as(usize, 0), f.layers.count());
@@ -1162,9 +1162,9 @@ test "inline pictures recover after a refused frame and restore the screen curso
 test "inline pictures use source cropping, probe geometry and palette limits" {
     var f = try inlineFixture(.sixel);
     defer f.deinit();
-    f.caps.sixel_max_width = 1;
-    f.caps.sixel_max_height = 1;
-    f.caps.sixel_registers = 1;
+    f.renderer.caps.sixel_max_width = 1;
+    f.renderer.caps.sixel_max_height = 1;
+    f.renderer.caps.sixel_registers = 1;
     try f.layers.declare(.{ .image = .fromRaw(7), .rect = .{ .col = 0, .row = 0, .cols = 4, .rows = 2 }, .source = .{ .x = .fromRaw(1), .y = .fromRaw(1), .width = .fromRaw(1), .height = .fromRaw(1) } });
     _ = try f.draw();
     try testing.expect(std.mem.find(u8, f.written(), "q\"1;1;1;1#0;2;0;0;0#0@") != null);
@@ -1176,8 +1176,8 @@ test "inline pictures use source cropping, probe geometry and palette limits" {
 test "inline pictures cursor-right mode is enabled on entry and undone on leave" {
     var f = try inlineFixture(.sixel);
     defer f.deinit();
-    f.caps.sixel_cursor_right = true;
-    try f.renderer.enter(&f.out.writer, f.caps, .alt, .{});
+    f.renderer.caps.sixel_cursor_right = true;
+    try f.renderer.enter(&f.out.writer, .alt, .{});
     try testing.expect(std.mem.find(u8, f.written(), "\x1b[?8452h") != null);
     try f.layers.declare(.{ .image = .fromRaw(7), .rect = .{ .col = 0, .row = 3, .cols = 2, .rows = 1 } });
     try expect.equal(@as(u32, 1), (try f.draw()).placements);

@@ -16,7 +16,6 @@ const std = @import("std");
 
 const geom = @import("../geom.zig");
 const render = @import("../render.zig");
-const Caps = @import("../caps.zig").Caps;
 const Renderer = render.Renderer;
 const Screen = @import("../screen.zig").Screen;
 
@@ -30,14 +29,13 @@ const Bench = struct {
     screen: Screen,
     renderer: Renderer,
     out: std.Io.Writer.Allocating,
-    caps: Caps,
 
     fn init(gpa: Allocator, cols: u16, rows: u16) !Bench {
         const size: geom.Size = .{ .cols = cols, .rows = rows };
         var s: Screen = try .init(gpa, size);
         errdefer s.deinit();
         s.measure = .unicode;
-        var r: Renderer = try .init(gpa, size);
+        var r: Renderer = try .init(gpa, size, .{ .width_method = .unicode, .osc8 = true, .truecolor = true });
         errdefer r.deinit();
         r.shown = false;
         r.own_cursor = .{ .col = 0, .row = 0 };
@@ -46,7 +44,6 @@ const Bench = struct {
             .screen = s,
             .renderer = r,
             .out = .init(gpa),
-            .caps = .{ .width_method = .unicode, .osc8 = true, .truecolor = true },
         };
     }
 
@@ -59,7 +56,7 @@ const Bench = struct {
 
     fn draw(b: *Bench) !Renderer.Stats {
         b.out.clearRetainingCapacity();
-        return b.renderer.draw(&b.out.writer, &b.screen, null, b.caps);
+        return b.renderer.draw(&b.out.writer, &b.screen, null);
     }
 
     /// A frame with eight style runs a row, which is what a real one looks
@@ -186,7 +183,7 @@ test "a frame in which nothing changed writes nothing at all" {
 test "a frame in which one row scrolled is a scroll, not a repaint" {
     var b: Bench = try .init(testing.allocator, 120, 40);
     defer b.deinit();
-    b.caps.scroll_detection = true;
+    b.renderer.caps.scroll_detection = true;
     try b.paint(0);
     _ = try b.draw();
 
@@ -245,7 +242,7 @@ test "a frame of panels stays inside its budget and REP is what keeps it there" 
 
     var b: Bench = try .init(testing.allocator, 120, 40);
     defer b.deinit();
-    b.caps.rep = true;
+    b.renderer.caps.rep = true;
     try b.paintPanels();
     const with = try b.draw();
     try expectUnder("panels 120x40", with, budget.panels_120x40);

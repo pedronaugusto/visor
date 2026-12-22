@@ -54,7 +54,6 @@ const geom = @import("../geom.zig");
 const render = @import("../render.zig");
 const textmod = @import("../text.zig");
 const term = @import("../term.zig");
-const Caps = @import("../caps.zig").Caps;
 const Renderer = render.Renderer;
 const Screen = @import("../screen.zig").Screen;
 const Term = term.Term;
@@ -129,7 +128,6 @@ const Harness = struct {
     screen: Screen,
     renderer: Renderer,
     out: std.Io.Writer.Allocating,
-    caps: Caps,
     /// The pictures shown beside the screen.
     layers: layer.Layers,
     /// Where the generator's draws are counted, for the test that proves the
@@ -140,7 +138,17 @@ const Harness = struct {
         var s: Screen = try .init(gpa, size);
         errdefer s.deinit();
         s.measure = measure;
-        var r: Renderer = try .init(gpa, size);
+        var r: Renderer = try .init(gpa, size, .{
+            .width_method = measure.method,
+            .ambiguous = measure.ambiguous,
+            .osc8 = true,
+            .truecolor = true,
+            .sync = true,
+            .scroll_detection = true,
+            .rep = true,
+            .explicit_width = measure.method == .explicit,
+            .scaled_text = true,
+        });
         errdefer r.deinit();
         return .{
             .gpa = gpa,
@@ -148,17 +156,6 @@ const Harness = struct {
             .screen = s,
             .renderer = r,
             .out = .init(gpa),
-            .caps = .{
-                .width_method = measure.method,
-                .ambiguous = measure.ambiguous,
-                .osc8 = true,
-                .truecolor = true,
-                .sync = true,
-                .scroll_detection = true,
-                .rep = true,
-                .explicit_width = measure.method == .explicit,
-                .scaled_text = true,
-            },
         };
     }
 
@@ -174,7 +171,7 @@ const Harness = struct {
     /// was fed every frame before it, and compare.
     fn frame(h: *Harness, t: *Term) !Renderer.Stats {
         h.out.clearRetainingCapacity();
-        const stats = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps);
+        const stats = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers);
         try expect.equal(h.out.written().len, stats.bytes);
         try t.feed(h.out.written());
         try term.expectScreensEqual(&h.screen, t.screen());
@@ -385,12 +382,12 @@ fn roundTrip(gpa: Allocator, src: *Source, measure: textmod.Measure, tally: ?*Ta
     var fresh: Term = try .init(gpa, size);
     defer fresh.deinit();
     fresh.setMeasure(terminalMeasure(measure));
-    var once: Renderer = try .init(gpa, size);
+    var once: Renderer = try .init(gpa, size, h.renderer.capabilities());
     defer once.deinit();
     once.repaint();
     h.out.clearRetainingCapacity();
     h.screen.damageAll();
-    _ = try once.draw(&h.out.writer, &h.screen, null, h.caps);
+    _ = try once.draw(&h.out.writer, &h.screen, null);
     try fresh.feed(h.out.written());
     try term.expectScreensEqual(t.screen(), fresh.screen());
 }
@@ -454,7 +451,7 @@ fn roundTripResize(gpa: Allocator, src: *Source, measure: textmod.Measure, tally
     defer t.deinit();
     t.setMeasure(terminalMeasure(measure));
     h.out.clearRetainingCapacity();
-    try h.renderer.enter(&h.out.writer, h.caps, .alt, .{});
+    try h.renderer.enter(&h.out.writer, .alt, .{});
     try t.feed(h.out.written());
 
     try scribble(&h, src);
@@ -504,7 +501,7 @@ fn stale(h: *Harness, t: *Term, src: *Source, to: geom.Size) !void {
     if (gen.boolean(src)) {
         try scribble(h, src);
         h.out.clearRetainingCapacity();
-        _ = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps);
+        _ = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers);
         try t.resize(to);
         try t.feed(h.out.written());
     } else try t.resize(to);
@@ -601,8 +598,8 @@ fn roundTripInline(gpa: Allocator, src: *Source, measure: textmod.Measure, tally
     var h: Harness = try .init(gpa, size, measure);
     defer h.deinit();
     h.tally = tally;
-    h.caps.scroll_detection = false;
-    try h.renderer.enter(&h.out.writer, h.caps, .@"inline", .{});
+    h.renderer.caps.scroll_detection = false;
+    try h.renderer.enter(&h.out.writer, .@"inline", .{});
     try t.feed(h.out.written());
     try expectRegionEqual(&h.screen, &t);
 
@@ -626,16 +623,16 @@ fn roundTripInline(gpa: Allocator, src: *Source, measure: textmod.Measure, tally
         try checkGrid(&h.screen);
 
         h.out.clearRetainingCapacity();
-        const stats = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps);
+        const stats = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers);
         try expect.equal(h.out.written().len, stats.bytes);
         try expect.equal(@as(u32, 0), stats.scrolled);
         try t.feed(h.out.written());
         try expectRegionEqual(&h.screen, &t);
 
         h.out.clearRetainingCapacity();
-        try expect.equal(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps)).bytes);
+        try expect.equal(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers)).bytes);
         h.screen.damageAll();
-        try expect.equal(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps)).bytes);
+        try expect.equal(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers)).bytes);
     }
 
     if (tally) |tl| tl.frames.add(frames);
@@ -644,11 +641,11 @@ fn roundTripInline(gpa: Allocator, src: *Source, measure: textmod.Measure, tally
     corrupt(&h.renderer, src);
     h.renderer.repaint();
     h.out.clearRetainingCapacity();
-    _ = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps);
+    _ = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers);
     try t.feed(h.out.written());
     try expectRegionEqual(&h.screen, &t);
     h.out.clearRetainingCapacity();
-    try expect.equal(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps)).bytes);
+    try expect.equal(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers)).bytes);
 
     // And the way out leaves the frame and puts the cursor below it.
     const origin = t.savedCursor().?.row;
@@ -711,8 +708,8 @@ fn imageRoundTrip(gpa: Allocator, src: *Source, tally: ?*Tally) !void {
         tl.cols.add(size.cols);
         tl.rows.add(size.rows);
     }
-    h.caps.kitty_graphics = gen.intRange(src, u8, 0, 3) != 0;
-    h.caps.scroll_detection = false;
+    h.renderer.caps.kitty_graphics = gen.intRange(src, u8, 0, 3) != 0;
+    h.renderer.caps.scroll_detection = false;
 
     var run: PictureRun = try .init(gpa, &h, src, tally);
     defer run.deinit();
@@ -737,11 +734,11 @@ fn imageRoundTrip(gpa: Allocator, src: *Source, tally: ?*Tally) !void {
     const remaining = run.showing.items.len;
     run.showing.clearRetainingCapacity();
     h.out.clearRetainingCapacity();
-    const down = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps);
-    try expect.equal(if (h.caps.kitty_graphics) remaining else 0, std.mem.count(u8, h.out.written(), "a=d"));
-    try expect.equal(@as(u32, @intCast(if (h.caps.kitty_graphics) remaining else 0)), down.placements);
+    const down = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers);
+    try expect.equal(if (h.renderer.caps.kitty_graphics) remaining else 0, std.mem.count(u8, h.out.written(), "a=d"));
+    try expect.equal(@as(u32, @intCast(if (h.renderer.caps.kitty_graphics) remaining else 0)), down.placements);
     h.out.clearRetainingCapacity();
-    try expect.equal(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps)).bytes);
+    try expect.equal(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers)).bytes);
     try expect.equal(@as(usize, 0), h.layers.count());
 }
 
@@ -888,7 +885,7 @@ const PictureRun = struct {
     fn checkFrame(run: *PictureRun, previous: []const Shown) !void {
         const h = run.h;
         h.out.clearRetainingCapacity();
-        const stats = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps);
+        const stats = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers);
         const bytes = h.out.written();
         try expect.equal(bytes.len, stats.bytes);
 
@@ -904,7 +901,7 @@ const PictureRun = struct {
         // terminal without the protocol.
         const commands = std.mem.count(u8, bytes, "\x1b_G");
         try expect.equal(commands, stats.placements);
-        if (!h.caps.kitty_graphics) try expect.equal(@as(usize, 0), commands);
+        if (!h.renderer.caps.kitty_graphics) try expect.equal(@as(usize, 0), commands);
         run.expected_commands += commands;
         try expect.equal(run.expected_commands, run.whole.graphics().len);
 
@@ -919,7 +916,7 @@ const PictureRun = struct {
             } else left += 1;
         }
         const deletions = std.mem.count(u8, bytes, "a=d");
-        try expect.equal(if (h.caps.kitty_graphics) left else 0, deletions);
+        try expect.equal(if (h.renderer.caps.kitty_graphics) left else 0, deletions);
         try expect.equal(@as(usize, 0), std.mem.count(u8, bytes, "d=a"));
         try expect.equal(@as(usize, 0), std.mem.count(u8, bytes, "d=A"));
         try expect.equal(@as(usize, 0), std.mem.count(u8, bytes, "d=N"));
@@ -931,11 +928,11 @@ const PictureRun = struct {
         const h = run.h;
         for (run.showing.items) |p| try h.layers.declare(p.asLayer());
         h.out.clearRetainingCapacity();
-        try expect.equal(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps)).bytes);
+        try expect.equal(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers)).bytes);
         for (run.showing.items) |p| try h.layers.declare(p.asLayer());
         h.screen.damageAll();
         h.out.clearRetainingCapacity();
-        try expect.equal(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps)).bytes);
+        try expect.equal(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers)).bytes);
     }
 };
 
@@ -1103,16 +1100,17 @@ test "a frame the damage map named but nothing changed in writes nothing at all"
     // record one. Read off the renderer rather than through the terminal,
     // because the two screens differ by exactly the link the terminal was
     // never told about.
-    h.caps.osc8 = false;
-    h.renderer.repaint();
+    var caps = h.renderer.capabilities();
+    caps.osc8 = false;
+    try h.renderer.setCaps(&h.out.writer, caps);
     h.out.clearRetainingCapacity();
-    _ = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps);
+    _ = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers);
 
     const link = try h.screen.link("https://ziglang.org", "");
     try h.screen.write(0, 0, "a", .{ .bold = true }, link);
     h.screen.damageAll();
     h.out.clearRetainingCapacity();
-    const after = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps);
+    const after = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers);
     try expect.equal(@as(usize, 0), after.bytes);
 }
 

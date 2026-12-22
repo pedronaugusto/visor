@@ -17,7 +17,6 @@
 
 const std = @import("std");
 const render = @import("../render.zig");
-const Caps = @import("../caps.zig").Caps;
 const Screen = @import("../screen.zig").Screen;
 const term = @import("../term.zig");
 const Renderer = render.Renderer;
@@ -30,14 +29,13 @@ const Fixture = struct {
     screen: Screen,
     renderer: Renderer,
     out: std.Io.Writer.Allocating,
-    caps: Caps,
 
     fn init(gpa: std.mem.Allocator, cols: u16, rows: u16) !Fixture {
         const size: geomSize = .{ .cols = cols, .rows = rows };
         var s: Screen = try .init(gpa, size);
         errdefer s.deinit();
         s.measure = .unicode;
-        var r: Renderer = try .init(gpa, size);
+        var r: Renderer = try .init(gpa, size, .{ .width_method = .unicode, .osc8 = true, .scroll_detection = true });
         errdefer r.deinit();
         r.shown = false;
         r.own_cursor = .{ .col = 0, .row = 0 };
@@ -46,7 +44,6 @@ const Fixture = struct {
             .screen = s,
             .renderer = r,
             .out = .init(gpa),
-            .caps = .{ .width_method = .unicode, .osc8 = true, .scroll_detection = true },
         };
     }
 
@@ -59,7 +56,7 @@ const Fixture = struct {
 
     fn draw(f: *Fixture) !Renderer.Stats {
         f.out.clearRetainingCapacity();
-        return f.renderer.draw(&f.out.writer, &f.screen, null, f.caps);
+        return f.renderer.draw(&f.out.writer, &f.screen, null);
     }
 
     /// Numbers down the left of the screen, so a moved row is obvious.
@@ -135,7 +132,7 @@ test "a frame that is not a scroll is not written as one" {
 test "the detector is off unless the caller asks for it" {
     var f: Fixture = try .init(testing.allocator, 10, 12);
     defer f.deinit();
-    f.caps.scroll_detection = false;
+    f.renderer.caps.scroll_detection = false;
     try f.number();
     _ = try f.draw();
 
@@ -165,7 +162,7 @@ test "a region whose edge runs through tall text is refused, and the terminal ke
     const gpa = testing.allocator;
     var f: Fixture = try .init(gpa, 10, 9);
     defer f.deinit();
-    f.caps.scaled_text = true;
+    f.renderer.caps.scaled_text = true;
     var t: term.Term = try .init(gpa, f.screen.dimensions());
     defer t.deinit();
     t.setMeasure(.unicode);

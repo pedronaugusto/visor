@@ -17,7 +17,7 @@ test "managed screens and renderers use their captured allocator through every o
         fn run(gpa: Allocator) !void {
             var s = try Screen.init(gpa, .{ .cols = 4, .rows = 1 });
             defer s.deinit();
-            var r = try Renderer.init(gpa, s.dimensions());
+            var r = try Renderer.init(gpa, s.dimensions(), .{});
             defer r.deinit();
             const text = try s.intern("a\u{301}\u{302}\u{303}");
             const link_id = try s.link("https://kept.invalid", "id=kept");
@@ -26,7 +26,7 @@ test "managed screens and renderers use their captured allocator through every o
             try s.resize(.{ .cols = 8, .rows = 2 });
             try r.resize(s.dimensions());
             var out: std.Io.Writer.Discarding = .init(&.{});
-            _ = try r.draw(&out.writer, &s, null, .{});
+            _ = try r.draw(&out.writer, &s, null);
         }
     }.run, .{});
 }
@@ -35,7 +35,7 @@ test "the grid and renderer store compact cells while exported handles stay chec
     var s = try made(3, 1);
     defer s.deinit();
     try testing.expect(@sizeOf(@TypeOf(s.own_cells[0])) <= 32);
-    var renderer = try Renderer.init(testing.allocator, s.dimensions());
+    var renderer = try Renderer.init(testing.allocator, s.dimensions(), .{});
     defer renderer.deinit();
     try testing.expect(@sizeOf(@TypeOf(renderer.prev[0])) <= 32);
     const glyph = "👩‍🚀";
@@ -70,7 +70,7 @@ test "raw pools and renderer storage stay behind the checked boundary" {
 test "screen and renderer geometry and allocation metadata have one owner" {
     var screen = try Screen.init(testing.allocator, .{ .cols = 4, .rows = 2 });
     defer screen.deinit();
-    var renderer = try Renderer.init(testing.allocator, screen.dimensions());
+    var renderer = try Renderer.init(testing.allocator, screen.dimensions(), .{});
     defer renderer.deinit();
     try screen.resize(.{ .cols = 7, .rows = 3 });
     try renderer.resize(screen.dimensions());

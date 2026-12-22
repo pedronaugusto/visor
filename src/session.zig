@@ -1,5 +1,6 @@
-//! A terminal session as a value: the grid, renderer, size, capabilities,
-//! probe and pictures. The caller owns input, output, time and the loop.
+//! A terminal session as a value: the grid, renderer, size, probe and
+//! pictures. The capabilities are the renderer's. The caller owns input,
+//! output, time and the loop.
 const std = @import("std");
 const morse = @import("dependencies.zig").morse;
 const aegis = @import("dependencies.zig").aegis;
@@ -73,8 +74,6 @@ pub const Session = struct {
     own_renderer: Renderer,
     /// Private: the size the screen and renderer are at.
     ws: Winsize,
-    /// Private: the capability policy in force.
-    caps: Caps = .{},
     /// Private: learned policy waiting for the renderer to accept its mode commands.
     pending_caps: ?Caps = null,
     /// Private: the questions put to the terminal and the answers so far.
@@ -92,7 +91,9 @@ pub const Session = struct {
         return &s.own_screen;
     }
 
-    /// The renderer borrowed for terminal entry and mode changes.
+    /// The renderer borrowed for terminal entry. Change modes and
+    /// capabilities through `setModes` and `setCaps`, which keep the rest of
+    /// the session in step with it.
     /// Keep its address stable while a Tty holds it; the session owns deinit.
     pub fn renderer(s: *Session) *Renderer {
         return &s.own_renderer;
@@ -109,9 +110,10 @@ pub const Session = struct {
         return s.ws;
     }
 
-    /// Current capability policy, by value; change it through setCaps.
+    /// Current capability policy, by value: the renderer's, and there is no
+    /// other. Change it through setCaps.
     pub fn capabilities(s: *const Session) Caps {
-        return s.caps;
+        return s.own_renderer.capabilities();
     }
 
     /// Probe progress borrowed read-only; handle folds its answers in.
@@ -130,7 +132,7 @@ pub const Session = struct {
             .gpa = gpa,
             .own_layers = .init(gpa),
             .own_screen = grid,
-            .own_renderer = try Renderer.init(gpa, ws.cells),
+            .own_renderer = try Renderer.init(gpa, ws.cells, .{}),
             .ws = ws,
             .own_probe = .init(questions),
         };
@@ -150,12 +152,11 @@ pub const Session = struct {
     /// `handle`), so an override set here outlives a late answer.
     /// Success supersedes pending learned policy; failure keeps it retryable.
     pub fn setCaps(s: *Session, w: *Writer, caps: Caps) Error!bool {
-        const changed = !std.meta.eql(s.caps, caps);
-        if (s.own_renderer.entered() != null) try s.own_renderer.setCaps(w, caps) else if (changed) s.own_renderer.repaint();
+        const changed = !std.meta.eql(s.capabilities(), caps);
+        try s.own_renderer.setCaps(w, caps);
         // A successful explicit policy also supersedes a queued probe change.
         s.pending_caps = null;
         if (!changed) return false;
-        s.caps = caps;
         s.own_screen.measure = caps.measure();
         s.own_layers.repaint();
         return true;
@@ -167,7 +168,7 @@ pub const Session = struct {
     pub fn enter(s: *Session, w: *Writer, parser: *morse.KeyParser, mode: render.Mode, modes: render.Modes) Error!void {
         if (s.own_renderer.entered() != null) return error.AlreadyEntered;
         parser.mouse_pixels = pixelMouse(modes);
-        try s.own_renderer.enter(w, s.caps, mode, modes);
+        try s.own_renderer.enter(w, mode, modes);
     }
 
     /// Changes modes and the parser's flag together. Pixel reports are
@@ -202,7 +203,7 @@ pub const Session = struct {
         const was = s.own_probe.capabilities();
         s.own_probe.feed(event, now);
         const learned = s.own_probe.capabilities();
-        if (!std.meta.eql(was, learned)) s.pending_caps = merged(s.pending_caps orelse s.caps, was, learned);
+        if (!std.meta.eql(was, learned)) s.pending_caps = merged(s.pending_caps orelse s.capabilities(), was, learned);
         // Consume the input before writing: the terminal cannot replay a
         // resize or acknowledgement when capability output needs a retry.
         var redraw = false;
@@ -256,7 +257,7 @@ pub const Session = struct {
     pub fn resize(s: *Session, w: *Writer) Error!bool {
         const next = s.own_pending orelse return false;
         const changed = !std.meta.eql(s.ws.cells, next.cells) or !std.meta.eql(s.ws.area, next.area);
-        const confirmed = s.resize_report and s.caps.in_band_resize;
+        const confirmed = s.resize_report and s.capabilities().in_band_resize;
         if (changed) {
             // Reserve the renderer first, then let Screen's atomic resize
             // commit. The remaining storage swap cannot fail, so allocation
@@ -283,7 +284,7 @@ pub const Session = struct {
     /// Writes one frame, after `resize` and application painting. No flush.
     pub fn draw(s: *Session, w: *Writer) Renderer.Error!Renderer.Stats {
         s.own_layers.configureSize(s.ws);
-        return s.own_renderer.draw(w, &s.own_screen, &s.own_layers, s.caps);
+        return s.own_renderer.draw(w, &s.own_screen, &s.own_layers);
     }
 };
 
@@ -462,7 +463,7 @@ test "a session retries learned capabilities after failed output" {
     defer s.deinit();
     var bytes: [1024]u8 = undefined;
     var out: Writer = .fixed(&bytes);
-    try s.renderer().enter(&out, .{}, .alt, .{});
+    try s.renderer().enter(&out, .alt, .{});
     var refused: Writer = .fixed(&.{});
     const answer: morse.Event = .{ .reply = .{ .mode = .{ .mode = morse.inBandResize.number, .state = .reset } } };
     try expect.failure(error.WriteFailed, s.handle(&refused, answer, ms(10)));
@@ -494,7 +495,7 @@ test "session housekeeping survives failed capability output" {
         defer s.deinit();
         var bytes: [4096]u8 = undefined;
         var out: Writer = .fixed(&bytes);
-        try s.renderer().enter(&out, .{}, .alt, .{});
+        try s.renderer().enter(&out, .alt, .{});
         _ = try s.layers().transmit(&out, .fromRaw(2), &.{ 0, 0, 0, 255 }, .{ .width = .fromRaw(1), .height = .fromRaw(1), .answer = true });
         var refused: Writer = .fixed(&.{});
         const answer: morse.Event = .{ .reply = .{ .mode = .{ .mode = morse.inBandResize.number, .state = .reset } } };
@@ -531,7 +532,7 @@ test "session policy can cancel pending learned capabilities at the current valu
     defer s.deinit();
     var bytes: [1024]u8 = undefined;
     var out: Writer = .fixed(&bytes);
-    try s.renderer().enter(&out, .{}, .alt, .{});
+    try s.renderer().enter(&out, .alt, .{});
     var refused: Writer = .fixed(&.{});
     const answer: morse.Event = .{ .reply = .{ .mode = .{ .mode = morse.inBandResize.number, .state = .reset } } };
     try expect.failure(error.WriteFailed, s.handle(&refused, answer, ms(10)));
@@ -540,7 +541,7 @@ test "session policy can cancel pending learned capabilities at the current valu
     try testing.expectEqualStrings("\x1b[?2048l", out.buffered());
     out.end = 0;
     try testing.expect(!try s.handle(&out, .{ .key = .{ .key = .escape } }, ms(11)));
-    try testing.expect(!s.renderer().entered().?.caps.in_band_resize);
+    try testing.expect(!s.capabilities().in_band_resize);
     try expect.equal(@as(usize, 0), out.buffered().len);
 }
 

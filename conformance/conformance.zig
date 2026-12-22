@@ -423,7 +423,6 @@ const Harness = struct {
     screen: visor.Screen,
     renderer: visor.Renderer,
     out: std.Io.Writer.Allocating,
-    caps: visor.Caps,
     /// The pictures shown beside the screen.
     layers: visor.Layers,
     /// Where the generator's draws are counted, for the test that proves the
@@ -434,7 +433,18 @@ const Harness = struct {
         var s: visor.Screen = try .init(gpa, size);
         errdefer s.deinit();
         s.measure = .{ .method = method };
-        var r: visor.Renderer = try .init(gpa, size);
+        // Not `explicit_width` and not `scaled_text`: the emulator at the
+        // pinned commit parses OSC 66 and acts on none of it, so a frame that
+        // used the protocol would show nothing where the text went, and the
+        // package's own emulator is what checks that path.
+        var r: visor.Renderer = try .init(gpa, size, .{
+            .width_method = method,
+            .osc8 = true,
+            .truecolor = true,
+            .sync = true,
+            .scroll_detection = true,
+            .rep = true,
+        });
         errdefer r.deinit();
         return .{
             .gpa = gpa,
@@ -442,18 +452,6 @@ const Harness = struct {
             .screen = s,
             .renderer = r,
             .out = .init(gpa),
-            // Not `explicit_width` and not `scaled_text`: the emulator at
-            // the pinned commit parses OSC 66 and acts on none of it, so a
-            // frame that used the protocol would show nothing where the text
-            // went, and the package's own emulator is what checks that path.
-            .caps = .{
-                .width_method = method,
-                .osc8 = true,
-                .truecolor = true,
-                .sync = true,
-                .scroll_detection = true,
-                .rep = true,
-            },
         };
     }
 
@@ -467,7 +465,7 @@ const Harness = struct {
     /// The alternate screen taken the way a program takes it.
     fn enter(h: *Harness, o: *Oracle) !void {
         h.out.clearRetainingCapacity();
-        try h.renderer.enter(&h.out.writer, h.caps, .alt, .{});
+        try h.renderer.enter(&h.out.writer, .alt, .{});
         o.feed(h.out.written());
     }
 
@@ -481,7 +479,7 @@ const Harness = struct {
     /// feeds when it decides they arrive.
     fn render(h: *Harness) ![]const u8 {
         h.out.clearRetainingCapacity();
-        const stats = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps);
+        const stats = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers);
         try expect.equal(h.out.written().len, stats.bytes);
         return h.out.written();
     }
@@ -489,7 +487,7 @@ const Harness = struct {
     /// One frame: draw, feed the bytes to the other terminal, compare.
     fn frame(h: *Harness, o: *Oracle) !visor.Renderer.Stats {
         h.out.clearRetainingCapacity();
-        const stats = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers, h.caps);
+        const stats = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers);
         try expect.equal(h.out.written().len, stats.bytes);
         o.feed(h.out.written());
         try expectAgrees(&h.screen, o);
@@ -592,12 +590,12 @@ fn roundTrip(gpa: Allocator, src: *Source, method: visor.Method, tally: ?*Tally)
     // same thing as the terminal that was given every frame.
     const fresh = try Oracle.init(gpa, size, method);
     defer fresh.deinit();
-    var once: visor.Renderer = try .init(gpa, size);
+    var once: visor.Renderer = try .init(gpa, size, h.renderer.capabilities());
     defer once.deinit();
     once.repaint();
     h.out.clearRetainingCapacity();
     h.screen.damageAll();
-    _ = try once.draw(&h.out.writer, &h.screen, null, h.caps);
+    _ = try once.draw(&h.out.writer, &h.screen, null);
     fresh.feed(h.out.written());
     try expectAgrees(&h.screen, fresh);
 }
@@ -954,7 +952,7 @@ fn layerResizeTrip(gpa: Allocator, src: *Source) !void {
     };
     var h: Harness = try .init(gpa, size, .unicode);
     defer h.deinit();
-    h.caps.kitty_graphics = true;
+    h.renderer.caps.kitty_graphics = true;
     const o = try Oracle.init(gpa, size, .unicode);
     defer o.deinit();
     try h.enter(o);
@@ -1177,7 +1175,7 @@ test "an ASCII batch stays apart from a prepend on the second emulator" {
         defer h.deinit();
         const o = try Oracle.init(testing.allocator, h.screen.dimensions(), method);
         defer o.deinit();
-        h.caps.rep = false;
+        h.renderer.caps.rep = false;
         try h.enter(o);
         try h.screen.write(0, 0, "\u{d4e}", .{}, .none);
         try h.screen.write(1, 0, "a", .{}, .none);
@@ -1199,12 +1197,11 @@ test "rows printed above an inline screen go up into the second emulator's scrol
         var screen: visor.Screen = try .init(gpa, view);
         defer screen.deinit();
         screen.measure = .{ .method = method };
-        var renderer: visor.Renderer = try .init(gpa, view);
+        var renderer: visor.Renderer = try .init(gpa, view, .{ .width_method = method, .truecolor = true, .osc8 = true });
         defer renderer.deinit();
         var out: std.Io.Writer.Allocating = .init(gpa);
         defer out.deinit();
-        const caps: visor.Caps = .{ .width_method = method, .truecolor = true, .osc8 = true };
-        try renderer.enter(&out.writer, caps, .@"inline", .{});
+        try renderer.enter(&out.writer, .@"inline", .{});
         o.feed(out.written());
 
         var want: std.ArrayList([]const u8) = .empty;
@@ -1229,7 +1226,7 @@ test "rows printed above an inline screen go up into the second emulator's scrol
                 try want.append(gpa, try gpa.dupe(u8, text));
             }
             out.clearRetainingCapacity();
-            const stats = try renderer.printAbove(&out.writer, &lines, &screen, null, caps);
+            const stats = try renderer.printAbove(&out.writer, &lines, &screen, null);
             try expect.equal(out.written().len, stats.bytes);
             o.feed(out.written());
             // The screen reads back where the emulator now has it.
@@ -1281,12 +1278,11 @@ test "inline picture corpus preserves text and cursor in the real emulator" {
         var screen = try visor.Screen.init(testing.allocator, size);
         defer screen.deinit();
         screen.measure = .unicode;
-        var renderer = try visor.Renderer.init(testing.allocator, size);
+        var renderer = try visor.Renderer.init(testing.allocator, size, .{ .width_method = .unicode, .picture_protocol = protocol });
         defer renderer.deinit();
         var layers: visor.Layers = .init(testing.allocator);
         defer layers.deinit();
         layers.configureSize(.{ .cells = size, .cell = .{ .width = 1, .height = 1 } });
-        const caps: visor.Caps = .{ .width_method = .unicode, .picture_protocol = protocol };
         if (protocol == .sixel) {
             try layers.storeSixel(.fromRaw(7), .{ .width = 2, .height = 2, .pixels = .{ .indexed = &.{ 0, 0, 0, 0 } }, .palette = &.{.{ .r = 255, .g = 0, .b = 0 }} });
         } else try layers.storeIterm(.fromRaw(7), "PNG", 3);
@@ -1294,14 +1290,14 @@ test "inline picture corpus preserves text and cursor in the real emulator" {
         defer out.deinit();
         const oracle = try Oracle.init(testing.allocator, size, .unicode);
         defer oracle.deinit();
-        try renderer.enter(&out.writer, caps, .alt, .{});
+        try renderer.enter(&out.writer, .alt, .{});
         oracle.feed(out.written());
         for (0..5) |frame| {
             out.clearRetainingCapacity();
             if (frame != 3) try layers.declare(.{ .image = .fromRaw(7), .rect = .{ .col = @intCast(frame % 2), .row = 0, .cols = 2, .rows = 2 } });
             if (frame == 2) _ = try screen.write(6, 2, "x", .{}, .none);
             if (frame == 4) renderer.repaint();
-            _ = try renderer.draw(&out.writer, &screen, &layers, caps);
+            _ = try renderer.draw(&out.writer, &screen, &layers);
             oracle.feed(out.written());
             try expectAgrees(&screen, oracle);
         }

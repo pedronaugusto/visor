@@ -3,10 +3,11 @@
 //!
 //! The renderer holds the only state the render pass keeps — the frame the
 //! terminal was last shown, and the style, link and cursor it was left in.
-//! `draw` is a function of that state, the screen and the capabilities, to
-//! bytes on a `*std.Io.Writer`. It allocates nothing, flushes nothing, and
-//! can be asserted on without a terminal, which is the whole reason the
-//! bytes and the grid are two packages.
+//! It also holds the only copy of the capabilities a frame is drawn for.
+//! `draw` is a function of that state and the screen, to bytes on a
+//! `*std.Io.Writer`. It allocates nothing, flushes nothing, and can be
+//! asserted on without a terminal, which is the whole reason the bytes and
+//! the grid are two packages.
 //!
 //! Three rules run the emit path, and each of them is a measurement rather
 //! than a preference. Changed cells go out as **runs**, one cursor move and
@@ -241,6 +242,12 @@ pub const Renderer = struct {
         return owner.own_entered;
     }
 
+    /// What every frame is drawn for, by value: what `init` was given, or
+    /// the last `setCaps` that succeeded. Entering and leaving do not change it.
+    pub fn capabilities(r: *const Renderer) Caps {
+        return r.caps;
+    }
+
     /// The current grid dimensions, copied rather than borrowed storage.
     pub fn dimensions(owner: *const Renderer) Size {
         return owner.size;
@@ -250,20 +257,19 @@ pub const Renderer = struct {
     gpa: Allocator,
     /// Private: the size both the previous frame and the screen must be.
     size: Size,
+    /// Private: what the terminal can do, and the only copy a frame is drawn
+    /// for. The default is only in the storage `resize` prepares, which
+    /// never draws.
+    caps: Caps = .{},
     /// Private: what the terminal was last shown.
     prev: []Cell,
     /// Private: the pool generation whose identities the previous frame records.
     pool_generation: ?cellmod.PoolGeneration = null,
     /// Private: rows the renderer has its own reason to write whole.
     force: []bool,
-    /// Private: rows that have ever held a grapheme the two width models disagree
-    /// about. A change of width method repaints all of them, touched or not:
-    /// a terminal that clips a row it measures wider than the model does is
-    /// not something the model can see happen.
-    drifted: []bool,
-    /// Private: rows of `prev` a cell diff cannot safely cross. Unlike `drifted`,
-    /// this follows scrolling content and is cleared when the row becomes
-    /// safe again.
+    /// Private: rows of `prev` a cell diff cannot safely cross: they hold a wide
+    /// grapheme, or one the terminal might measure otherwise. This follows
+    /// scrolling content and is cleared when the row becomes safe again.
     untrusted: []bool,
     /// Private: A hash of each row of `prev` and of the screen, for finding a frame
     /// whose rows moved.
@@ -293,8 +299,6 @@ pub const Renderer = struct {
     /// Private: the shape the terminal is drawing its cursor as, or null when
     /// unknown.
     shape: ?morse.CursorShape = null,
-    /// Private: how the last frame's text was measured.
-    measure: ?textmod.Measure = null,
     /// Private: what the last frame's colours were fitted to.
     colors: ?ColorFit = null,
     /// Private: whether the next draw writes every cell.
@@ -316,8 +320,6 @@ pub const Renderer = struct {
     pub const Entered = struct {
         /// Which screen the program took.
         mode: Mode,
-        /// Capabilities last requested by `enter` or `setCaps`.
-        caps: Caps,
         /// Whether in-band resize reports were requested.
         in_band_resize: bool,
         /// Whether the terminal was asked to measure clusters, mode 2027.
@@ -374,10 +376,12 @@ pub const Renderer = struct {
         printed: u32 = 0,
     };
 
-    /// Allocates the previous frame.
-    pub fn init(gpa: Allocator, size: Size) Allocator.Error!Renderer {
+    /// Allocates the previous frame. Every frame is drawn for `caps` until
+    /// `setCaps` changes them, whether or not a screen is entered.
+    pub fn init(gpa: Allocator, size: Size, caps: Caps) Allocator.Error!Renderer {
         var r = try prepare(gpa, size);
         errdefer r.release();
+        r.caps = caps;
         const cache = try gpa.create(StyleSequenceCache);
         cache.* = .{};
         r.style_sequences = cache;
@@ -392,7 +396,6 @@ pub const Renderer = struct {
             .size = size,
             .prev = &.{},
             .force = &.{},
-            .drifted = &.{},
             .untrusted = &.{},
             .hashes = &.{},
             .buf = &.{},
@@ -426,7 +429,7 @@ pub const Renderer = struct {
     fn resizePrepared(r: *Renderer, prepared: *Renderer) void {
         aegis.assert.invariant(r.gpa.ptr == prepared.gpa.ptr, "r.gpa.ptr == prepared.gpa.ptr");
         aegis.assert.invariant(r.gpa.vtable == prepared.gpa.vtable, "r.gpa.vtable == prepared.gpa.vtable");
-        inline for (.{ "size", "prev", "force", "drifted", "untrusted", "hashes", "buf" }) |field| {
+        inline for (.{ "size", "prev", "force", "untrusted", "hashes", "buf" }) |field| {
             std.mem.swap(@TypeOf(@field(r.*, field)), &@field(r.*, field), &@field(prepared.*, field));
         }
         r.repaint();
@@ -467,10 +470,11 @@ pub const Renderer = struct {
     /// that orders them, the text pass whole before the first graphics
     /// command. A program that shows no pictures passes null.
     ///
-    /// A screen of another size, or measured otherwise than `caps`, is refused
-    /// before anything is written.
-    pub fn draw(r: *Renderer, w: *Writer, s: *Screen, layers: ?*Layers, caps: Caps) Error!Stats {
-        return r.drawFrame(w, null, s, layers, caps);
+    /// What the frame is made of follows `capabilities`. A screen of another
+    /// size, or measured otherwise than they are, is refused before anything
+    /// is written.
+    pub fn draw(r: *Renderer, w: *Writer, s: *Screen, layers: ?*Layers) Error!Stats {
+        return r.drawFrame(w, null, s, layers);
     }
 
     /// Anything `printAbove` can fail with.
@@ -502,17 +506,17 @@ pub const Renderer = struct {
     ///
     /// Outside inline mode there is nowhere above the screen, and this
     /// returns `NotInline` before writing anything.
-    pub fn printAbove(r: *Renderer, w: *Writer, lines: *Screen, s: *Screen, layers: ?*Layers, caps: Caps) PrintError!Stats {
+    pub fn printAbove(r: *Renderer, w: *Writer, lines: *Screen, s: *Screen, layers: ?*Layers) PrintError!Stats {
         if (r.region == null) return error.NotInline;
         if (lines.dimensions().cols != r.dimensions().cols) return error.SizeMismatch;
-        if (!std.meta.eql(lines.measure, caps.measure())) return error.MeasureMismatch;
-        return r.drawFrame(w, lines, s, layers, caps);
+        if (!std.meta.eql(lines.measure, r.caps.measure())) return error.MeasureMismatch;
+        return r.drawFrame(w, lines, s, layers);
     }
 
-    fn drawFrame(r: *Renderer, w: *Writer, above: ?*Screen, s: *Screen, layers: ?*Layers, caps: Caps) Error!Stats {
+    fn drawFrame(r: *Renderer, w: *Writer, above: ?*Screen, s: *Screen, layers: ?*Layers) Error!Stats {
+        const caps = r.caps;
         if (!std.meta.eql(r.dimensions(), s.dimensions())) return error.SizeMismatch;
-        const measure = caps.measure();
-        if (!std.meta.eql(s.measure, measure)) return error.MeasureMismatch;
+        if (!std.meta.eql(s.measure, caps.measure())) return error.MeasureMismatch;
         // The emit path updates its model while it constructs the frame. If
         // any write fails, none of those updates describe what the terminal
         // received, so the next attempt must establish the whole frame from
@@ -528,19 +532,9 @@ pub const Renderer = struct {
         }
         r.pool_generation = s.pool_generation;
 
-        // A terminal told to measure clusters differently has redrawn
-        // everything the two models disagreed about, and the model cannot
-        // see it happen. One whose ambiguous characters are another width
-        // than the last frame took them to be may show any row otherwise
-        // than that frame has it.
-        if (r.measure) |was| {
-            if (was.ambiguous != measure.ambiguous) r.repaint();
-            if (was.method != measure.method) r.forceDrifted();
-        }
-        r.measure = measure;
-
         // Every colour on the terminal was fitted to what the last frame was
         // drawn under; fitted to something else, any of them may be wrong.
+        // The slots are borrowed, so their colours can change where they are.
         const colors: ColorFit = .of(caps);
         if (r.colors) |was| {
             if (!was.eql(colors)) @memset(r.force, true);
@@ -582,19 +576,19 @@ pub const Renderer = struct {
         switch (colors.profile) {
             inline else => |fit| {
                 if (printing) |lines| {
-                    try r.printLines(fit, out, lines, s, caps, &stats);
+                    try r.printLines(fit, out, lines, s, &stats);
                     // The screen moved down; its pictures go with it.
                     if (layers) |l| l.repaint();
                 } else if (r.repaint_all) {
-                    try r.beginRepaint(out, caps);
+                    try r.beginRepaint(out);
                     // The terminal's pictures are as unknown as its text.
                     if (layers) |l| l.repaint();
                 }
                 if (text) {
                     if (caps.scroll_detection and r.region == null) {
-                        if (try moved_rows.apply(r, fit, out, s, caps)) |moved| stats.scrolled = moved;
+                        if (try moved_rows.apply(r, fit, out, s)) |moved| stats.scrolled = moved;
                     }
-                    try r.drawRows(fit, out, s, caps, &stats);
+                    try r.drawRows(fit, out, s, &stats);
                 }
             },
         }
@@ -604,7 +598,7 @@ pub const Renderer = struct {
         // nothing to do with.
         if (text) {
             var ignored: Stats = .{};
-            try r.setLink(out, s, .none, caps, &ignored);
+            try r.setLink(out, s, .none, &ignored);
         }
         // After the text pass, never inside it: the rule this package exists
         // to keep is that redrawing a cell cannot disturb a picture.
@@ -639,18 +633,19 @@ pub const Renderer = struct {
     /// A live entry, including a partial one, returns `AlreadyEntered`
     /// before changing state or writing. Leave before entering again.
     /// Re-entering after leave repaints every row and picture on its next
-    /// draw if a frame was drawn. Use `setCaps` to change caps in place.
-    pub fn enter(r: *Renderer, w: *Writer, caps: Caps, mode: Mode, modes: Modes) Error!void {
+    /// draw if a frame was drawn. The modes the capabilities call for go on
+    /// with it; `setCaps` changes them, before entering or in place.
+    pub fn enter(r: *Renderer, w: *Writer, mode: Mode, modes: Modes) Error!void {
         if (r.own_entered != null) return error.AlreadyEntered;
         // Record every mode before it may have reached a partially failing
         // writer. Disabling a mode that never arrived is harmless; omitting
         // one that did arrive leaves the caller's terminal changed.
         errdefer r.repaint();
+        const caps = r.caps;
         r.cleanup = .init(caps, modes);
         r.own_written = .{};
         r.own_entered = .{
             .mode = mode,
-            .caps = caps,
             .in_band_resize = caps.in_band_resize,
             .unicode_core = caps.width_method == .unicode,
             .modes = modes,
@@ -677,7 +672,6 @@ pub const Renderer = struct {
 
         @memset(r.prev, .blank(.{}));
         @memset(r.force, false);
-        @memset(r.drifted, false);
         @memset(r.untrusted, false);
         r.style = .{};
         r.link = .none;
@@ -695,17 +689,24 @@ pub const Renderer = struct {
         NotEntered,
     };
 
-    /// Applies capabilities without leaving or clearing the screen. Only
-    /// mode 2048 and 2027 differences are written now; the next draw
-    /// repaints text and pictures under the new capabilities. `leave`
-    /// remembers every mode that may remain enabled after a failed write.
-    pub fn setCaps(r: *Renderer, w: *Writer, caps: Caps) ModesError!void {
-        const was = r.own_entered orelse return error.NotEntered;
-        r.own_entered.?.caps = caps;
-        r.own_entered.?.in_band_resize = caps.in_band_resize;
-        r.own_entered.?.unicode_core = caps.width_method == .unicode;
-        if (!std.meta.eql(was.caps, caps)) r.repaint();
-        try r.writeCaps(w, caps);
+    /// Changes the capabilities every later frame is drawn for, without
+    /// leaving or clearing the screen. The next draw repaints text and
+    /// pictures under them, and needs a screen measured by their `measure`.
+    ///
+    /// Before entering it writes nothing. While entered it writes the
+    /// differences in modes 2048, 2027 and 8452. When that fails the
+    /// capabilities stay as they were, the same call again writes what is
+    /// missing, and `leave` remembers every mode that may remain enabled.
+    pub fn setCaps(r: *Renderer, w: *Writer, caps: Caps) Writer.Error!void {
+        if (r.own_entered) |*now| {
+            now.in_band_resize = caps.in_band_resize;
+            now.unicode_core = caps.width_method == .unicode;
+            errdefer r.repaint();
+            try r.writeCaps(w, caps);
+        }
+        if (std.meta.eql(r.caps, caps)) return;
+        r.caps = caps;
+        r.repaint();
     }
 
     fn writeCaps(r: *Renderer, w: *Writer, caps: Caps) Writer.Error!void {
@@ -856,7 +857,8 @@ pub const Renderer = struct {
     /// standing on blank rows that the previous frame then says it holds.
     /// Every row of the screen is then damaged, so the text pass that follows
     /// writes what differs from blank at the price it would pay anywhere.
-    fn printLines(r: *Renderer, comptime fit: Profile, out: *Writer, lines: *Screen, s: *Screen, caps: Caps, stats: *Stats) Error!void {
+    fn printLines(r: *Renderer, comptime fit: Profile, out: *Writer, lines: *Screen, s: *Screen, stats: *Stats) Error!void {
+        const caps = r.caps;
         try r.hideForWrite(out);
         // After a failed write the terminal may hold a link open; the origin
         // restore resets the style but not that.
@@ -873,12 +875,12 @@ pub const Renderer = struct {
             const end = trailingBlank(fit, stored.row(lines, row), caps);
             if (end != 0) {
                 stats.runs += 1;
-                try r.writeCells(fit, out, lines, caps, row, 0, end - 1, stats, false);
+                try r.writeCells(fit, out, lines, row, 0, end - 1, stats, false);
             }
             // A row the line feed scrolls in is blanked in the current
             // background, which has to be the default.
             try r.setStyle(out, .{}, stats);
-            try r.setLink(out, lines, .none, caps, stats);
+            try r.setLink(out, lines, .none, stats);
             try out.writeAll("\r\n");
             stats.printed += 1;
         }
@@ -943,9 +945,6 @@ pub const Renderer = struct {
         r.force = try gpa.alloc(bool, size.rows);
         errdefer gpa.free(r.force);
         @memset(r.force, false);
-        r.drifted = try gpa.alloc(bool, size.rows);
-        errdefer gpa.free(r.drifted);
-        @memset(r.drifted, false);
         r.untrusted = try gpa.alloc(bool, size.rows);
         errdefer gpa.free(r.untrusted);
         @memset(r.untrusted, false);
@@ -964,7 +963,6 @@ pub const Renderer = struct {
         const gpa = r.gpa;
         gpa.free(r.prev);
         gpa.free(r.force);
-        gpa.free(r.drifted);
         gpa.free(r.untrusted);
         gpa.free(r.hashes);
         gpa.free(r.buf);
@@ -980,13 +978,6 @@ pub const Renderer = struct {
     fn anyForced(r: *const Renderer) bool {
         for (r.force) |f| if (f) return true;
         return false;
-    }
-
-    /// Marks every row that has ever drifted to be written whole.
-    fn forceDrifted(r: *Renderer) void {
-        for (r.drifted, r.force) |d, *f| {
-            if (d) f.* = true;
-        }
     }
 
     /// Whether the cursor's place, visibility or shape needs a sequence.
@@ -1029,9 +1020,9 @@ pub const Renderer = struct {
     /// package keeps is that drawing text never disturbs a picture. Every
     /// row written whole, its blanks erased to the end of the line, leaves
     /// no cell of the terminal's grid unwritten without it.
-    fn beginRepaint(r: *Renderer, out: *Writer, caps: Caps) Error!void {
+    fn beginRepaint(r: *Renderer, out: *Writer) Error!void {
         try r.hideForWrite(out);
-        if (caps.osc8) try morse.hyperlinkEnd(out);
+        if (r.caps.osc8) try morse.hyperlinkEnd(out);
         r.link = .none;
         try morse.resetStyle(out);
         r.style = .{};
@@ -1054,7 +1045,8 @@ pub const Renderer = struct {
     }
 
     /// Every row that changed, in order.
-    fn drawRows(r: *Renderer, comptime fit: Profile, out: *Writer, s: *Screen, caps: Caps, stats: *Stats) Error!void {
+    fn drawRows(r: *Renderer, comptime fit: Profile, out: *Writer, s: *Screen, stats: *Stats) Error!void {
+        const caps = r.caps;
         const cols = r.dimensions().cols;
         if (cols == 0) return;
         var row: u16 = 0;
@@ -1067,7 +1059,7 @@ pub const Renderer = struct {
 
             // A row the damage map named but nothing really changed in is
             // one whole-row comparison away from costing nothing.
-            if (!forced and r.rowUnchanged(fit, s, caps, row, first, last)) {
+            if (!forced and r.rowUnchanged(fit, s, row, first, last)) {
                 stats.skipped += cols;
                 continue;
             }
@@ -1075,18 +1067,17 @@ pub const Renderer = struct {
             const scan_last = if (r.untrusted[row]) cols - 1 else last;
             const current_untrusted = rowDrifts(fit, s, caps, row, scan_first, scan_last);
             const drift = r.untrusted[row] or current_untrusted;
-            if (drift) r.drifted[row] = true;
             stats.rows += 1;
 
-            const whole = forced or drift or try r.paintIsCheaper(fit, s, caps, row, first, last);
+            const whole = forced or drift or try r.paintIsCheaper(fit, s, row, first, last);
             if (whole) stats.repainted += 1;
             try r.hideForWrite(out);
-            try r.emitRow(fit, out, s, caps, row, first, last, whole, stats);
+            try r.emitRow(fit, out, s, row, first, last, whole, stats);
             // An over-measured cluster runs past the margin and wraps, so
             // after a drifted row the cursor may be a row low as well as a
             // column off. Nothing but an absolute move is safe.
             if (drift and !widthsAgree(caps)) r.own_cursor = null;
-            r.commitRow(fit, s, caps, row, first, last);
+            r.commitRow(fit, s, row, first, last);
             r.untrusted[row] = current_untrusted;
         }
     }
@@ -1099,7 +1090,8 @@ pub const Renderer = struct {
     /// text, a link or a scale is not a difference it can show and the
     /// previous frame does not record one, so the comparison has to strip it
     /// rather than find a difference nothing could write.
-    fn rowUnchanged(r: *const Renderer, comptime fit: Profile, s: *const Screen, caps: Caps, row: u16, first: u16, last: u16) bool {
+    fn rowUnchanged(r: *const Renderer, comptime fit: Profile, s: *const Screen, row: u16, first: u16, last: u16) bool {
+        const caps = r.caps;
         const now = stored.row(s, row)[first .. @as(usize, last) + 1];
         const was = r.prevRow(row)[first .. @as(usize, last) + 1];
         if (storedRowsEqual(now, was)) return true;
@@ -1139,7 +1131,6 @@ pub const Renderer = struct {
         r: *Renderer,
         comptime fit: Profile,
         s: *Screen,
-        caps: Caps,
         row: u16,
         first: u16,
         last: u16,
@@ -1147,25 +1138,26 @@ pub const Renderer = struct {
         const cols = r.dimensions().cols;
         if (@as(u32, last - first) + 1 <= cols / 2) return false;
         if (first == 0 and last == cols - 1) {
-            if (r.allChanged(fit, s, caps, row)) return true;
-            if (r.firstRunEnd(fit, s, caps, row)) |run_end| {
+            if (r.allChanged(fit, s, row)) return true;
+            if (r.firstRunEnd(fit, s, row)) |run_end| {
                 if (run_end == cols - 1) return true;
-                if (r.diffIsPaintWithoutErase(fit, s, caps, row, run_end)) return false;
+                if (r.diffIsPaintWithoutErase(fit, s, row, run_end)) return false;
             }
         }
-        const floor = r.paintTextFloor(fit, s, caps, row);
-        if (r.isolatedDiffCost(fit, s, caps, row, first, last, floor)) |diff| {
+        const floor = r.paintTextFloor(fit, s, row);
+        if (r.isolatedDiffCost(fit, s, row, first, last, floor)) |diff| {
             if (diff < floor) return false;
         }
-        const diff = try r.price(fit, s, caps, row, first, last, false);
-        const paint = try r.price(fit, s, caps, row, 0, cols - 1, true);
+        const diff = try r.price(fit, s, row, first, last, false);
+        const paint = try r.price(fit, s, row, 0, cols - 1, true);
         return paint <= diff;
     }
 
     /// Whether every cell in a row differs from what the terminal shows.
     /// In that case diffing and painting emit the same row, so the tie goes
     /// to painting without pricing either one.
-    fn allChanged(r: *const Renderer, comptime fit: Profile, s: *const Screen, caps: Caps, row: u16) bool {
+    fn allChanged(r: *const Renderer, comptime fit: Profile, s: *const Screen, row: u16) bool {
+        const caps = r.caps;
         for (stored.row(s, row), r.prevRow(row)) |now, was| {
             if (visibleAs(fit, now, caps).eql(was)) return false;
         }
@@ -1184,17 +1176,17 @@ pub const Renderer = struct {
     /// cannot. The paint is never dearer, the tie goes to it, and neither
     /// needs pricing. The planning is `runEnd`'s, which writes nothing and
     /// prices only the cells either side of a gap.
-    fn diffIsOneRun(r: *Renderer, comptime fit: Profile, s: *Screen, caps: Caps, row: u16) bool {
-        return r.firstRunEnd(fit, s, caps, row) == r.dimensions().cols - 1;
+    fn diffIsOneRun(r: *Renderer, comptime fit: Profile, s: *Screen, row: u16) bool {
+        return r.firstRunEnd(fit, s, row) == r.dimensions().cols - 1;
     }
 
     /// Where the planner's first run ends when the row's first cell changed,
     /// or null when it did not.
-    fn firstRunEnd(r: *Renderer, comptime fit: Profile, s: *Screen, caps: Caps, row: u16) ?u16 {
+    fn firstRunEnd(r: *Renderer, comptime fit: Profile, s: *Screen, row: u16) ?u16 {
         const cols = r.dimensions().cols;
-        if (visibleAs(fit, stored.row(s, row)[0], caps).eql(r.prevRow(row)[0])) return null;
+        if (visibleAs(fit, stored.row(s, row)[0], r.caps).eql(r.prevRow(row)[0])) return null;
         const state: CostState = .{ .style = r.style, .link = r.link, .cursor = r.own_cursor };
-        return r.runEndCost(fit, state, s, caps, row, 0, cols - 1);
+        return r.runEndCost(fit, state, s, row, 0, cols - 1);
     }
 
     /// Whether the diff, its first run ending at `run_end`, is the paint
@@ -1206,7 +1198,8 @@ pub const Renderer = struct {
     /// which the diff leaves as it is. So the diff is the cheaper by that
     /// erase, without pricing either. A row repainted over blank rows, as
     /// after `printAbove`, is this row.
-    fn diffIsPaintWithoutErase(r: *const Renderer, comptime fit: Profile, s: *const Screen, caps: Caps, row: u16, run_end: u16) bool {
+    fn diffIsPaintWithoutErase(r: *const Renderer, comptime fit: Profile, s: *const Screen, row: u16, run_end: u16) bool {
+        const caps = r.caps;
         const cells = stored.row(s, row);
         const end = trailingBlank(fit, cells, caps);
         if (end == 0 or run_end != end - 1) return false;
@@ -1223,12 +1216,12 @@ pub const Renderer = struct {
         r: *Renderer,
         comptime fit: Profile,
         s: *Screen,
-        caps: Caps,
         row: u16,
         first: u16,
         last: u16,
         limit: usize,
     ) ?usize {
+        const caps = r.caps;
         const cells = stored.row(s, row);
         const old = r.prevRow(row);
         var state: CostState = .{ .style = r.style, .link = r.link, .cursor = r.own_cursor };
@@ -1242,7 +1235,7 @@ pub const Renderer = struct {
             const from = col;
             while (col < last and !visibleAs(fit, cells[col + 1], caps).eql(old[col + 1])) col += 1;
             cost += r.moveCost(&state, from, row);
-            cost += r.writeCellsCost(fit, &state, s, caps, row, from, col, false);
+            cost += r.writeCellsCost(fit, &state, s, row, from, col, false);
             if (cost >= limit) return null;
             col += 1;
         }
@@ -1252,7 +1245,8 @@ pub const Renderer = struct {
     /// Bytes a whole-row paint cannot avoid. Pen, link, cursor and erase
     /// sequences are omitted; text sizing and REP are retained because they
     /// change how many text bytes the paint actually needs.
-    fn paintTextFloor(_: *Renderer, comptime fit: Profile, s: *Screen, caps: Caps, row: u16) usize {
+    fn paintTextFloor(r: *Renderer, comptime fit: Profile, s: *Screen, row: u16) usize {
+        const caps = r.caps;
         const cells = stored.row(s, row);
         const end = trailingBlank(fit, cells, caps);
         var cost: usize = 0;
@@ -1283,7 +1277,6 @@ pub const Renderer = struct {
         r: *Renderer,
         comptime fit: Profile,
         s: *Screen,
-        caps: Caps,
         row: u16,
         first: u16,
         last: u16,
@@ -1295,26 +1288,26 @@ pub const Renderer = struct {
             .cursor = r.own_cursor,
         };
         return if (whole)
-            r.paintRowCost(fit, &state, s, caps, row)
+            r.paintRowCost(fit, &state, s, row)
         else
-            r.diffRowCost(fit, &state, s, caps, row, first, last);
+            r.diffRowCost(fit, &state, s, row, first, last);
     }
 
     /// The arithmetic counterpart of `paintRow`.
-    fn paintRowCost(r: *Renderer, comptime fit: Profile, state: *CostState, s: *Screen, caps: Caps, row: u16) usize {
+    fn paintRowCost(r: *Renderer, comptime fit: Profile, state: *CostState, s: *Screen, row: u16) usize {
         const cols = r.dimensions().cols;
         const cells = stored.row(s, row);
-        const erase_from = trailingBlank(fit, cells, caps);
+        const erase_from = trailingBlank(fit, cells, r.caps);
 
         if (erase_from == 0) {
             if (r.rowIsBlank(row)) return 0;
-            return r.moveCost(state, 0, row) + r.eraseToEndCost(state, s, caps);
+            return r.moveCost(state, 0, row) + r.eraseToEndCost(state, s);
         }
         var cost = r.moveCost(state, 0, row);
-        cost += r.writeCellsCost(fit, state, s, caps, row, 0, erase_from - 1, true);
+        cost += r.writeCellsCost(fit, state, s, row, 0, erase_from - 1, true);
         if (erase_from < cols) {
             cost += r.moveCost(state, erase_from, row);
-            cost += r.eraseToEndCost(state, s, caps);
+            cost += r.eraseToEndCost(state, s);
         }
         return cost;
     }
@@ -1325,11 +1318,11 @@ pub const Renderer = struct {
         comptime fit: Profile,
         state: *CostState,
         s: *Screen,
-        caps: Caps,
         row: u16,
         first: u16,
         last: u16,
     ) usize {
+        const caps = r.caps;
         const cols = r.dimensions().cols;
         const cells = stored.row(s, row);
         const old = r.prevRow(row);
@@ -1341,17 +1334,17 @@ pub const Renderer = struct {
                 col += 1;
                 continue;
             }
-            const run_end = r.runEndCost(fit, state.*, s, caps, row, col, last);
+            const run_end = r.runEndCost(fit, state.*, s, row, col, last);
             const erase_from = if (run_end == cols - 1) @max(col, trailingBlank(fit, cells, caps)) else cols;
             const paint_to = if (erase_from <= run_end) erase_from else run_end + 1;
 
             cost += r.moveCost(state, col, row);
             if (paint_to > col) {
-                cost += r.writeCellsCost(fit, state, s, caps, row, col, paint_to - 1, true);
+                cost += r.writeCellsCost(fit, state, s, row, col, paint_to - 1, true);
             }
             if (erase_from <= run_end) {
                 cost += r.moveCost(state, erase_from, row);
-                cost += r.eraseToEndCost(state, s, caps);
+                cost += r.eraseToEndCost(state, s);
             }
             col = run_end + 1;
         }
@@ -1359,8 +1352,8 @@ pub const Renderer = struct {
     }
 
     /// The arithmetic counterpart of `eraseToEnd`.
-    fn eraseToEndCost(r: *Renderer, state: *CostState, s: *Screen, caps: Caps) usize {
-        return setStyleCost(r, state, .{}) + setLinkCost(state, s, .none, caps) + morse.cost.clearLine(.to_end);
+    fn eraseToEndCost(r: *Renderer, state: *CostState, s: *Screen) usize {
+        return setStyleCost(r, state, .{}) + setLinkCost(state, s, .none, r.caps) + morse.cost.clearLine(.to_end);
     }
 
     /// The arithmetic counterpart of `writeCells`.
@@ -1369,12 +1362,12 @@ pub const Renderer = struct {
         comptime fit: Profile,
         state: *CostState,
         s: *Screen,
-        caps: Caps,
         row: u16,
         from: u16,
         to: u16,
         erase_tail: bool,
     ) usize {
+        const caps = r.caps;
         const cells = stored.row(s, row);
         const erase_from = if (erase_tail)
             @max(from, trailingBlank(fit, cells[0 .. @as(usize, to) + 1], caps))
@@ -1402,10 +1395,10 @@ pub const Renderer = struct {
             const text: []const u8 = if (cells[col].isTail()) " " else stored.textOf(s, &cells[col]);
             if (c.isScaled() or toldWidth(c, caps)) {
                 cost += sizedTextCost(c, text, caps);
-            } else if (r.marksApart(c, text, caps) or joinsApart(fit, s, row, col, c, text, caps)) {
+            } else if (r.marksApart(c, text) or joinsApart(fit, s, row, col, c, text, caps)) {
                 cost += apartCost(text);
             } else if (joinsAcross(fit, s, row, col, c, text, caps)) |left| {
-                cost += r.writeApartCost(fit, state, s, caps, row, left, col, c, text);
+                cost += r.writeApartCost(fit, state, s, row, left, col, c, text);
             } else {
                 cost += text.len;
             }
@@ -1426,7 +1419,8 @@ pub const Renderer = struct {
     /// Diffable rows contain only one-column visible cells, so the last cell
     /// determines the pen and the cursor without pricing the stretch whose
     /// bytes the caller does not use.
-    fn writeCellsState(r: *Renderer, comptime fit: Profile, state: *CostState, s: *Screen, caps: Caps, row: u16, from: u16, to: u16) void {
+    fn writeCellsState(r: *Renderer, comptime fit: Profile, state: *CostState, s: *Screen, row: u16, from: u16, to: u16) void {
+        const caps = r.caps;
         const cells = stored.row(s, row);
         const c = visibleAs(fit, cells[to], caps);
         state.style = c.style;
@@ -1470,11 +1464,11 @@ pub const Renderer = struct {
         comptime fit: Profile,
         initial: CostState,
         s: *Screen,
-        caps: Caps,
         row: u16,
         col: u16,
         last: u16,
     ) u16 {
+        const caps = r.caps;
         const cells = stored.row(s, row);
         const old = r.prevRow(row);
         var state = initial;
@@ -1482,7 +1476,7 @@ pub const Renderer = struct {
         var end = col;
         var scan: u32 = @as(u32, col) + 1;
         while (scan <= last and !visibleAs(fit, cells[scan], caps).eql(old[scan])) : (scan += 1) end = @intCast(scan);
-        r.writeCellsState(fit, &state, s, caps, row, col, end);
+        r.writeCellsState(fit, &state, s, row, col, end);
 
         while (scan <= last) {
             const gap: u16 = @intCast(scan);
@@ -1492,11 +1486,11 @@ pub const Renderer = struct {
 
             var moved = state;
             var move_cost = r.moveCost(&moved, next, row);
-            move_cost += r.writeCellsCost(fit, &moved, s, caps, row, next, next, false);
+            move_cost += r.writeCellsCost(fit, &moved, s, row, next, next, false);
             if (!caps.rep and textCostExceeds(fit, s, caps, row, gap, next, move_cost)) return end;
 
             var bridged = state;
-            const bridge_cost = r.writeCellsCost(fit, &bridged, s, caps, row, gap, next, false);
+            const bridge_cost = r.writeCellsCost(fit, &bridged, s, row, gap, next, false);
 
             if (bridge_cost > move_cost) return end;
             state = bridged;
@@ -1506,7 +1500,7 @@ pub const Renderer = struct {
 
             const more: u16 = @intCast(scan);
             while (scan <= last and !visibleAs(fit, cells[scan], caps).eql(old[scan])) : (scan += 1) end = @intCast(scan);
-            if (scan > more) r.writeCellsState(fit, &state, s, caps, row, more, end);
+            if (scan > more) r.writeCellsState(fit, &state, s, row, more, end);
         }
         return end;
     }
@@ -1517,35 +1511,34 @@ pub const Renderer = struct {
         comptime fit: Profile,
         out: *Writer,
         s: *Screen,
-        caps: Caps,
         row: u16,
         first: u16,
         last: u16,
         whole: bool,
         stats: *Stats,
     ) Error!void {
-        if (whole) return r.paintRow(fit, out, s, caps, row, stats);
-        return r.diffRow(fit, out, s, caps, row, first, last, stats);
+        if (whole) return r.paintRow(fit, out, s, row, stats);
+        return r.diffRow(fit, out, s, row, first, last, stats);
     }
 
     /// A whole row, written from an absolute position.
-    fn paintRow(r: *Renderer, comptime fit: Profile, out: *Writer, s: *Screen, caps: Caps, row: u16, stats: *Stats) Error!void {
+    fn paintRow(r: *Renderer, comptime fit: Profile, out: *Writer, s: *Screen, row: u16, stats: *Stats) Error!void {
         const cols = r.dimensions().cols;
         const cells = stored.row(s, row);
-        const erase_from = trailingBlank(fit, cells, caps);
+        const erase_from = trailingBlank(fit, cells, r.caps);
 
         if (erase_from == 0) {
             if (r.rowIsBlank(row)) return;
             try r.moveTo(out, 0, row, stats);
-            try r.eraseToEnd(out, s, caps, stats, cols);
+            try r.eraseToEnd(out, s, stats, cols);
             return;
         }
         try r.moveTo(out, 0, row, stats);
         stats.runs += 1;
-        try r.writeCells(fit, out, s, caps, row, 0, erase_from - 1, stats, true);
+        try r.writeCells(fit, out, s, row, 0, erase_from - 1, stats, true);
         if (erase_from < cols) {
             try r.moveTo(out, erase_from, row, stats);
-            try r.eraseToEnd(out, s, caps, stats, cols - erase_from);
+            try r.eraseToEnd(out, s, stats, cols - erase_from);
         }
     }
 
@@ -1556,12 +1549,12 @@ pub const Renderer = struct {
         comptime fit: Profile,
         out: *Writer,
         s: *Screen,
-        caps: Caps,
         row: u16,
         first: u16,
         last: u16,
         stats: *Stats,
     ) Error!void {
+        const caps = r.caps;
         const cols = r.dimensions().cols;
         const cells = stored.row(s, row);
         const old = r.prevRow(row);
@@ -1573,7 +1566,7 @@ pub const Renderer = struct {
                 col += 1;
                 continue;
             }
-            const run_end = r.runEnd(fit, s, caps, row, col, last);
+            const run_end = r.runEnd(fit, s, row, col, last);
 
             // A run that reaches the end of the row and ends in default
             // blanks is erased rather than painted.
@@ -1583,11 +1576,11 @@ pub const Renderer = struct {
             try r.moveTo(out, col, row, stats);
             if (paint_to > col) {
                 stats.runs += 1;
-                try r.writeCells(fit, out, s, caps, row, col, paint_to - 1, stats, true);
+                try r.writeCells(fit, out, s, row, col, paint_to - 1, stats, true);
             }
             if (erase_from <= run_end) {
                 try r.moveTo(out, erase_from, row, stats);
-                try r.eraseToEnd(out, s, caps, stats, cols - erase_from);
+                try r.eraseToEnd(out, s, stats, cols - erase_from);
             }
             col = run_end + 1;
         }
@@ -1595,9 +1588,9 @@ pub const Renderer = struct {
 
     /// Erases from the cursor to the end of the row, which is four bytes
     /// however many cells it covers.
-    fn eraseToEnd(r: *Renderer, out: *Writer, s: *Screen, caps: Caps, stats: *Stats, cells: u16) Error!void {
+    fn eraseToEnd(r: *Renderer, out: *Writer, s: *Screen, stats: *Stats, cells: u16) Error!void {
         try r.setStyle(out, .{}, stats);
-        try r.setLink(out, s, .none, caps, stats);
+        try r.setLink(out, s, .none, stats);
         try morse.clearLine(out, .to_end);
         stats.erased += cells;
     }
@@ -1621,13 +1614,13 @@ pub const Renderer = struct {
         comptime fit: Profile,
         out: *Writer,
         s: *Screen,
-        caps: Caps,
         row: u16,
         from: u16,
         to: u16,
         stats: *Stats,
         erase_tail: bool,
     ) Error!void {
+        const caps = r.caps;
         const cells = stored.row(s, row);
         const erase_from = if (erase_tail)
             @max(from, trailingBlank(fit, cells[0 .. @as(usize, to) + 1], caps))
@@ -1648,14 +1641,14 @@ pub const Renderer = struct {
                 const blanks = to - col + 1;
                 if (erases(blanks)) {
                     try r.setStyle(out, .{}, stats);
-                    try r.setLink(out, s, .none, caps, stats);
+                    try r.setLink(out, s, .none, stats);
                     try morse.eraseChars(out, blanks);
                     stats.erased += blanks;
                     return;
                 }
             }
             try r.setStyle(out, c.style, stats);
-            try r.setLink(out, s, c.link, caps, stats);
+            try r.setLink(out, s, c.link, stats);
             // ASCII cells break from one another. Check the first one's
             // boundary, then send its style run together. REP keeps its own path.
             if (!caps.rep and c.shape.kind == .narrow and !c.isScaled() and c.text.isAscii() and
@@ -1686,12 +1679,12 @@ pub const Renderer = struct {
             } else if (toldWidth(c, caps)) {
                 try morse.textSize(out, textSizeOf(c), text);
                 stats.told += 1;
-            } else if (r.marksApart(c, text, caps) or joinsApart(fit, s, row, col, c, text, caps)) {
+            } else if (r.marksApart(c, text) or joinsApart(fit, s, row, col, c, text, caps)) {
                 try morse.unicodeCore.set(out, false);
                 try out.writeAll(text);
                 try morse.unicodeCore.set(out, true);
             } else if (joinsAcross(fit, s, row, col, c, text, caps)) |left| {
-                try r.writeApart(fit, out, s, caps, row, left, col, c, text, stats);
+                try r.writeApart(fit, out, s, row, left, col, c, text, stats);
             } else {
                 try out.writeAll(text);
             }
@@ -1717,22 +1710,23 @@ pub const Renderer = struct {
     /// joins nothing to it; and the cursor put past the cluster. The left
     /// cell goes out as it went the first time, mode 2027 off around it when
     /// that kept it from its own left neighbour.
-    fn writeApart(r: *Renderer, comptime fit: Profile, out: *Writer, s: *Screen, caps: Caps, row: u16, left: u16, col: u16, c: Cell, text: []const u8, stats: *Stats) Error!void {
+    fn writeApart(r: *Renderer, comptime fit: Profile, out: *Writer, s: *Screen, row: u16, left: u16, col: u16, c: Cell, text: []const u8, stats: *Stats) Error!void {
+        const caps = r.caps;
         const cells = stored.row(s, row);
         const lc = visibleAs(fit, cells[left], caps);
         const held = stored.textOf(s, &cells[left]);
         try r.moveTo(out, left, row, stats);
         try r.setStyle(out, lc.style, stats);
-        try r.setLink(out, s, .none, caps, stats);
+        try r.setLink(out, s, .none, stats);
         try out.splatByteAll(' ', col - left);
         r.advance(col, row);
         try r.setStyle(out, c.style, stats);
-        try r.setLink(out, s, c.link, caps, stats);
+        try r.setLink(out, s, c.link, stats);
         try out.writeAll(text);
         r.advance(col + c.width(), row);
         try r.moveTo(out, left, row, stats);
         try r.setStyle(out, lc.style, stats);
-        try r.setLink(out, s, lc.link, caps, stats);
+        try r.setLink(out, s, lc.link, stats);
         if (joinsApart(fit, s, row, left, lc, held, caps)) {
             try morse.unicodeCore.set(out, false);
             try out.writeAll(held);
@@ -1746,7 +1740,8 @@ pub const Renderer = struct {
     /// The counted twin of `writeApart`: the same moves, pens and text from
     /// the same priced state, leaving that state where `writeApart` leaves
     /// the renderer.
-    fn writeApartCost(r: *Renderer, comptime fit: Profile, state: *CostState, s: *Screen, caps: Caps, row: u16, left: u16, col: u16, c: Cell, text: []const u8) usize {
+    fn writeApartCost(r: *Renderer, comptime fit: Profile, state: *CostState, s: *Screen, row: u16, left: u16, col: u16, c: Cell, text: []const u8) usize {
+        const caps = r.caps;
         const cells = stored.row(s, row);
         const lc = visibleAs(fit, cells[left], caps);
         const held = stored.textOf(s, &cells[left]);
@@ -1783,7 +1778,8 @@ pub const Renderer = struct {
     /// that are nothing but a base and codepoints of no width to either
     /// measure qualify: anything else would take a cell of its own measured
     /// by codepoint, and wrap.
-    fn marksApart(r: *const Renderer, c: Cell, text: []const u8, caps: Caps) bool {
+    fn marksApart(r: *const Renderer, c: Cell, text: []const u8) bool {
+        const caps = r.caps;
         if (r.dimensions().cols != 1 or caps.width_method != .unicode) return false;
         if (c.isScaled() or c.width() != 1 or text.len < 2) return false;
         const codepoints = std.unicode.utf8CountCodepoints(text) catch return false;
@@ -1801,17 +1797,17 @@ pub const Renderer = struct {
         r: *Renderer,
         comptime fit: Profile,
         s: *Screen,
-        caps: Caps,
         row: u16,
         col: u16,
         last: u16,
     ) u16 {
         const state: CostState = .{ .style = r.style, .link = r.link, .cursor = r.own_cursor };
-        return r.runEndCost(fit, state, s, caps, row, col, last);
+        return r.runEndCost(fit, state, s, row, col, last);
     }
 
     /// Copies a row's conservative damage span into the previous frame.
-    fn commitRow(r: *Renderer, comptime fit: Profile, s: *const Screen, caps: Caps, row: u16, first: u16, last: u16) void {
+    fn commitRow(r: *Renderer, comptime fit: Profile, s: *const Screen, row: u16, first: u16, last: u16) void {
+        const caps = r.caps;
         const cells = stored.row(s, row)[first .. @as(usize, last) + 1];
         const row_start = @as(usize, row) * r.dimensions().cols;
         const old = r.prev[row_start + first .. row_start + @as(usize, last) + 1];
@@ -1863,10 +1859,9 @@ pub const Renderer = struct {
         out: *Writer,
         s: *const Screen,
         to: Link,
-        caps: Caps,
         stats: *Stats,
     ) Error!void {
-        if (!caps.osc8 or r.link == to) return;
+        if (!r.caps.osc8 or r.link == to) return;
         if (to == .none) {
             try morse.hyperlinkEnd(out);
         } else {
@@ -2212,8 +2207,8 @@ pub const internal = struct {
     pub fn setStyle(r: *Renderer, out: *Writer, to: Style, stats: *Renderer.Stats) Renderer.Error!void {
         return r.setStyle(out, to, stats);
     }
-    pub fn setLink(r: *Renderer, out: *Writer, s: *Screen, to: Link, caps: Caps, stats: *Renderer.Stats) Renderer.Error!void {
-        return r.setLink(out, s, to, caps, stats);
+    pub fn setLink(r: *Renderer, out: *Writer, s: *Screen, to: Link, stats: *Renderer.Stats) Renderer.Error!void {
+        return r.setLink(out, s, to, stats);
     }
 };
 
@@ -2606,14 +2601,13 @@ const Fixture = struct {
     screen: Screen,
     renderer: Renderer,
     out: std.Io.Writer.Allocating,
-    caps: Caps,
 
     fn init(gpa: Allocator, cols: u16, rows: u16) !Fixture {
         const size: Size = .{ .cols = cols, .rows = rows };
         var s: Screen = try .init(gpa, size);
         errdefer s.deinit();
         s.measure = .unicode;
-        var r: Renderer = try .init(gpa, size);
+        var r: Renderer = try .init(gpa, size, .{ .width_method = .unicode, .osc8 = true, .truecolor = true });
         errdefer r.deinit();
         // The renderer starts where `enter` leaves the terminal: blank,
         // cursor hidden and at the top-left, no style and no link.
@@ -2624,7 +2618,6 @@ const Fixture = struct {
             .screen = s,
             .renderer = r,
             .out = .init(gpa),
-            .caps = .{ .width_method = .unicode, .osc8 = true, .truecolor = true },
         };
     }
 
@@ -2638,7 +2631,7 @@ const Fixture = struct {
     /// Draws and gives back what was written.
     fn draw(f: *Fixture) !Renderer.Stats {
         f.out.clearRetainingCapacity();
-        return f.renderer.draw(&f.out.writer, &f.screen, null, f.caps);
+        return f.renderer.draw(&f.out.writer, &f.screen, null);
     }
 
     fn written(f: *Fixture) []const u8 {
@@ -2712,7 +2705,7 @@ test "each colour profile writes the colours it shows" {
     for (cases) |case| {
         var f: Fixture = try .init(testing.allocator, 6, 1);
         defer f.deinit();
-        f.caps.color_profile = case.profile;
+        f.renderer.caps.color_profile = case.profile;
         try paintColours(&f.screen);
         try f.expectBytes(case.bytes);
     }
@@ -2726,8 +2719,8 @@ test "colours fit to the terminal's own slots when it said what they are" {
     for ([_]?*const morse.Color.Slots{ null, &slots }, [_][]const u8{ "\x1b[37mx", "\x1b[31mx" }) |known, bytes| {
         var f: Fixture = try .init(testing.allocator, 4, 1);
         defer f.deinit();
-        f.caps.color_profile = .ansi;
-        f.caps.slot_colors = known;
+        f.renderer.caps.color_profile = .ansi;
+        f.renderer.caps.slot_colors = known;
         try f.screen.write(0, 0, "x", .{ .fg = .rgb(240, 140, 170) }, .none);
         try f.expectBytes(bytes);
     }
@@ -2739,8 +2732,8 @@ test "two colours the terminal shows the same are no difference" {
     for ([_]bool{ false, true }) |scaled_text| {
         var f: Fixture = try .init(testing.allocator, 4, 1);
         defer f.deinit();
-        f.caps.scaled_text = scaled_text;
-        f.caps.color_profile = .palette;
+        f.renderer.caps.scaled_text = scaled_text;
+        f.renderer.caps.color_profile = .palette;
         try f.screen.write(0, 0, "x", .{ .fg = .rgb(255, 128, 0) }, .none);
         try f.expectBytes("\x1b[38;5;208mx");
         try f.screen.write(0, 0, "x", .{ .fg = .rgb(255, 135, 0) }, .none);
@@ -2756,17 +2749,37 @@ test "a colour profile changed between frames redraws the colours it changes" {
     try f.expectBytes("\x1b[38;2;255;128;0mx\x1b[0;1my");
     // Every row is written whole under the new profile, as a row the
     // terminal could be showing anything on.
-    f.caps.color_profile = .palette;
-    try f.expectBytes("\r\x1b[0;38;5;208mx\x1b[0;1my\x1b[0m\x1b[0K");
-    // And the slots a palette terminal never matches against change nothing.
-    f.caps.slot_colors = &morse.Color.xterm_slots;
+    var caps = f.renderer.capabilities();
+    caps.color_profile = .palette;
+    try f.renderer.setCaps(&f.out.writer, caps);
+    try f.expectBytes("\x1b]8;;\x1b\\\x1b[0m\x1b[1;1H\x1b[38;5;208mx\x1b[0;1my\x1b[0m\x1b[0K");
     try f.expectBytes("");
+}
+
+test "slots changed where they are redraw the colours matched against them" {
+    var slots = morse.Color.xterm_slots;
+    for ([_]morse.Color.Profile{ .ansi, .palette }) |profile| {
+        slots[1] = morse.Color.xterm_slots[1];
+        var f: Fixture = try .init(testing.allocator, 4, 1);
+        defer f.deinit();
+        f.renderer.caps.color_profile = profile;
+        f.renderer.caps.slot_colors = &slots;
+        try f.screen.write(0, 0, "x", .{ .fg = .rgb(240, 140, 170) }, .none);
+        _ = try f.draw();
+        try f.expectBytes("");
+        // The pink is nearest the terminal's red from here on. A palette
+        // terminal is never matched against the slots.
+        slots[1] = .{ .r = 0xf3, .g = 0x8b, .b = 0xa8 };
+        const stats = try f.draw();
+        try expect.equal(@as(u32, if (profile == .ansi) 1 else 0), stats.repainted);
+        try expect.equal(profile == .ansi, std.mem.find(u8, f.written(), "\x1b[31mx") != null);
+    }
 }
 
 test "NO_COLOR draws no colour and keeps the attributes" {
     var f: Fixture = try .init(testing.allocator, 6, 1);
     defer f.deinit();
-    f.caps.guessColor("truecolor", "1");
+    f.renderer.caps.guessColor("truecolor", "1");
     try paintColours(&f.screen);
     try f.expectBytes("abc\x1b[1md");
 }
@@ -2858,7 +2871,7 @@ test "a failed frame is written in full when retried" {
     try f.screen.write(4, 1, "x", .{}, .none);
     var short: [1]u8 = undefined;
     var failing: Writer = .fixed(&short);
-    try expect.failure(error.WriteFailed, f.renderer.draw(&failing, &f.screen, null, f.caps));
+    try expect.failure(error.WriteFailed, f.renderer.draw(&failing, &f.screen, null));
 
     // Every row, the blank one erased: what part of the failed frame got
     // through is not known.
@@ -2890,7 +2903,8 @@ test "entering and leaving write exactly the modes they turn on" {
     defer f.deinit();
 
     f.out.clearRetainingCapacity();
-    try f.renderer.enter(&f.out.writer, .{ .in_band_resize = true }, .alt, .{});
+    f.renderer.caps = .{ .in_band_resize = true };
+    try f.renderer.enter(&f.out.writer, .alt, .{});
     try testing.expectEqualStrings(
         "\x1b[?1049h\x1b[?2048h\x1b[0m\x1b[2J\x1b[1;1H\x1b[?25l",
         f.written(),
@@ -2906,18 +2920,18 @@ test "entering and leaving write exactly the modes they turn on" {
 
 test "a second live renderer entry preserves cleanup and the keyboard stack" {
     for ([_]Mode{ .alt, .@"inline" }) |mode| {
-        var r = try Renderer.init(testing.allocator, .{ .cols = 4, .rows = 2 });
+        var r = try Renderer.init(testing.allocator, .{ .cols = 4, .rows = 2 }, .{ .in_band_resize = true });
         defer r.deinit();
         var out: Writer.Allocating = .init(testing.allocator);
         defer out.deinit();
         const modes: Modes = .{ .keyboard = .{ .disambiguate_escape_codes = true }, .paste = true };
-        try r.enter(&out.writer, .{ .in_band_resize = true }, mode, modes);
+        try r.enter(&out.writer, mode, modes);
         const entered = r.entered();
         const length = out.written().len;
         // Refuse both a replacement that would discard paste cleanup and
         // an identical entry that would push the keyboard stack again.
-        try expect.failure(error.AlreadyEntered, r.enter(&out.writer, .{}, .alt, .{}));
-        try expect.failure(error.AlreadyEntered, r.enter(&out.writer, .{ .in_band_resize = true }, mode, modes));
+        try expect.failure(error.AlreadyEntered, r.enter(&out.writer, .alt, .{}));
+        try expect.failure(error.AlreadyEntered, r.enter(&out.writer, mode, modes));
         try expect.equal(length, out.written().len);
         try expect.equalDeep(entered, r.entered());
         try r.leave(&out.writer);
@@ -2927,7 +2941,7 @@ test "a second live renderer entry preserves cleanup and the keyboard stack" {
         try expect.equal(@as(usize, 1), std.mem.count(u8, out.written(), "\x1b[?2048l"));
         try testing.expect(r.entered() == null);
         // Entry is available again only after cleanup finishes.
-        try r.enter(&out.writer, .{}, mode, .{});
+        try r.enter(&out.writer, mode, .{});
         try r.leave(&out.writer);
     }
 }
@@ -2937,21 +2951,21 @@ test "a second renderer entry refuses every partially written entry" {
         const modes: Modes = .{ .keyboard = .{ .disambiguate_escape_codes = true }, .paste = true };
         var expected: Writer.Allocating = .init(testing.allocator);
         defer expected.deinit();
-        var r = try Renderer.init(testing.allocator, .{ .cols = 4, .rows = 2 });
+        var r = try Renderer.init(testing.allocator, .{ .cols = 4, .rows = 2 }, .{});
         defer r.deinit();
-        try r.enter(&expected.writer, .{}, mode, modes);
+        try r.enter(&expected.writer, mode, modes);
         const length = expected.written().len;
         expected.clearRetainingCapacity();
         try r.leave(&expected.writer);
         for (0..length) |prefix| {
             var bytes: [256]u8 = undefined;
             var blocked: Writer = .fixed(bytes[0..prefix]);
-            try expect.failure(error.WriteFailed, r.enter(&blocked, .{}, mode, modes));
+            try expect.failure(error.WriteFailed, r.enter(&blocked, mode, modes));
             const entered = r.entered();
             var out: Writer.Allocating = .init(testing.allocator);
             defer out.deinit();
-            try expect.failure(error.AlreadyEntered, r.enter(&out.writer, .{}, .alt, .{}));
-            try expect.failure(error.AlreadyEntered, r.enter(&out.writer, .{}, mode, modes));
+            try expect.failure(error.AlreadyEntered, r.enter(&out.writer, .alt, .{}));
+            try expect.failure(error.AlreadyEntered, r.enter(&out.writer, mode, modes));
             try expect.equal(@as(usize, 0), out.written().len);
             try expect.equalDeep(entered, r.entered());
             try r.leave(&out.writer);
@@ -2973,7 +2987,8 @@ test "the input modes go on after the screen and come off before it, exactly" {
         .color_scheme = true,
     };
     f.out.clearRetainingCapacity();
-    try f.renderer.enter(&f.out.writer, .{}, .alt, modes);
+    f.renderer.caps = .{};
+    try f.renderer.enter(&f.out.writer, .alt, modes);
     try testing.expectEqualStrings(
         "\x1b[?1049h" ++ // the alternate screen, and its own keyboard stack
             "\x1b[>3u" ++ // pushed onto that stack
@@ -3005,7 +3020,8 @@ test "a mode never asked for is never written, either way" {
     var f: Fixture = try .init(testing.allocator, 4, 2);
     defer f.deinit();
     f.out.clearRetainingCapacity();
-    try f.renderer.enter(&f.out.writer, .{}, .alt, .{});
+    f.renderer.caps = .{};
+    try f.renderer.enter(&f.out.writer, .alt, .{});
     try f.renderer.leave(&f.out.writer);
     const bytes = f.written();
     for ([_][]const u8{ "\x1b[>", "\x1b[<u", "?9", "?1000", "?1002", "?1003", "?1004", "?1005", "?1006", "?1015", "?1016", "?2004", "?2031" }) |needle| {
@@ -3018,7 +3034,8 @@ test "modes changed mid-session write the difference, and leaving undoes what is
     defer f.deinit();
     try expect.failure(error.NotEntered, f.renderer.setModes(&f.out.writer, .{ .paste = true }));
 
-    try f.renderer.enter(&f.out.writer, .{}, .alt, .{ .mouse = .{ .motion = .press } });
+    f.renderer.caps = .{};
+    try f.renderer.enter(&f.out.writer, .alt, .{ .mouse = .{ .motion = .press } });
 
     // The same modes again: nothing.
     f.out.clearRetainingCapacity();
@@ -3070,7 +3087,7 @@ test "entering asks the terminal to measure clusters when it was told to" {
     defer f.deinit();
 
     f.out.clearRetainingCapacity();
-    try f.renderer.enter(&f.out.writer, .{ .width_method = .unicode }, .alt, .{});
+    try f.renderer.enter(&f.out.writer, .alt, .{});
     try testing.expect(std.mem.find(u8, f.written(), "\x1b[?2027h") != null);
     f.out.clearRetainingCapacity();
     try f.renderer.leave(&f.out.writer);
@@ -3083,7 +3100,8 @@ test "leaving unwinds a partially written enter" {
 
     var short: [8]u8 = undefined;
     var failing: Writer = .fixed(&short);
-    try expect.failure(error.WriteFailed, f.renderer.enter(&failing, .{}, .alt, .{}));
+    f.renderer.caps = .{};
+    try expect.failure(error.WriteFailed, f.renderer.enter(&failing, .alt, .{}));
 
     f.out.clearRetainingCapacity();
     try f.renderer.leave(&f.out.writer);
@@ -3093,7 +3111,7 @@ test "leaving unwinds a partially written enter" {
 test "a small frame is not bracketed and a large one is" {
     var f: Fixture = try .init(testing.allocator, 120, 40);
     defer f.deinit();
-    f.caps.sync = true;
+    f.renderer.caps.sync = true;
 
     try f.screen.write(4, 1, "x", .{}, .none);
     _ = try f.draw();
@@ -3116,8 +3134,8 @@ test "a small frame is not bracketed and a large one is" {
 test "a terminal that does not want the bracket never gets it" {
     var f: Fixture = try .init(testing.allocator, 8, 2);
     defer f.deinit();
-    f.caps.sync = true;
-    f.caps.sync_unwanted = true;
+    f.renderer.caps.sync = true;
+    f.renderer.caps.sync_unwanted = true;
     f.renderer.repaint();
     try f.screen.write(0, 0, "x", .{}, .none);
     _ = try f.draw();
@@ -3144,7 +3162,7 @@ test "cells changed in every other column are one run, not twenty" {
 test "a run of one glyph is the glyph and a repeat where the terminal has REP" {
     var f: Fixture = try .init(testing.allocator, 40, 1);
     defer f.deinit();
-    f.caps.rep = true;
+    f.renderer.caps.rep = true;
 
     for (0..40) |i| try f.screen.write(@intCast(i), 0, "x", .{ .bold = true }, .none);
     const stats = try f.draw();
@@ -3163,7 +3181,7 @@ test "a terminal without REP is given every glyph" {
 test "a repeat that would not save its own bytes is not written" {
     var f: Fixture = try .init(testing.allocator, 12, 1);
     defer f.deinit();
-    f.caps.rep = true;
+    f.renderer.caps.rep = true;
     // Four repeats cost four bytes and save four; five save five.
     for (0..5) |i| try f.screen.write(@intCast(i), 0, "x", .{}, .none);
     try f.expectBytes("xxxxx");
@@ -3174,7 +3192,7 @@ test "a repeat that would not save its own bytes is not written" {
 test "a repeat never crosses a style change or a different glyph" {
     var f: Fixture = try .init(testing.allocator, 24, 1);
     defer f.deinit();
-    f.caps.rep = true;
+    f.renderer.caps.rep = true;
     for (0..8) |i| try f.screen.write(@intCast(i), 0, "x", .{}, .none);
     for (8..16) |i| try f.screen.write(@intCast(i), 0, "x", .{ .bold = true }, .none);
     for (16..24) |i| try f.screen.write(@intCast(i), 0, "y", .{ .bold = true }, .none);
@@ -3184,7 +3202,7 @@ test "a repeat never crosses a style change or a different glyph" {
 test "a repeat never stands for a cluster of more than one codepoint" {
     var f: Fixture = try .init(testing.allocator, 8, 1);
     defer f.deinit();
-    f.caps.rep = true;
+    f.renderer.caps.rep = true;
     // What a terminal repeats after a base and a mark is the mark.
     for (0..8) |i| try f.screen.write(@intCast(i), 0, "e\u{301}", .{}, .none);
     try f.expectBytes(repeat("e\u{301}", 8));
@@ -3197,7 +3215,7 @@ test "a repeat never stands for a cluster of more than one codepoint" {
 test "a repeated run that reaches the margin leaves the cursor untrusted" {
     var f: Fixture = try .init(testing.allocator, 10, 2);
     defer f.deinit();
-    f.caps.rep = true;
+    f.renderer.caps.rep = true;
     for (0..10) |i| try f.screen.write(@intCast(i), 0, "x", .{}, .none);
     _ = try f.draw();
     try expect.equal(@as(?Point, null), f.renderer.own_cursor);
@@ -3232,7 +3250,7 @@ test "both ways of writing a row are priced in the bytes they really cost" {
     _ = try f.draw();
     try f.screen.write(9, 0, "y", .{}, .none);
 
-    const priced = try f.renderer.price(.rgb, &f.screen, f.caps, 0, 9, 9, false);
+    const priced = try f.renderer.price(.rgb, &f.screen, 0, 9, 9, false);
     const stats = try f.draw();
     try expect.equal(priced, stats.bytes);
 }
@@ -3262,8 +3280,8 @@ test "arithmetic style prices match every emitted transition" {
 test "arithmetic row prices match emitted rows" {
     var f: Fixture = try .init(testing.allocator, 40, 2);
     defer f.deinit();
-    f.caps.rep = true;
-    f.caps.scaled_text = true;
+    f.renderer.caps.rep = true;
+    f.renderer.caps.scaled_text = true;
 
     const link = try f.screen.link("https://ziglang.org", "id=price");
     for (0..40) |col| try f.screen.write(@intCast(col), 0, "x", .{}, .none);
@@ -3280,17 +3298,17 @@ test "arithmetic row prices match emitted rows" {
             const saved = .{ .style = r.style, .link = r.link, .cursor = r.own_cursor };
             var emitted: Writer.Discarding = .init(&.{});
             var ignored: Renderer.Stats = .{};
-            try r.emitRow(.rgb, &emitted.writer, &fixture.screen, fixture.caps, 0, 0, 39, whole, &ignored);
+            try r.emitRow(.rgb, &emitted.writer, &fixture.screen, 0, 0, 39, whole, &ignored);
             r.style = saved.style;
             r.link = saved.link;
             r.own_cursor = saved.cursor;
 
-            const priced = try r.price(.rgb, &fixture.screen, fixture.caps, 0, 0, 39, whole);
+            const priced = try r.price(.rgb, &fixture.screen, 0, 0, 39, whole);
             try expect.equal(emitted.fullCount(), priced);
             if (whole) {
-                try testing.expect(r.paintTextFloor(.rgb, &fixture.screen, fixture.caps, 0) <= priced);
+                try testing.expect(r.paintTextFloor(.rgb, &fixture.screen, 0) <= priced);
             } else {
-                try testing.expect(r.isolatedDiffCost(.rgb, &fixture.screen, fixture.caps, 0, 0, 39, std.math.maxInt(usize)).? >= priced);
+                try testing.expect(r.isolatedDiffCost(.rgb, &fixture.screen, 0, 0, 39, std.math.maxInt(usize)).? >= priced);
             }
             try expect.equal(saved.style, r.style);
             try expect.equal(saved.link, r.link);
@@ -3324,7 +3342,7 @@ test "a row the diff writes as one run from the first column is the paint, byte 
         const cols: u16 = random.intRangeAtMost(u16, 2, 16);
         var f: Fixture = try .init(testing.allocator, cols, 2);
         defer f.deinit();
-        f.caps.rep = random.boolean();
+        f.renderer.caps.rep = random.boolean();
         const link = try f.screen.link("https://ziglang.org", "id=run");
         // A cell is a glyph, a style and a link, or a blank; a row is blank
         // from some column on a quarter of the time.
@@ -3360,7 +3378,7 @@ test "a row the diff writes as one run from the first column is the paint, byte 
             1 => .{ .col = 0, .row = 0 },
             else => .{ .col = random.uintLessThan(u16, cols), .row = random.uintLessThan(u16, 2) },
         };
-        if (!r.diffIsOneRun(.rgb, &f.screen, f.caps, 0)) continue;
+        if (!r.diffIsOneRun(.rgb, &f.screen, 0)) continue;
         hits += 1;
 
         const saved = .{ .style = r.style, .link = r.link, .cursor = r.own_cursor };
@@ -3369,18 +3387,18 @@ test "a row the diff writes as one run from the first column is the paint, byte 
             var emitted: std.Io.Writer.Allocating = .init(testing.allocator);
             defer emitted.deinit();
             var ignored: Renderer.Stats = .{};
-            try r.emitRow(.rgb, &emitted.writer, &f.screen, f.caps, 0, 0, cols - 1, whole, &ignored);
+            try r.emitRow(.rgb, &emitted.writer, &f.screen, 0, 0, cols - 1, whole, &ignored);
             bytes[i] = try testing.allocator.dupe(u8, emitted.written());
             r.style = saved.style;
             r.link = saved.link;
             r.own_cursor = saved.cursor;
         }
         defer for (bytes) |b| testing.allocator.free(b);
-        const diff = try r.price(.rgb, &f.screen, f.caps, 0, 0, cols - 1, false);
-        const paint = try r.price(.rgb, &f.screen, f.caps, 0, 0, cols - 1, true);
+        const diff = try r.price(.rgb, &f.screen, 0, 0, cols - 1, false);
+        const paint = try r.price(.rgb, &f.screen, 0, 0, cols - 1, true);
         try testing.expect(paint <= diff);
-        try testing.expect(try r.paintIsCheaper(.rgb, &f.screen, f.caps, 0, 0, cols - 1));
-        if (trailingBlank(.rgb, stored.row(&f.screen, 0), f.caps) == 0) {
+        try testing.expect(try r.paintIsCheaper(.rgb, &f.screen, 0, 0, cols - 1));
+        if (trailingBlank(.rgb, stored.row(&f.screen, 0), f.renderer.caps) == 0) {
             blank_hits += 1;
             try testing.expect(bytes[1].len <= bytes[0].len);
         } else {
@@ -3405,7 +3423,7 @@ test "a diff that is the paint without its erase is written for fewer bytes, and
         const cols: u16 = random.intRangeAtMost(u16, 2, 16);
         var f: Fixture = try .init(testing.allocator, cols, 2);
         defer f.deinit();
-        f.caps.rep = random.boolean();
+        f.renderer.caps.rep = random.boolean();
         for (0..2) |pass| {
             // Rows blank from some column on, more often than not.
             const blank_from = if (random.uintLessThan(u8, 4) != 0) random.uintAtMost(u16, cols) else cols;
@@ -3425,20 +3443,20 @@ test "a diff that is the paint without its erase is written for fewer bytes, and
             }
         }
         const r = &f.renderer;
-        const run_end = r.firstRunEnd(.rgb, &f.screen, f.caps, 0) orelse continue;
-        if (run_end == cols - 1 or !r.diffIsPaintWithoutErase(.rgb, &f.screen, f.caps, 0, run_end)) continue;
+        const run_end = r.firstRunEnd(.rgb, &f.screen, 0) orelse continue;
+        if (run_end == cols - 1 or !r.diffIsPaintWithoutErase(.rgb, &f.screen, 0, run_end)) continue;
         hits += 1;
-        const diff = try r.price(.rgb, &f.screen, f.caps, 0, 0, cols - 1, false);
-        const paint = try r.price(.rgb, &f.screen, f.caps, 0, 0, cols - 1, true);
+        const diff = try r.price(.rgb, &f.screen, 0, 0, cols - 1, false);
+        const paint = try r.price(.rgb, &f.screen, 0, 0, cols - 1, true);
         try testing.expect(diff < paint);
-        try testing.expect(!try r.paintIsCheaper(.rgb, &f.screen, f.caps, 0, 0, cols - 1));
+        try testing.expect(!try r.paintIsCheaper(.rgb, &f.screen, 0, 0, cols - 1));
         const saved = .{ .style = r.style, .link = r.link, .cursor = r.own_cursor };
         var lens: [2]usize = undefined;
         for ([_]bool{ false, true }, 0..) |whole, i| {
             var emitted: std.Io.Writer.Allocating = .init(testing.allocator);
             defer emitted.deinit();
             var ignored: Renderer.Stats = .{};
-            try r.emitRow(.rgb, &emitted.writer, &f.screen, f.caps, 0, 0, cols - 1, whole, &ignored);
+            try r.emitRow(.rgb, &emitted.writer, &f.screen, 0, 0, cols - 1, whole, &ignored);
             lens[i] = emitted.written().len;
             r.style = saved.style;
             r.link = saved.link;
@@ -3478,7 +3496,7 @@ test "restoring a cell leaves conservative damage but writes nothing" {
 test "a cluster the two width models disagree about makes its row drift" {
     var f: Fixture = try .init(testing.allocator, 12, 2);
     defer f.deinit();
-    f.caps.width_method = .wcwidth;
+    f.renderer.caps.width_method = .wcwidth;
     f.screen.measure = .wcwidth;
 
     // U+26A0 with a presentation selector: narrow to one model, wide to the
@@ -3487,15 +3505,15 @@ test "a cluster the two width models disagree about makes its row drift" {
     try f.screen.write(0, 0, "\u{26a0}\u{fe0f}", .{}, .none);
     _ = try f.draw();
     try expect.equal(@as(?Point, null), f.renderer.own_cursor);
-    try testing.expect(f.renderer.drifted[0]);
-    try testing.expect(!f.renderer.drifted[1]);
+    try testing.expect(f.renderer.untrusted[0]);
+    try testing.expect(!f.renderer.untrusted[1]);
 }
 
 test "a cluster the models disagree about is written with its width when the terminal takes one" {
     var f: Fixture = try .init(testing.allocator, 12, 2);
     defer f.deinit();
-    f.caps.width_method = .wcwidth;
-    f.caps.explicit_width = true;
+    f.renderer.caps.width_method = .wcwidth;
+    f.renderer.caps.explicit_width = true;
     f.screen.measure = .wcwidth;
 
     try f.screen.write(0, 0, "\u{26a0}\u{fe0f}", .{}, .none);
@@ -3506,14 +3524,14 @@ test "a cluster the models disagree about is written with its width when the ter
     // The row was diffed, not repainted, and the cursor is still trusted.
     try expect.equal(@as(u32, 0), stats.repainted);
     try expect.equal(Point{ .col = 2, .row = 0 }, f.renderer.own_cursor.?);
-    try testing.expect(!f.renderer.drifted[0]);
+    try testing.expect(!f.renderer.untrusted[0]);
 }
 
 test "told every width, the terminal is told everything but ASCII" {
     var f: Fixture = try .init(testing.allocator, 12, 1);
     defer f.deinit();
-    f.caps.width_method = .explicit;
-    f.caps.explicit_width = true;
+    f.renderer.caps.width_method = .explicit;
+    f.renderer.caps.explicit_width = true;
     f.screen.measure = .explicit;
 
     try f.screen.write(0, 0, "a", .{}, .none);
@@ -3527,7 +3545,7 @@ test "told every width, the terminal is told everything but ASCII" {
 test "a terminal that measures clusters is never told a width" {
     var f: Fixture = try .init(testing.allocator, 12, 1);
     defer f.deinit();
-    f.caps.explicit_width = true;
+    f.renderer.caps.explicit_width = true;
     try f.screen.write(0, 0, "\u{26a0}\u{fe0f}", .{}, .none);
     try f.screen.write(2, 0, "\u{4e2d}", .{}, .none);
     _ = try f.draw();
@@ -3537,7 +3555,7 @@ test "a terminal that measures clusters is never told a width" {
 test "a scaled grapheme is one sequence and its block is never written" {
     var f: Fixture = try .init(testing.allocator, 8, 3);
     defer f.deinit();
-    f.caps.scaled_text = true;
+    f.renderer.caps.scaled_text = true;
 
     try testing.expect(try f.screen.writeScaled(1, 0, "\u{4e2d}", .{ .bold = true }, .none, 2));
     try f.screen.write(5, 0, "a", .{}, .none);
@@ -3582,7 +3600,7 @@ test "a scaled grapheme on a terminal without the protocol is remembered as it w
 test "a scaled grapheme reaches the emulator as the block it is" {
     var f: Fixture = try .init(testing.allocator, 8, 3);
     defer f.deinit();
-    f.caps.scaled_text = true;
+    f.renderer.caps.scaled_text = true;
     var t: Term = try .init(testing.allocator, f.screen.dimensions());
     defer t.deinit();
     t.setMeasure(.unicode);
@@ -3600,21 +3618,67 @@ test "a scaled grapheme reaches the emulator as the block it is" {
     try term_mod.expectScreensEqual(&f.screen, t.screen());
 }
 
-test "a change of width method repaints every row that ever drifted" {
-    var f: Fixture = try .init(testing.allocator, 12, 3);
+test "draw follows setCaps, before and after enter" {
+    var f: Fixture = try .init(testing.allocator, 8, 2);
     defer f.deinit();
-    f.caps.width_method = .wcwidth;
-    f.screen.measure = .wcwidth;
+    const link = try f.screen.link("https://ziglang.org", "");
+    try f.screen.write(0, 0, "x", .{ .fg = .rgb(255, 128, 0) }, link);
 
-    try f.screen.write(0, 1, "\u{26a0}\u{fe0f}", .{}, .none);
+    // Before entering nothing is written, and the frame is the new
+    // capabilities': no link, and the colour from the palette.
+    var caps = f.renderer.capabilities();
+    caps.osc8 = false;
+    caps.color_profile = .palette;
+    f.out.clearRetainingCapacity();
+    try f.renderer.setCaps(&f.out.writer, caps);
+    try testing.expectEqualStrings("", f.written());
+    try testing.expect(std.meta.eql(caps, f.renderer.capabilities()));
     _ = try f.draw();
+    try testing.expect(std.mem.find(u8, f.written(), "\x1b[38;5;208mx") != null);
+    try testing.expect(std.mem.find(u8, f.written(), "\x1b]8;") == null);
+
+    // Entering takes the same ones.
+    f.out.clearRetainingCapacity();
+    try f.renderer.enter(&f.out.writer, .alt, .{});
+    try testing.expect(std.mem.find(u8, f.written(), "\x1b[?2027h") != null);
+    _ = try f.draw();
+    try testing.expect(std.mem.find(u8, f.written(), "\x1b[38;5;208mx") != null);
+    try testing.expect(std.mem.find(u8, f.written(), "\x1b]8;") == null);
+
+    // After entering, the modes that differ go out at once and the next
+    // frame is drawn again under the new ones.
+    caps.osc8 = true;
+    caps.color_profile = .rgb;
+    caps.width_method = .wcwidth;
+    f.out.clearRetainingCapacity();
+    try f.renderer.setCaps(&f.out.writer, caps);
+    try testing.expectEqualStrings("\x1b[?2027l", f.written());
+    // A screen still measured for the old ones is not drawn for the new.
+    try expect.failure(error.MeasureMismatch, f.draw());
+    f.screen.measure = caps.measure();
+    _ = try f.draw();
+    try testing.expect(std.mem.find(u8, f.written(), "\x1b[38;2;255;128;0m") != null);
+    try testing.expect(std.mem.find(u8, f.written(), "\x1b]8;;https://ziglang.org\x1b\\x") != null);
     try f.expectBytes("");
 
-    f.caps.width_method = .unicode;
-    f.screen.measure = .unicode;
-    const stats = try f.draw();
-    try expect.equal(@as(u32, 1), stats.rows);
-    try expect.equal(@as(u32, 1), stats.repainted);
+    // Leaving keeps them, for the next entry and for frames without one.
+    try f.renderer.leave(&f.out.writer);
+    try testing.expect(std.meta.eql(caps, f.renderer.capabilities()));
+}
+
+test "capabilities the writer refused are not drawn for" {
+    var f: Fixture = try .init(testing.allocator, 4, 1);
+    defer f.deinit();
+    try f.renderer.enter(&f.out.writer, .alt, .{});
+    const was = f.renderer.capabilities();
+    var caps = was;
+    caps.width_method = .wcwidth;
+    var refused: Writer = .fixed(&.{});
+    try expect.failure(error.WriteFailed, f.renderer.setCaps(&refused, caps));
+    try testing.expect(std.meta.eql(was, f.renderer.capabilities()));
+    try f.screen.write(0, 0, "a", .{}, .none);
+    _ = try f.draw();
+    try testing.expect(std.mem.find(u8, f.written(), "a") != null);
 }
 
 test "a change of how wide ambiguous characters are repaints every row" {
@@ -3625,11 +3689,13 @@ test "a change of how wide ambiguous characters are repaints every row" {
     try f.screen.write(1, 0, "a", .{}, .none);
     try f.screen.write(0, 2, "b", .{}, .none);
     _ = try f.draw();
-    try testing.expect(!f.renderer.drifted[0]);
+    try testing.expect(!f.renderer.untrusted[0]);
     try f.expectBytes("");
 
-    f.caps.ambiguous = .wide;
-    f.screen.measure = f.caps.measure();
+    var caps = f.renderer.capabilities();
+    caps.ambiguous = .wide;
+    try f.renderer.setCaps(&f.out.writer, caps);
+    f.screen.measure = caps.measure();
     const stats = try f.draw();
     try expect.equal(@as(u32, 3), stats.rows);
     try testing.expect(std.mem.find(u8, f.written(), "\u{2502}") != null);
@@ -3671,31 +3737,31 @@ test "a screen measured otherwise is refused and writes nothing" {
         try testing.expectEqualStrings("", f.written());
         // And the other way round: the same screen, other capabilities.
         f.screen.measure = .unicode;
-        const caps = f.caps;
-        f.caps.width_method = other.method;
-        f.caps.ambiguous = other.ambiguous;
+        const caps = f.renderer.caps;
+        f.renderer.caps.width_method = other.method;
+        f.renderer.caps.ambiguous = other.ambiguous;
         try expect.failure(error.MeasureMismatch, f.draw());
         try testing.expectEqualStrings("", f.written());
-        f.caps = caps;
+        f.renderer.caps = caps;
     }
     // The refusals left the damage and the renderer as they were.
     try f.expectBytes("a");
 
     // Printed rows are measured the same way, or refused the same way.
-    try f.renderer.enter(&f.out.writer, f.caps, .@"inline", .{});
+    try f.renderer.enter(&f.out.writer, .@"inline", .{});
     var lines = try printedLines(6, &.{"log"}, .{});
     defer lines.deinit();
     for (others) |other| {
         f.out.clearRetainingCapacity();
         lines.measure = other;
-        try expect.failure(error.MeasureMismatch, f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null, f.caps));
+        try expect.failure(error.MeasureMismatch, f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null));
         lines.measure = .unicode;
         f.screen.measure = other;
-        try expect.failure(error.MeasureMismatch, f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null, f.caps));
+        try expect.failure(error.MeasureMismatch, f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null));
         f.screen.measure = .unicode;
         try testing.expectEqualStrings("", f.written());
     }
-    const stats = try f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null, f.caps);
+    const stats = try f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null);
     try expect.equal(@as(u32, 1), stats.printed);
 }
 
@@ -3735,7 +3801,7 @@ test "entering inline mode takes the rows at the cursor and leaves the prompt ab
     defer t.deinit();
 
     f.out.clearRetainingCapacity();
-    try f.renderer.enter(&f.out.writer, f.caps, .@"inline", .{});
+    try f.renderer.enter(&f.out.writer, .@"inline", .{});
     try testing.expectEqualStrings("\x1b[?2027h\x1b[0m\r\n\n\x1b[2A\x1b7\x1b[0J\x1b[?25l", f.written());
     try t.feed(f.written());
     try expect.equal(@as(u16, 2), t.position().row);
@@ -3764,7 +3830,7 @@ test "an inline screen at the bottom of the terminal scrolls it to make room" {
     defer t.deinit();
 
     f.out.clearRetainingCapacity();
-    try f.renderer.enter(&f.out.writer, f.caps, .@"inline", .{});
+    try f.renderer.enter(&f.out.writer, .@"inline", .{});
     try t.feed(f.written());
     // Two lines scrolled off; the third is the row above the screen.
     try expectRowText(&t, 0, "line 2");
@@ -3781,7 +3847,7 @@ test "the cursor is moved relative to the saved origin in inline mode" {
     var f: Fixture = try .init(testing.allocator, 20, 6);
     defer f.deinit();
     f.out.clearRetainingCapacity();
-    try f.renderer.enter(&f.out.writer, f.caps, .@"inline", .{});
+    try f.renderer.enter(&f.out.writer, .@"inline", .{});
 
     // Down and across from the origin is two moves; there is no absolute one.
     try f.screen.write(3, 2, "x", .{}, .none);
@@ -3807,7 +3873,7 @@ test "growing an inline screen takes more rows and keeps what was above" {
     defer t.deinit();
 
     f.out.clearRetainingCapacity();
-    try f.renderer.enter(&f.out.writer, f.caps, .@"inline", .{});
+    try f.renderer.enter(&f.out.writer, .@"inline", .{});
     try t.feed(f.written());
     try f.screen.write(0, 0, "a", .{}, .none);
     try f.screen.write(0, 1, "b", .{}, .none);
@@ -3883,7 +3949,7 @@ test "shrinking an inline screen gives its rows back blank" {
     defer t.deinit();
 
     f.out.clearRetainingCapacity();
-    try f.renderer.enter(&f.out.writer, f.caps, .@"inline", .{});
+    try f.renderer.enter(&f.out.writer, .@"inline", .{});
     try t.feed(f.written());
     for (0..4) |row| try f.screen.write(0, @intCast(row), "x", .{}, .none);
     _ = try f.draw();
@@ -3909,7 +3975,7 @@ test "a repaint in inline mode starts from a blank screen at the origin" {
     var t = try promptedTerm(10, 6, 1);
     defer t.deinit();
     f.out.clearRetainingCapacity();
-    try f.renderer.enter(&f.out.writer, f.caps, .@"inline", .{});
+    try f.renderer.enter(&f.out.writer, .@"inline", .{});
     try t.feed(f.written());
     try f.screen.write(2, 1, "x", .{}, .none);
     _ = try f.draw();
@@ -3930,9 +3996,9 @@ test "a repaint in inline mode starts from a blank screen at the origin" {
 test "inline mode never writes a scrolling region" {
     var f: Fixture = try .init(testing.allocator, 10, 12);
     defer f.deinit();
-    f.caps.scroll_detection = true;
+    f.renderer.caps.scroll_detection = true;
     f.out.clearRetainingCapacity();
-    try f.renderer.enter(&f.out.writer, f.caps, .@"inline", .{});
+    try f.renderer.enter(&f.out.writer, .@"inline", .{});
     for (0..12) |row| {
         var buf: [8]u8 = undefined;
         const text = try std.mem.print(&buf, "r{d:0>2}", .{row});
@@ -3952,7 +4018,7 @@ test "leaving inline mode puts the cursor below the screen and keeps the frame" 
     var t = try promptedTerm(10, 8, 1);
     defer t.deinit();
     f.out.clearRetainingCapacity();
-    try f.renderer.enter(&f.out.writer, f.caps, .@"inline", .{});
+    try f.renderer.enter(&f.out.writer, .@"inline", .{});
     try t.feed(f.written());
     try f.screen.write(0, 2, "x", .{}, .none);
     _ = try f.draw();
@@ -3974,7 +4040,7 @@ test "leaving inline mode puts the cursor below the screen and keeps the frame" 
     var u = try promptedTerm(10, 3, 1);
     defer u.deinit();
     g.out.clearRetainingCapacity();
-    try g.renderer.enter(&g.out.writer, g.caps, .@"inline", .{});
+    try g.renderer.enter(&g.out.writer, .@"inline", .{});
     try u.feed(g.written());
     try g.screen.write(0, 1, "y", .{}, .none);
     _ = try g.draw();
@@ -4026,7 +4092,7 @@ test "rows printed above an inline screen sit where it was, and it moves down un
     var t = try promptedTerm(10, 8, 1);
     defer t.deinit();
     f.out.clearRetainingCapacity();
-    try f.renderer.enter(&f.out.writer, f.caps, .@"inline", .{});
+    try f.renderer.enter(&f.out.writer, .@"inline", .{});
     try t.feed(f.written());
     try f.screen.write(0, 0, "v", .{}, .none);
     try f.screen.write(3, 1, "w", .{}, .none);
@@ -4036,7 +4102,7 @@ test "rows printed above an inline screen sit where it was, and it moves down un
     var lines = try printedLines(10, &.{ "done one", "done two" }, .{});
     defer lines.deinit();
     f.out.clearRetainingCapacity();
-    const stats = try f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null, f.caps);
+    const stats = try f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null);
     // Back to the origin, erased down, the two rows, the screen's rows
     // taken under them, and the screen drawn on blank rows: only the cells
     // that are not blank, and no erase of a row already blank.
@@ -4071,7 +4137,7 @@ test "rows printed at the bottom of the terminal scroll it, and the screen stays
     var t = try promptedTerm(8, 4, 3);
     defer t.deinit();
     f.out.clearRetainingCapacity();
-    try f.renderer.enter(&f.out.writer, f.caps, .@"inline", .{});
+    try f.renderer.enter(&f.out.writer, .@"inline", .{});
     try t.feed(f.written());
     try f.screen.write(0, 1, "s", .{}, .none);
     _ = try f.draw();
@@ -4081,7 +4147,7 @@ test "rows printed at the bottom of the terminal scroll it, and the screen stays
     var lines = try printedLines(8, &.{ "p0", "p1", "p2", "p3", "p4" }, .{});
     defer lines.deinit();
     f.out.clearRetainingCapacity();
-    _ = try f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null, f.caps);
+    _ = try f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null);
     try t.feed(f.written());
     try expectRowShown(&t, 0, "p3");
     try expectRowShown(&t, 1, "p4");
@@ -4094,7 +4160,7 @@ test "rows printed at the bottom of the terminal scroll it, and the screen stays
     var one = try printedLines(8, &.{"p5"}, .{});
     defer one.deinit();
     f.out.clearRetainingCapacity();
-    _ = try f.renderer.printAbove(&f.out.writer, &one, &f.screen, null, f.caps);
+    _ = try f.renderer.printAbove(&f.out.writer, &one, &f.screen, null);
     try t.feed(f.written());
     try expectRowShown(&t, 0, "p4");
     try expectRowShown(&t, 1, "p5");
@@ -4107,7 +4173,7 @@ test "printed rows keep their styles and links, and the rows scrolled in under t
     var t = try promptedTerm(12, 3, 2);
     defer t.deinit();
     f.out.clearRetainingCapacity();
-    try f.renderer.enter(&f.out.writer, f.caps, .@"inline", .{});
+    try f.renderer.enter(&f.out.writer, .@"inline", .{});
     try t.feed(f.written());
 
     var lines: Screen = try .init(testing.allocator, .{ .cols = 12, .rows = 2 });
@@ -4121,7 +4187,7 @@ test "printed rows keep their styles and links, and the rows scrolled in under t
     _ = try lines.window().printSegment(.{ .text = "e\u{301}", .style = .{ .italic = true } }, .{ .row = 1, .wrap = .none });
     try f.screen.write(0, 0, "x", .{}, .none);
     f.out.clearRetainingCapacity();
-    _ = try f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null, f.caps);
+    _ = try f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null);
     try t.feed(f.written());
     try expectRowShown(&t, 0, "ok \u{4e2d}\u{6587}");
     try expectRowShown(&t, 1, "e\u{301}");
@@ -4149,24 +4215,24 @@ test "printing above takes the rows a resized screen needs, and is refused outsi
     defer narrow.deinit();
 
     // Before entering, and on the alternate screen, there is no above.
-    try expect.failure(error.NotInline, f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null, f.caps));
+    try expect.failure(error.NotInline, f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null));
     f.out.clearRetainingCapacity();
-    try f.renderer.enter(&f.out.writer, f.caps, .alt, .{});
-    try expect.failure(error.NotInline, f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null, f.caps));
+    try f.renderer.enter(&f.out.writer, .alt, .{});
+    try expect.failure(error.NotInline, f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null));
     try f.renderer.leave(&f.out.writer);
 
     f.out.clearRetainingCapacity();
-    try f.renderer.enter(&f.out.writer, f.caps, .@"inline", .{});
+    try f.renderer.enter(&f.out.writer, .@"inline", .{});
     try t.feed(f.written());
     f.out.clearRetainingCapacity();
-    try expect.failure(error.SizeMismatch, f.renderer.printAbove(&f.out.writer, &narrow, &f.screen, null, f.caps));
+    try expect.failure(error.SizeMismatch, f.renderer.printAbove(&f.out.writer, &narrow, &f.screen, null));
     try testing.expectEqualStrings("", f.written());
 
     // The screen grows by two rows in the same frame as the print.
     try f.screen.resize(.{ .cols = 6, .rows = 3 });
     try f.renderer.resize(.{ .cols = 6, .rows = 3 });
     try f.screen.write(0, 2, "b", .{}, .none);
-    _ = try f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null, f.caps);
+    _ = try f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null);
     try t.feed(f.written());
     try expectRowShown(&t, 1, "log");
     try expectRowShown(&t, 4, "b");
@@ -4177,7 +4243,7 @@ test "printing above takes the rows a resized screen needs, and is refused outsi
     var empty: Screen = try .init(testing.allocator, .{ .cols = 6, .rows = 0 });
     defer empty.deinit();
     f.out.clearRetainingCapacity();
-    const stats = try f.renderer.printAbove(&f.out.writer, &empty, &f.screen, null, f.caps);
+    const stats = try f.renderer.printAbove(&f.out.writer, &empty, &f.screen, null);
     try expect.equal(@as(usize, 0), stats.bytes);
 }
 
@@ -4197,7 +4263,7 @@ fn printAboveHolds(gpa: Allocator, src: *Source) !void {
     t.setMeasure(.unicode);
     for (0..prompt) |_| try t.feed("$\r\n");
     f.out.clearRetainingCapacity();
-    try f.renderer.enter(&f.out.writer, f.caps, .@"inline", .{});
+    try f.renderer.enter(&f.out.writer, .@"inline", .{});
     try t.feed(f.written());
 
     // What the terminal shows from the top, the slow way: every row that
@@ -4232,7 +4298,7 @@ fn printAboveHolds(gpa: Allocator, src: *Source) !void {
             try shown.append(gpa, try gpa.dupe(u8, std.mem.trimEnd(u8, buf.written(), " ")));
         }
         f.out.clearRetainingCapacity();
-        const stats = try f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null, f.caps);
+        const stats = try f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null);
         try expect.equal(f.written().len, stats.bytes);
         try t.feed(f.written());
 
@@ -4306,7 +4372,7 @@ test "the renderer gives its memory back under a failing allocator" {
     var no_resize: NoResize = .init(testing.allocator);
     try testing.checkAllAllocationFailures(no_resize.allocator(), struct {
         fn run(gpa: Allocator) !void {
-            var r: Renderer = try .init(gpa, .{ .cols = 20, .rows = 8 });
+            var r: Renderer = try .init(gpa, .{ .cols = 20, .rows = 8 }, .{});
             defer r.deinit();
             try r.resize(.{ .cols = 40, .rows = 12 });
             try r.resize(.{ .cols = 10, .rows = 4 });
@@ -4355,14 +4421,14 @@ test "a cell a clustering terminal would join to the one beside it goes out with
     // before it.
     var marks: Fixture = try .init(testing.allocator, 12, 1);
     defer marks.deinit();
-    marks.caps.rep = true;
+    marks.renderer.caps.rep = true;
     for (0..12) |col| try marks.screen.write(@intCast(col), 0, "\u{903}", .{}, .none);
     _ = try marks.draw();
     try expect.equal(@as(usize, 0), std.mem.count(u8, marks.written(), "b"));
     // Measured by codepoint the terminal joins nothing of the kind.
     var narrow: Fixture = try .init(testing.allocator, 6, 1);
     defer narrow.deinit();
-    narrow.caps.width_method = .wcwidth;
+    narrow.renderer.caps.width_method = .wcwidth;
     narrow.screen.measure = .wcwidth;
     try narrow.screen.write(0, 0, "\u{1f1e6}", .{}, .none);
     try narrow.screen.write(2, 0, "\u{1f1e7}", .{}, .none);
@@ -4390,7 +4456,7 @@ test "a base and its marks in the only column go out with cluster measuring off 
     // Nor measured by codepoint, where the terminal joins the mark anyway.
     var narrow: Fixture = try .init(testing.allocator, 1, 1);
     defer narrow.deinit();
-    narrow.caps.width_method = .wcwidth;
+    narrow.renderer.caps.width_method = .wcwidth;
     narrow.screen.measure = .wcwidth;
     try narrow.screen.write(0, 0, "e\u{301}", .{}, .none);
     _ = try narrow.draw();
@@ -4431,14 +4497,15 @@ test "changing caps keeps the screen, and re-entering repaints every row and pic
     defer f.deinit();
     var layers: Layers = .init(testing.allocator);
     defer layers.deinit();
-    var c = f.caps;
+    var c = f.renderer.capabilities();
     c.kitty_graphics = true;
-    try f.renderer.enter(&f.out.writer, c, .alt, .{});
+    try f.renderer.setCaps(&f.out.writer, c);
+    try f.renderer.enter(&f.out.writer, .alt, .{});
     for ("row one", 0..) |_, col| try f.screen.write(@intCast(col), 0, "row one"[col..][0..1], .{}, .none);
     for ("row two", 0..) |_, col| try f.screen.write(@intCast(col), 1, "row two"[col..][0..1], .{}, .none);
     const picture: Layer = .{ .image = .fromRaw(7), .rect = .{ .col = 0, .row = 0, .cols = 2, .rows = 2 } };
     try layers.declare(picture);
-    _ = try f.renderer.draw(&f.out.writer, &f.screen, &layers, c);
+    _ = try f.renderer.draw(&f.out.writer, &f.screen, &layers);
     f.out.clearRetainingCapacity();
     c.in_band_resize = true;
     c.width_method = .wcwidth;
@@ -4447,15 +4514,15 @@ test "changing caps keeps the screen, and re-entering repaints every row and pic
     f.out.clearRetainingCapacity();
     f.screen.measure = c.measure();
     try layers.declare(picture);
-    const changed = try f.renderer.draw(&f.out.writer, &f.screen, &layers, c);
+    const changed = try f.renderer.draw(&f.out.writer, &f.screen, &layers);
     try expect.equal(@as(u32, 3), changed.rows);
     try testing.expect(changed.cells >= 14);
     try expect.equal(@as(u32, 1), changed.placements);
     try f.renderer.leave(&f.out.writer);
-    try f.renderer.enter(&f.out.writer, c, .alt, .{});
+    try f.renderer.enter(&f.out.writer, .alt, .{});
     f.out.clearRetainingCapacity();
     try layers.declare(picture);
-    const entered = try f.renderer.draw(&f.out.writer, &f.screen, &layers, c);
+    const entered = try f.renderer.draw(&f.out.writer, &f.screen, &layers);
     try expect.equal(@as(u32, 3), entered.rows);
     try testing.expect(entered.cells >= 14);
     try expect.equal(@as(u32, 1), entered.placements);
@@ -4537,7 +4604,7 @@ test "a renderer keeps pool identities apart across screens and a reused screen 
             next_owned = false;
             break :screen &f.screen;
         } else &next;
-        const stats = try f.renderer.draw(&f.out.writer, screen, null, f.caps);
+        const stats = try f.renderer.draw(&f.out.writer, screen, null);
         try expect.equal(@as(u32, 1), stats.repainted);
         try testing.expect(std.mem.find(u8, f.written(), new) != null);
         try testing.expect(std.mem.find(u8, f.written(), "https://new.invalid") != null);
@@ -4556,8 +4623,8 @@ test "an ASCII batch keeps its first cell apart from a Unicode prepend" {
         var term = try Term.init(testing.allocator, f.screen.dimensions());
         defer term.deinit();
         term.setMeasure(.unicode);
-        f.caps.width_method = .unicode;
-        f.caps.rep = false;
+        f.renderer.caps.width_method = .unicode;
+        f.renderer.caps.rep = false;
         try f.screen.write(0, 0, prepend, .{}, .none);
         try f.screen.write(1, 0, "a", .{}, .none);
         try f.screen.write(2, 0, "b", .{}, .none);
@@ -4590,7 +4657,8 @@ test "leaving remembers each mode until its disabling command succeeds" {
     for (0..expected.written().len) |prefix| {
         var f: Fixture = try .init(testing.allocator, 4, 2);
         defer f.deinit();
-        try f.renderer.enter(&f.out.writer, .{}, .alt, modes);
+        f.renderer.caps = .{};
+        try f.renderer.enter(&f.out.writer, .alt, modes);
         var bytes: [128]u8 = undefined;
         var blocked: Writer = .fixed(bytes[0..prefix]);
         try expect.failure(error.WriteFailed, f.renderer.setModes(&blocked, .{}));
@@ -4611,7 +4679,8 @@ test "leaving remembers capabilities until their disabling commands succeed" {
     for (0..16) |prefix| {
         var f: Fixture = try .init(testing.allocator, 4, 2);
         defer f.deinit();
-        try f.renderer.enter(&f.out.writer, .{ .in_band_resize = true, .width_method = .unicode }, .alt, .{});
+        f.renderer.caps = .{ .in_band_resize = true, .width_method = .unicode };
+        try f.renderer.enter(&f.out.writer, .alt, .{});
         var bytes: [16]u8 = undefined;
         var blocked: Writer = .fixed(bytes[0..prefix]);
         try expect.failure(error.WriteFailed, f.renderer.setCaps(&blocked, .{ .width_method = .wcwidth }));
@@ -4626,12 +4695,13 @@ test "leaving remembers capabilities until their disabling commands succeed" {
 test "retrying a partial leave does not pop the keyboard stack twice" {
     var f: Fixture = try .init(testing.allocator, 4, 2);
     defer f.deinit();
-    try f.renderer.enter(&f.out.writer, .{}, .alt, .{ .keyboard = .{ .disambiguate_escape_codes = true } });
+    f.renderer.caps = .{};
+    try f.renderer.enter(&f.out.writer, .alt, .{ .keyboard = .{ .disambiguate_escape_codes = true } });
     f.out.clearRetainingCapacity();
     try f.renderer.leave(&f.out.writer);
     const length = f.written().len;
     for (0..length) |prefix| {
-        try f.renderer.enter(&f.out.writer, .{}, .alt, .{ .keyboard = .{ .disambiguate_escape_codes = true } });
+        try f.renderer.enter(&f.out.writer, .alt, .{ .keyboard = .{ .disambiguate_escape_codes = true } });
         var bytes: [128]u8 = undefined;
         var blocked: Writer = .fixed(bytes[0..prefix]);
         try expect.failure(error.WriteFailed, f.renderer.leave(&blocked));
@@ -4644,12 +4714,12 @@ test "retrying a partial leave does not pop the keyboard stack twice" {
 }
 
 test "renderer terminal state stays behind its owner" {
-    var r = try Renderer.init(testing.allocator, .{ .cols = 1, .rows = 1 });
+    var r = try Renderer.init(testing.allocator, .{ .cols = 1, .rows = 1 }, .{});
     defer r.deinit();
     var bytes: [1024]u8 = undefined;
     var out: Writer = .fixed(&bytes);
     try testing.expect(r.entered() == null);
-    try r.enter(&out, .{}, .alt, .{ .paste = true });
+    try r.enter(&out, .alt, .{ .paste = true });
     var config = r.entered().?;
     config.modes.paste = false;
     try testing.expect(r.entered().?.modes.paste);
@@ -4660,11 +4730,11 @@ test "renderer terminal state stays behind its owner" {
 }
 
 test "retrying capability changes writes modes the first attempt did not accept" {
-    var r = try Renderer.init(testing.allocator, .{ .cols = 1, .rows = 1 });
+    var r = try Renderer.init(testing.allocator, .{ .cols = 1, .rows = 1 }, .{});
     defer r.deinit();
     var initial: [1024]u8 = undefined;
     var enter_out: Writer = .fixed(&initial);
-    try r.enter(&enter_out, .{}, .alt, .{});
+    try r.enter(&enter_out, .alt, .{});
     var refused: Writer = .fixed(&.{});
     const caps: Caps = .{ .in_band_resize = true, .width_method = .unicode };
     try expect.failure(error.WriteFailed, r.setCaps(&refused, caps));
@@ -4678,11 +4748,11 @@ test "retrying capability changes writes modes the first attempt did not accept"
 }
 
 test "retrying input modes resumes after an accepted keyboard push" {
-    var r = try Renderer.init(testing.allocator, .{ .cols = 1, .rows = 1 });
+    var r = try Renderer.init(testing.allocator, .{ .cols = 1, .rows = 1 }, .{});
     defer r.deinit();
     var initial: [1024]u8 = undefined;
     var enter_out: Writer = .fixed(&initial);
-    try r.enter(&enter_out, .{}, .alt, .{});
+    try r.enter(&enter_out, .alt, .{});
     const modes: Modes = .{ .keyboard = .{ .disambiguate_escape_codes = true }, .focus = true, .paste = true };
     var partial: [5]u8 = undefined;
     var first: Writer = .fixed(&partial);
@@ -4698,11 +4768,11 @@ test "retrying input modes resumes after an accepted keyboard push" {
 }
 
 test "retrying capabilities resumes after an accepted resize mode and can cancel uncertainty" {
-    var r = try Renderer.init(testing.allocator, .{ .cols = 1, .rows = 1 });
+    var r = try Renderer.init(testing.allocator, .{ .cols = 1, .rows = 1 }, .{});
     defer r.deinit();
     var initial: [1024]u8 = undefined;
     var out: Writer = .fixed(&initial);
-    try r.enter(&out, .{}, .alt, .{});
+    try r.enter(&out, .alt, .{});
     const caps: Caps = .{ .in_band_resize = true, .width_method = .unicode };
     var prefix: [8]u8 = undefined;
     var first: Writer = .fixed(&prefix);
@@ -4719,11 +4789,11 @@ test "retrying capabilities resumes after an accepted resize mode and can cancel
 }
 
 test "retrying input modes can cancel an uncertain change without repeating a pop" {
-    var r = try Renderer.init(testing.allocator, .{ .cols = 1, .rows = 1 });
+    var r = try Renderer.init(testing.allocator, .{ .cols = 1, .rows = 1 }, .{});
     defer r.deinit();
     var initial: [1024]u8 = undefined;
     var out: Writer = .fixed(&initial);
-    try r.enter(&out, .{}, .alt, .{});
+    try r.enter(&out, .alt, .{});
     var prefix: [5]u8 = undefined;
     var first: Writer = .fixed(&prefix);
     try expect.failure(error.WriteFailed, r.setModes(&first, .{ .keyboard = .{ .disambiguate_escape_codes = true }, .focus = true, .paste = true }));
@@ -4740,32 +4810,31 @@ test "picture frames keep cursor work and forced text rows" {
     defer f.deinit();
     var layers: Layers = .init(testing.allocator);
     defer layers.deinit();
-    var caps = f.caps;
-    caps.kitty_graphics = true;
+    f.renderer.caps.kitty_graphics = true;
     const picture: Layer = .{ .image = .fromRaw(7), .rect = .{ .col = 0, .row = 0, .cols = 2, .rows = 2 } };
     for ("text", 0..) |_, col| try f.screen.write(@intCast(col), 1, "text"[col..][0..1], .{}, .none);
     try layers.declare(picture);
-    _ = try f.renderer.draw(&f.out.writer, &f.screen, &layers, caps);
+    _ = try f.renderer.draw(&f.out.writer, &f.screen, &layers);
     f.out.clearRetainingCapacity();
     try layers.declare(picture);
-    const still = try f.renderer.draw(&f.out.writer, &f.screen, &layers, caps);
+    const still = try f.renderer.draw(&f.out.writer, &f.screen, &layers);
     try expect.equal(@as(usize, 0), still.bytes);
     try expect.equal(@as(u32, 0), still.rows);
     f.screen.cursor = .{ .col = 3, .row = 2, .visible = true };
     try layers.declare(picture);
-    const cursor = try f.renderer.draw(&f.out.writer, &f.screen, &layers, caps);
+    const cursor = try f.renderer.draw(&f.out.writer, &f.screen, &layers);
     try expect.equal(@as(u32, 0), cursor.rows);
     try testing.expect(std.mem.find(u8, f.out.written(), "\x1b[3;4H") != null);
     f.out.clearRetainingCapacity();
     f.renderer.repaintRow(1);
     try layers.declare(picture);
-    const forced = try f.renderer.draw(&f.out.writer, &f.screen, &layers, caps);
+    const forced = try f.renderer.draw(&f.out.writer, &f.screen, &layers);
     try expect.equal(@as(u32, 1), forced.repainted);
     try testing.expect(std.mem.find(u8, f.out.written(), "text") != null);
     f.out.clearRetainingCapacity();
     for ("new", 0..) |_, col| try f.screen.write(@intCast(col), 1, "new"[col..][0..1], .{}, .none);
     try layers.declare(picture);
-    const changed = try f.renderer.draw(&f.out.writer, &f.screen, &layers, caps);
+    const changed = try f.renderer.draw(&f.out.writer, &f.screen, &layers);
     try expect.equal(@as(u32, 1), changed.rows);
     try testing.expect(std.mem.find(u8, f.out.written(), "new") != null);
 }
@@ -4845,7 +4914,7 @@ test "style cache collisions never substitute a different transition" {
 test "a renderer is small enough to return and hold by value" {
     // The style cache is on the heap, and a resize keeps it.
     try testing.expect(@sizeOf(Renderer) < 2048);
-    var r: Renderer = try .init(testing.allocator, .{ .cols = 4, .rows = 2 });
+    var r: Renderer = try .init(testing.allocator, .{ .cols = 4, .rows = 2 }, .{});
     defer r.deinit();
     const cache = r.style_sequences;
     try r.resize(.{ .cols = 6, .rows = 3 });

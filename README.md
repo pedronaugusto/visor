@@ -103,13 +103,14 @@ const caps: visor.Caps = .{
 };
 
 // The grid, and the renderer that remembers what the terminal was
-// last shown. One allocator each, taken here and never again.
+// last shown and what it can do. One allocator each, taken here and
+// never again.
 const size: visor.Size = .{ .cols = 40, .rows = 7 };
 var screen: visor.Screen = try .init(gpa, size);
 defer screen.deinit();
 screen.measure = caps.measure();
 
-var renderer: visor.Renderer = try .init(gpa, size);
+var renderer: visor.Renderer = try .init(gpa, size, caps);
 defer renderer.deinit();
 
 // Drawing code holds a window and nothing else. A child is clipped to
@@ -148,7 +149,7 @@ panel.setCursorShape(.bar);
 // caller decides when the bytes leave.
 var buffer: std.Io.Writer.Allocating = .init(gpa);
 defer buffer.deinit();
-const stats = try renderer.draw(&buffer.writer, &screen, null, caps);
+const stats = try renderer.draw(&buffer.writer, &screen, null);
 
 // `Stats` is what makes a budget a test rather than a comment, and
 // what tells a caller how big a write buffer a frame wants. `report`
@@ -162,7 +163,7 @@ try report.print("frame: {d} bytes, {d} cells in {d} runs, {d} moves\n", .{
 // design is checked against.
 var second: std.Io.Writer.Allocating = .init(gpa);
 defer second.deinit();
-std.debug.assert((try renderer.draw(&second.writer, &screen, null, caps)).bytes == 0);
+std.debug.assert((try renderer.draw(&second.writer, &screen, null)).bytes == 0);
 
 // And this is how a program built on visor tests its own screens: the
 // emulator reads the bytes back into a grid, and the two are compared
@@ -299,8 +300,8 @@ two width models disagree about a cluster is worked out once, when the cell is
 written, and a row holding one is repainted whole from an absolute position
 with the cursor not trusted afterwards — because an over-measured cluster runs
 past the margin and wraps, so the following rows are a row out as well as a
-column. A change of width method repaints every row that has ever held one,
-and a change of how wide ambiguous characters are repaints them all.
+column. A change of capabilities, the width method and how wide ambiguous
+characters are among them, repaints every row.
 Under mode 2027 the models agree and the re-anchor is skipped. Where the
 terminal takes the text sizing protocol, the cluster goes out with its width
 stated instead, and the row is diffed like any other; `.explicit` states the
@@ -372,8 +373,14 @@ changes, and a frame drawn in that gap stays wrong until the next repaint, so
 `enter` turns 2048 on wherever `Caps.in_band_resize` says the terminal has
 it.
 
-`Renderer.setCaps(w, caps)` changes capabilities while the screen stays in
-place, writing only the mode differences and repainting on the next draw.
+**A frame is drawn for the capabilities that were entered.** The renderer
+holds the only copy of them: `Renderer.init(gpa, size, caps)` takes them,
+`enter`, `draw` and `printAbove` use them, and `capabilities()` gives them
+back. `Renderer.setCaps(w, caps)` is the one way to change them. Before
+entering it writes nothing; while the screen is entered it stays in place, and
+only the mode differences are written. Either way the next draw repaints. When
+the write fails the old ones stay in force, and the same call again writes
+what is missing.
 Leaving and entering a renderer that has drawn also repaints text and pictures.
 
 **A cell's pixel size is the terminal's word, not a division.** The
@@ -590,7 +597,7 @@ takes more rows the same way, shrinking gives them back blank, and `leave`
 puts the cursor on the row below with the last frame still showing. A
 scrolling region is an absolute thing, so scroll detection is off.
 
-`Renderer.printAbove(writer, lines, screen, layers, caps)` prints rows above
+`Renderer.printAbove(writer, lines, screen, layers)` prints rows above
 an inline screen in the same frame that draws it: a line of log, a task that
 finished, a message done changing, above a view that is still live. The rows
 of `lines`, a grid as wide as the screen drawn with any window or widget, are
@@ -681,7 +688,7 @@ its own.
 | The grid | `Screen` — `init`, `deinit`, `dimensions`, `resize`, `copyCell`, `readCell`, `rowAt`, `diff`, `cell`, `writeOwnedCell`, `writeOwnedCellUnchecked`, `write`, `writeScaled`, `fill`, `clear`, `scroll`, `intern`, `link`, `compactPool`, `damageAll`, `window`, `textAt`, `textOf`, `target`, `dupeTextAt`, `dupeTextOf`, `dupeTarget`, `headOf`, and the fields `cursor`, `pointer`, `measure`. `Cursor`, `Damage`, `Span`, `CellError`, `DrawError`. |
 | The views | `Window` — `screen`, `rect`, `ink`, `child`, `sub`, `inked`, `print`, `printSegment`, `copyCell`, `readCell`, `writeOwnedCell`, `writeOwnedCellUnchecked`, `write`, `writeScaled`, `fill`, `clear`, `scroll`, `width`, `hit`, `linkAt`, `copyText`, `showCursor`, `hideCursor`, `setCursorShape`, `cols`, `rows`, `size`. `Window.Segment`, `Window.Print`, `Window.PrintOptions`, `Window.ChildOptions`, `Window.Border`, `Window.Ink` and its `Stroke`. `Rect`, `Point`, `Size`. |
 | Measuring text | `Measure`, `Method`, `Ambiguous`, `Wrap`, `Graphemes`, `width`, `graphemeWidth`, `Parts`, `combinesOnly`, `disagrees`, `wrap`, `Row`, `fit`, `fitEnd`. |
-| The render pass | `Renderer` — `init`, `deinit`, `dimensions`, `entered`, `resize`, `draw`, `printAbove`, `repaint`, `repaintRow`, `enter`, `setCaps`, `setModes`, `untrustCursor`, `leave`. `Renderer.Stats`, `Renderer.PrintError`, `Mode`, `Modes`. |
+| The render pass | `Renderer` — `init`, `deinit`, `dimensions`, `capabilities`, `entered`, `resize`, `draw`, `printAbove`, `repaint`, `repaintRow`, `enter`, `setCaps`, `setModes`, `untrustCursor`, `leave`. `Renderer.Stats`, `Renderer.PrintError`, `Mode`, `Modes`. |
 | What the terminal can do | `Caps`, `Caps.measure`, `Caps.Pictures`, `Caps.pictures`, `Caps.termProgram`, `Caps.Probe` — `init`, `questions`, `capabilities`, `hasAnswered`, `lastAnswer`, `write`, `feed`, `complete`, `settled`. |
 | Pictures | `Image`, `Image.State`, `Image.state`, `Layer`, `Layer.Order`, `Layers` — `init`, `deinit`, `images`, `declarations`, `placements`, `hasFrameWork`, `answerPolicy`, `fallbackCount`, `configureSharedMemory`, `configureSize`, `storeSixel`, `storeIterm`, `inlineChanged`, `transmit`, `prepare`, `transmitPrepared`, `discardPrepared`, `ready`, `ack`, `deleteImage`, `deleteAll`, `retire`, `declare`, `undeclare`, `image`, `clear`, `repaint`, `count`, `emit`, `commitFrame` — `Transmit`, `Replacement` — `send`, `prepare`, `sendPrepared`, `Sent`, `settle`, `declare`, `canSend`, `current`, `pending`, `takeDirty`, `retire` — `ImageIds`. |
 | This program's terminal | `Tty` — `open`, `adopt`, `close`, `raw`, `restore`, `enter`, `leave`, `size`, `writer`, `read`, `inputFile`, `watchResize`, `unwatchResize`, `resized`, `resizeWake`, `drainResize`. `restoreGlobal`, `Panic`. `Input` — `init`, `next`, `mousePixels`, `setMousePixels`, `Input.Options`. `Winsize` — `cellSize`, `locate`, `update`, `resized` — `Pixels`, `CellSize`, `MouseLocation`. `Session`, `ProbeWait`. |

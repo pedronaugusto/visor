@@ -35,24 +35,24 @@ pub fn main(init: std.process.Init) !void {
     var screen: visor.Screen = try .init(gpa, size);
     defer screen.deinit();
     screen.measure = caps.measure();
-    var renderer: visor.Renderer = try .init(gpa, size);
+    var renderer: visor.Renderer = try .init(gpa, size, caps);
     defer renderer.deinit();
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
 
     // Two rows at the cursor. The prompt's row is the first of them, and
     // what was typed there is erased with the rest of the rows.
-    try renderer.enter(&out.writer, caps, .@"inline", .{});
+    try renderer.enter(&out.writer, .@"inline", .{});
     try term.feed(out.written());
     try show(gpa, report, &term, "entered: two rows at the prompt", null);
 
     var job: Job = .{ .done = 0, .of = 12 };
     try job.draw(screen.window());
-    try show(gpa, report, &term, "the first frame", try frame(&renderer, &screen, &term, caps, &out));
+    try show(gpa, report, &term, "the first frame", try frame(&renderer, &screen, &term, &out));
 
     job.done = 7;
     try job.draw(screen.window());
-    try show(gpa, report, &term, "seven of twelve", try frame(&renderer, &screen, &term, caps, &out));
+    try show(gpa, report, &term, "seven of twelve", try frame(&renderer, &screen, &term, &out));
 
     // Two steps that finished, printed above the screen in the same frame
     // that draws it: they stay in the history like any other output, and
@@ -65,7 +65,7 @@ pub fn main(init: std.process.Init) !void {
     job.done = 9;
     try job.draw(screen.window());
     out.clearRetainingCapacity();
-    const printed = try renderer.printAbove(&out.writer, &steps, &screen, null, caps);
+    const printed = try renderer.printAbove(&out.writer, &steps, &screen, null);
     try term.feed(out.written());
     std.debug.assert(std.mem.eql(u8, term.screen().textAt(0, term.savedCursor().?.row - 1), "c"));
     try show(gpa, report, &term, "two steps printed above", printed);
@@ -78,7 +78,7 @@ pub fn main(init: std.process.Init) !void {
     job.done = 12;
     job.note = "linked zig-out/bin/build";
     try job.draw(screen.window());
-    try show(gpa, report, &term, "grown to three rows", try frame(&renderer, &screen, &term, caps, &out));
+    try show(gpa, report, &term, "grown to three rows", try frame(&renderer, &screen, &term, &out));
 
     // Out, with the frame left where it is and the cursor below it.
     out.clearRetainingCapacity();
@@ -117,13 +117,12 @@ fn frame(
     renderer: *visor.Renderer,
     screen: *visor.Screen,
     term: *visor.Term,
-    caps: visor.Caps,
     out: *std.Io.Writer.Allocating,
 ) !visor.Renderer.Stats {
     out.clearRetainingCapacity();
-    const stats = try renderer.draw(&out.writer, screen, null, caps);
+    const stats = try renderer.draw(&out.writer, screen, null);
     try term.feed(out.written());
-    std.debug.assert((try renderer.draw(&out.writer, screen, null, caps)).bytes == 0);
+    std.debug.assert((try renderer.draw(&out.writer, screen, null)).bytes == 0);
     const origin = term.savedCursor().?.row;
     var row: u16 = 0;
     while (row < screen.dimensions().rows) : (row += 1) {

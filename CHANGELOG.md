@@ -11,6 +11,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Measure`, how text is measured: the `Method`, and how wide an ambiguous character is (`Ambiguous`, `.narrow` or `.wide`). `Measure.wcwidth`, `Measure.unicode` and `Measure.explicit` are the methods with ambiguous characters narrow.
 - `Caps.ambiguous`, how many columns the terminal gives an ambiguous character, `.narrow` by default. The probe leaves it alone, so a late answer about mode 2027 keeps the program's `.wide`.
 - `Caps.measure()`, the `Measure` a screen drawn for these capabilities holds.
+- `Renderer.capabilities()`, what every frame is drawn for. The renderer holds the only copy, so a frame cannot be drawn for others than were entered.
 - `Input.Options.escape` is 20 ms unless the program says otherwise.
 
 ### Breaking
@@ -20,7 +21,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `width`, `graphemeWidth`, `wrap`, `fit` and `fitEnd` take a `Measure` in place of a `Method`. A literal such as `.unicode` still compiles.
 - `disagrees(grapheme, ambiguous)` and `Parts.init(grapheme, ambiguous)` take how wide an ambiguous character is.
 - Widget calls that took a `Method` take a `Measure`: `Keys.width`, `Tabs.spanOf`, `Tabs.indexAt`, `Tabs.width`, `Edges.width`, `Paragraph.rowCount`, `Paragraph.Rows.init`, `TextInput.rows`, `TextInput.rowCount`, `TextInput.place`, `TextInput.at`, `TextInput.Buffer.moveRows`, `Markdown.rowCount` and `Markdown.Rows.init`. The row iterators' `method` field is `measure`.
-- `Renderer.Error` has `MeasureMismatch`: `draw` and `printAbove` refuse a screen measured otherwise than the capabilities it is drawn for, before writing anything.
+- `Renderer.init` takes the capabilities: `init(gpa, size, caps)`.
+- `Renderer.enter(w, mode, modes)`: no `caps`.
+- `Renderer.draw(w, screen, layers)`: no `caps`.
+- `Renderer.printAbove(w, lines, screen, layers)`: no `caps`.
+- `Renderer.setCaps` works before entering, where it writes nothing, and no longer returns `NotEntered`. When its write fails the capabilities stay as they were, and the same call again writes what is missing.
+- `Renderer.Entered.caps` is gone; use `Renderer.capabilities()`.
+- `Tty.enter(io, renderer, mode, modes)`: no `caps`.
+- `Renderer.Error` has `MeasureMismatch`: `draw` and `printAbove` refuse a screen measured otherwise than the renderer's capabilities, before writing anything.
 - `Input.next(io, timeout)` returns an optional: null when the timeout passes before an event is framed, and never null with `.none`. Write `(try input.next(io, .none)).?` for `try input.next(io)`.
 - `Input.nextWithin` is gone; use `next`.
 

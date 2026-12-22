@@ -37,7 +37,6 @@ const aegis = @import("dependencies.zig").aegis;
 
 const Winsize = @import("winsize.zig").Winsize;
 const render = @import("render.zig");
-const Caps = @import("caps.zig").Caps;
 const Renderer = render.Renderer;
 
 const Io = std.Io;
@@ -214,7 +213,6 @@ pub const Tty = struct {
         t: *Tty,
         io: Io,
         r: *Renderer,
-        caps: Caps,
         mode: render.Mode,
         modes: render.Modes,
     ) EnterError!void {
@@ -223,7 +221,7 @@ pub const Tty = struct {
         t.own_renderer = r;
         var buffer: [256]u8 = undefined;
         var out = t.writer(io, &buffer);
-        try r.enter(&out.interface, caps, mode, modes);
+        try r.enter(&out.interface, mode, modes);
         try out.interface.flush();
     }
 
@@ -543,14 +541,14 @@ test "entering through the terminal arms the way back, and the panic path undoes
     var t: Tty = .adopt(pair.slaveFile());
     const before = try attributesOf(std.testing.io, t.adoptedFile().handle);
 
-    var r: Renderer = try .init(testing.allocator, .{ .cols = 4, .rows = 2 });
+    var r: Renderer = try .init(testing.allocator, .{ .cols = 4, .rows = 2 }, .{});
     defer r.deinit();
     const modes: render.Modes = .{
         .keyboard = .{ .report_event_types = true },
         .mouse = .{ .motion = .press },
         .paste = true,
     };
-    try t.enter(testing.io, &r, .{}, .alt, modes);
+    try t.enter(testing.io, &r, .alt, modes);
     try testing.expect(t.own_renderer == &r);
     try testing.expect(t.saved != null);
 
@@ -593,8 +591,8 @@ test "leaving through the terminal releases its renderer before destruction" {
     defer pair.close(testing.io);
     var t: Tty = .adopt(pair.slaveFile());
 
-    var r: Renderer = try .init(testing.allocator, .{ .cols = 4, .rows = 2 });
-    try t.enter(testing.io, &r, .{}, .alt, .{ .paste = true });
+    var r: Renderer = try .init(testing.allocator, .{ .cols = 4, .rows = 2 }, .{});
+    try t.enter(testing.io, &r, .alt, .{ .paste = true });
     var seen: [256]u8 = undefined;
     const bytes = try readUntil(testing.io, pair.readFile(), &seen, "\x1b[?2004h");
     try testing.expect(std.mem.find(u8, bytes, "\x1b[?2004h") != null);
@@ -673,12 +671,12 @@ test "two terminals cannot borrow the same entered renderer" {
     defer second.close(testing.io);
     var a: Tty = .adopt(first.slaveFile());
     var b: Tty = .adopt(second.slaveFile());
-    var r = try Renderer.init(testing.allocator, .{ .cols = 4, .rows = 2 });
+    var r = try Renderer.init(testing.allocator, .{ .cols = 4, .rows = 2 }, .{});
     defer r.deinit();
     defer _ = a.restore();
     defer _ = b.restore();
-    try a.enter(testing.io, &r, .{}, .alt, .{ .paste = true });
-    try expect.failure(error.AlreadyEntered, b.enter(testing.io, &r, .{}, .alt, .{ .focus = true }));
+    try a.enter(testing.io, &r, .alt, .{ .paste = true });
+    try expect.failure(error.AlreadyEntered, b.enter(testing.io, &r, .alt, .{ .focus = true }));
     try testing.expect(b.saved == null);
     try testing.expect(r.own_entered.?.modes.paste);
     try testing.expect(!r.own_entered.?.modes.focus);
@@ -692,14 +690,14 @@ test "restoring one entered terminal leaves the other renderer armed" {
     defer second.close(testing.io);
     var a: Tty = .adopt(first.slaveFile());
     var b: Tty = .adopt(second.slaveFile());
-    var ra = try Renderer.init(testing.allocator, .{ .cols = 4, .rows = 2 });
+    var ra = try Renderer.init(testing.allocator, .{ .cols = 4, .rows = 2 }, .{});
     defer ra.deinit();
-    var rb = try Renderer.init(testing.allocator, .{ .cols = 4, .rows = 2 });
+    var rb = try Renderer.init(testing.allocator, .{ .cols = 4, .rows = 2 }, .{});
     defer rb.deinit();
     defer _ = a.restore();
     defer _ = b.restore();
-    try a.enter(testing.io, &ra, .{}, .alt, .{ .paste = true });
-    try b.enter(testing.io, &rb, .{}, .alt, .{ .focus = true });
+    try a.enter(testing.io, &ra, .alt, .{ .paste = true });
+    try b.enter(testing.io, &rb, .alt, .{ .focus = true });
     var seen: [1024]u8 = undefined;
     _ = try readUntil(testing.io, first.readFile(), &seen, "\x1b[?2004h");
     _ = try readUntil(testing.io, second.readFile(), &seen, "\x1b[?1004h");
@@ -738,11 +736,11 @@ test "an entered terminal refuses to replace its renderer association" {
     var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
     defer pair.close(testing.io);
     var t: Tty = .adopt(pair.slaveFile());
-    var r = try Renderer.init(testing.allocator, .{ .cols = 4, .rows = 2 });
+    var r = try Renderer.init(testing.allocator, .{ .cols = 4, .rows = 2 }, .{});
     defer r.deinit();
     defer _ = t.restore();
-    try t.enter(testing.io, &r, .{}, .alt, .{ .paste = true });
-    try expect.failure(error.AlreadyEntered, t.enter(testing.io, &r, .{}, .alt, .{ .focus = true }));
+    try t.enter(testing.io, &r, .alt, .{ .paste = true });
+    try expect.failure(error.AlreadyEntered, t.enter(testing.io, &r, .alt, .{ .focus = true }));
     try testing.expect(r.own_entered.?.modes.paste);
     try testing.expect(!r.own_entered.?.modes.focus);
 }
@@ -752,10 +750,10 @@ test "a failed leave flush still restores the entered modes on the saved termina
     var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
     defer pair.close(testing.io);
     var t: Tty = .adopt(pair.slaveFile());
-    var r = try Renderer.init(testing.allocator, .{ .cols = 4, .rows = 2 });
+    var r = try Renderer.init(testing.allocator, .{ .cols = 4, .rows = 2 }, .{});
     defer r.deinit();
     defer _ = t.restore();
-    try t.enter(testing.io, &r, .{}, .alt, .{ .paste = true });
+    try t.enter(testing.io, &r, .alt, .{ .paste = true });
     var seen: [1024]u8 = undefined;
     _ = try readUntil(testing.io, pair.readFile(), &seen, "\x1b[?25l");
     // Fail the buffered writer, while the saved terminal remains usable by

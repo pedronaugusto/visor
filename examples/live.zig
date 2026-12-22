@@ -25,7 +25,7 @@ pub fn main(init: std.process.Init) !void {
 
 /// Enters the screen and runs the loop until a quit key.
 fn run(io: std.Io, tty: *visor.Tty, session: *visor.Session) !void {
-    try tty.enter(io, session.renderer(), session.capabilities(), .alt, .{ .paste = true });
+    try tty.enter(io, session.renderer(), .alt, .{ .paste = true });
     try tty.watchResize(io);
     var output_buffer: [16 * 1024]u8 = undefined;
     var output = tty.writer(io, &output_buffer);

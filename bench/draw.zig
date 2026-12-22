@@ -92,7 +92,6 @@ fn Fixture(comptime kind: Kind) type {
         renderer: v.Renderer,
         layers: v.Layers,
         out: std.Io.Writer.Allocating,
-        caps: v.Caps,
         /// The cells the last draw reported, between a shot and its settling.
         cells: usize = 0,
 
@@ -110,14 +109,13 @@ fn Fixture(comptime kind: Kind) type {
             if (diff) for (0..size.area()) |i| {
                 if (i % 97 == 0) try f.screens[1].write(@intCast(i % c.cols), @intCast(i / c.cols), "!", .{}, .none);
             };
-            f.renderer = try .init(gpa, size);
+            f.renderer = try .init(gpa, size, .{ .width_method = .unicode, .truecolor = true, .kitty_graphics = picture });
             errdefer f.renderer.deinit();
             f.layers = .init(gpa);
             errdefer f.layers.deinit();
             f.out = .init(gpa);
             errdefer f.out.deinit();
             f.cells = 0;
-            f.caps = .{ .width_method = .unicode, .truecolor = true, .kitty_graphics = picture };
             if (picture) {
                 var pixels: [16 * 16 * 4]u8 = undefined;
                 for (0..16 * 16) |i| pixels[i * 4 ..][0..4].* = .{ 31, 63, 127, 255 };
@@ -127,7 +125,7 @@ fn Fixture(comptime kind: Kind) type {
             }
             if (!diff) {
                 f.out.clearRetainingCapacity();
-                _ = try f.renderer.draw(&f.out.writer, &f.screens[0], if (picture) &f.layers else null, f.caps);
+                _ = try f.renderer.draw(&f.out.writer, &f.screens[0], if (picture) &f.layers else null);
                 if (c.check) hex(f.out.written());
             }
             // Reserve the maximum output outside the interval; no terminal is opened.
@@ -182,7 +180,7 @@ fn Core(comptime kind: Kind) type {
                 .rows = 2,
             } });
             fx.out.clearRetainingCapacity();
-            const stats = try fx.renderer.draw(&fx.out.writer, s, if (picture) &fx.layers else null, fx.caps);
+            const stats = try fx.renderer.draw(&fx.out.writer, s, if (picture) &fx.layers else null);
             c.bytes += fx.out.written().len;
             c.count += stats.cells;
             std.mem.doNotOptimizeAway(fx.out.written());
@@ -215,7 +213,7 @@ const StyleHeavy = struct {
     }
 
     pub fn shot(f: *StyleHeavy, _: *Ctx) !void {
-        const stats = try f.fx.renderer.draw(&f.fx.out.writer, &f.fx.screens[0], null, f.fx.caps);
+        const stats = try f.fx.renderer.draw(&f.fx.out.writer, &f.fx.screens[0], null);
         f.fx.cells = stats.cells;
     }
 

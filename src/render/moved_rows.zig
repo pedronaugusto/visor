@@ -43,8 +43,8 @@ pub fn Rows(comptime render: type) type {
         /// Writes this frame's rows as a scroll if they are one, and tells the
         /// previous frame that they moved. Returns how many rows the terminal moved,
         /// or null when the frame is not a scroll.
-        pub fn apply(r: *Renderer, comptime fit: Profile, out: *Writer, s: *Screen, caps: Caps) Renderer.Error!?u32 {
-            const found = detect(r, fit, s, caps) orelse return null;
+        pub fn apply(r: *Renderer, comptime fit: Profile, out: *Writer, s: *Screen) Renderer.Error!?u32 {
+            const found = detect(r, fit, s) orelse return null;
             const rows = r.dimensions().rows;
 
             // The vacated rows are filled with the terminal's current background, so
@@ -52,7 +52,7 @@ pub fn Rows(comptime render: type) type {
             try render.internal.hideForWrite(r, out);
             var ignored: Renderer.Stats = .{};
             try render.internal.setStyle(r, out, .{}, &ignored);
-            try render.internal.setLink(r, out, s, .none, caps, &ignored);
+            try render.internal.setLink(r, out, s, .none, &ignored);
 
             const whole = found.top == 0 and found.bottom == rows - 1;
             if (!whole) try morse.scrollRegion(out, found.top + 1, found.bottom + 1);
@@ -70,7 +70,8 @@ pub fn Rows(comptime render: type) type {
 
         /// Looks for the offset that explains the most rows, then for the longest
         /// band of rows it explains, then checks that band cell by cell.
-        fn detect(r: *Renderer, comptime fit: Profile, s: *const Screen, caps: Caps) ?Found {
+        fn detect(r: *Renderer, comptime fit: Profile, s: *const Screen) ?Found {
+            const caps = r.caps;
             const rows = r.dimensions().rows;
             if (rows < 3 or r.repaint_all) return null;
             if (s.damage.count() < min_dirty_rows) return null;

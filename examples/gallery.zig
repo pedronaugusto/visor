@@ -21,8 +21,9 @@ pub fn main(init: std.process.Init) !void {
     const size: visor.Size = .{ .cols = 80, .rows = 33 };
     var screen: visor.Screen = try .init(gpa, size);
     defer screen.deinit();
-    screen.measure = .unicode;
-    var renderer: visor.Renderer = try .init(gpa, size);
+    const caps: visor.Caps = .{ .width_method = .unicode, .truecolor = true, .osc8 = true };
+    screen.measure = caps.measure();
+    var renderer: visor.Renderer = try .init(gpa, size, caps);
     defer renderer.deinit();
 
     try draw(screen.window());
@@ -59,10 +60,9 @@ pub fn main(init: std.process.Init) !void {
     raster.circle(50, 50, 30, .{ .rgba = .{ 255, 200, 0, 255 } });
     raster.line(0, 0, 100, 100, .{ .blend = .additive });
 
-    const caps: visor.Caps = .{ .width_method = .unicode, .truecolor = true, .osc8 = true };
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
-    const stats = try renderer.draw(&out.writer, &screen, null, caps);
+    const stats = try renderer.draw(&out.writer, &screen, null);
 
     var term: visor.Term = try .init(gpa, size);
     defer term.deinit();

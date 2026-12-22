@@ -216,11 +216,11 @@ pub fn main(init: std.process.Init) !void {
 
     var screen: visor.Screen = try .init(gpa, size);
     defer screen.deinit();
-    screen.measure = .unicode;
-    var renderer: visor.Renderer = try .init(gpa, size);
+    const caps: visor.Caps = .{ .width_method = .unicode, .truecolor = true, .osc8 = true };
+    screen.measure = caps.measure();
+    var renderer: visor.Renderer = try .init(gpa, size, caps);
     defer renderer.deinit();
 
-    const caps: visor.Caps = .{ .width_method = .unicode, .truecolor = true, .osc8 = true };
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
 
@@ -232,18 +232,18 @@ pub fn main(init: std.process.Init) !void {
 
     // The frame.
     try viewer.draw(screen.window());
-    try show(report, &renderer, &screen, &term, caps, &out, "the first frame");
+    try show(report, &renderer, &screen, &term, &out, "the first frame");
 
     // Two pages down, which is what a key would have done.
     viewer.pageDown();
     viewer.pageDown();
     try viewer.draw(screen.window());
-    try show(report, &renderer, &screen, &term, caps, &out, "two pages down");
+    try show(report, &renderer, &screen, &term, &out, "two pages down");
 
     // A different file, from the top.
     viewer.choose(1);
     try viewer.draw(screen.window());
-    try show(report, &renderer, &screen, &term, caps, &out, "a different file");
+    try show(report, &renderer, &screen, &term, &out, "a different file");
 
     // And the terminal made smaller. Everything that has to be resized is
     // resized in one place, and the next frame is drawn from the same
@@ -254,7 +254,7 @@ pub fn main(init: std.process.Init) !void {
     try term.resize(size);
     renderer.repaint();
     try viewer.draw(screen.window());
-    try show(report, &renderer, &screen, &term, caps, &out, "resized to 54x12");
+    try show(report, &renderer, &screen, &term, &out, "resized to 54x12");
     try report.flush();
 }
 
@@ -264,12 +264,11 @@ fn show(
     renderer: *visor.Renderer,
     screen: *visor.Screen,
     term: *visor.Term,
-    caps: visor.Caps,
     out: *std.Io.Writer.Allocating,
     what: []const u8,
 ) !void {
     out.clearRetainingCapacity();
-    const stats = try renderer.draw(&out.writer, screen, null, caps);
+    const stats = try renderer.draw(&out.writer, screen, null);
     try term.feed(out.written());
     try visor.expectScreensEqual(screen, term.screen());
 

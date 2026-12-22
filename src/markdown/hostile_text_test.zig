@@ -39,7 +39,7 @@ test "markdown draws any text under every width method" {
             var h = try Harness.initMeasured(t.allocator, 9, 5, measure);
             defer h.deinit();
             // Measuring by what the terminal was told needs it told.
-            h.caps.explicit_width = measure.method == .explicit;
+            h.renderer.caps.explicit_width = measure.method == .explicit;
             var doc = try widgets.Markdown.Document.init(t.allocator, text);
             defer doc.deinit();
             try (widgets.Markdown{ .document = &doc, .theme = .{} }).draw(h.window());

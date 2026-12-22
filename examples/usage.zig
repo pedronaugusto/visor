@@ -30,13 +30,14 @@ pub fn main(init: std.process.Init) !void {
     };
 
     // The grid, and the renderer that remembers what the terminal was
-    // last shown. One allocator each, taken here and never again.
+    // last shown and what it can do. One allocator each, taken here and
+    // never again.
     const size: visor.Size = .{ .cols = 40, .rows = 7 };
     var screen: visor.Screen = try .init(gpa, size);
     defer screen.deinit();
     screen.measure = caps.measure();
 
-    var renderer: visor.Renderer = try .init(gpa, size);
+    var renderer: visor.Renderer = try .init(gpa, size, caps);
     defer renderer.deinit();
 
     // Drawing code holds a window and nothing else. A child is clipped to
@@ -75,7 +76,7 @@ pub fn main(init: std.process.Init) !void {
     // caller decides when the bytes leave.
     var buffer: std.Io.Writer.Allocating = .init(gpa);
     defer buffer.deinit();
-    const stats = try renderer.draw(&buffer.writer, &screen, null, caps);
+    const stats = try renderer.draw(&buffer.writer, &screen, null);
 
     // `Stats` is what makes a budget a test rather than a comment, and
     // what tells a caller how big a write buffer a frame wants. `report`
@@ -89,7 +90,7 @@ pub fn main(init: std.process.Init) !void {
     // design is checked against.
     var second: std.Io.Writer.Allocating = .init(gpa);
     defer second.deinit();
-    std.debug.assert((try renderer.draw(&second.writer, &screen, null, caps)).bytes == 0);
+    std.debug.assert((try renderer.draw(&second.writer, &screen, null)).bytes == 0);
 
     // And this is how a program built on visor tests its own screens: the
     // emulator reads the bytes back into a grid, and the two are compared

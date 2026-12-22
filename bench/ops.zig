@@ -111,7 +111,7 @@ const WideRepaint = struct {
 
     pub fn init(f: *WideRepaint, c: *Ctx) !void {
         f.s = c.screen();
-        f.r = must(v.Renderer.init(c.gpa, c.size()));
+        f.r = must(v.Renderer.init(c.gpa, c.size(), caps));
         f.out = output(c);
         printDown(f.s.window(), c.lines("wide.txt"), c.rows);
     }
@@ -125,7 +125,7 @@ const WideRepaint = struct {
     pub fn frame(f: *WideRepaint, c: *Ctx, _: usize) !void {
         f.r.repaint();
         f.out.clearRetainingCapacity();
-        const stats = must(f.r.draw(&f.out.writer, &f.s, null, caps));
+        const stats = must(f.r.draw(&f.out.writer, &f.s, null));
         c.count += stats.cells;
         c.bytes += f.out.written().len;
         std.mem.doNotOptimizeAway(f.out.written());
@@ -180,13 +180,13 @@ fn ScrollRows(comptime render: bool) type {
 
         pub fn init(f: *Self, c: *Ctx) !void {
             f.s = c.screen();
-            f.r = must(v.Renderer.init(c.gpa, c.size()));
+            f.r = must(v.Renderer.init(c.gpa, c.size(), scrolling));
             f.out = output(c);
             f.src = c.lines("log.txt");
             f.win = f.s.window();
             printDown(f.win, f.src, c.rows);
             if (render) {
-                _ = must(f.r.draw(&f.out.writer, &f.s, null, scrolling));
+                _ = must(f.r.draw(&f.out.writer, &f.s, null));
                 if (c.check) line("wire", f.out.written());
             }
             f.all = .{ .col = 0, .row = 0, .cols = c.cols, .rows = c.rows };
@@ -204,7 +204,7 @@ fn ScrollRows(comptime render: bool) type {
             c.count += 1;
             if (render) {
                 f.out.clearRetainingCapacity();
-                const stats = must(f.r.draw(&f.out.writer, &f.s, null, scrolling));
+                const stats = must(f.r.draw(&f.out.writer, &f.s, null));
                 c.bytes += f.out.written().len;
                 c.count += stats.cells;
                 if (c.check) line("wire", f.out.written());
@@ -315,7 +315,7 @@ const Links = struct {
 
     pub fn init(f: *Links, c: *Ctx) !void {
         f.s = c.screen();
-        f.r = must(v.Renderer.init(c.gpa, c.size()));
+        f.r = must(v.Renderer.init(c.gpa, c.size(), linked));
         f.out = output(c);
         const src = c.lines("ascii.txt");
         var uri_buf: [64]u8 = undefined;
@@ -335,7 +335,7 @@ const Links = struct {
     pub fn frame(f: *Links, c: *Ctx, _: usize) !void {
         f.r.repaint();
         f.out.clearRetainingCapacity();
-        const stats = must(f.r.draw(&f.out.writer, &f.s, null, linked));
+        const stats = must(f.r.draw(&f.out.writer, &f.s, null));
         c.count += stats.cells;
         c.bytes += f.out.written().len;
     }
@@ -385,7 +385,7 @@ const Modes = struct {
     const wanted: v.Modes = .{ .mouse = .{ .motion = .any }, .focus = true, .paste = true };
 
     pub fn init(f: *Modes, c: *Ctx) !void {
-        f.r = must(v.Renderer.init(c.gpa, c.size()));
+        f.r = must(v.Renderer.init(c.gpa, c.size(), caps));
         f.out = .init(c.gpa);
         must(f.out.ensureTotalCapacity(4096));
     }
@@ -397,7 +397,7 @@ const Modes = struct {
 
     pub fn frame(f: *Modes, c: *Ctx, _: usize) !void {
         f.out.clearRetainingCapacity();
-        must(f.r.enter(&f.out.writer, caps, .alt, wanted));
+        must(f.r.enter(&f.out.writer, .alt, wanted));
         must(f.r.leave(&f.out.writer));
         c.bytes += f.out.written().len;
         c.count += 1;
@@ -993,13 +993,13 @@ const PrintAbove = struct {
         const size: v.Size = .{ .cols = c.cols, .rows = view_rows };
         f.view = must(v.Screen.init(gpa, size));
         f.view.measure = .unicode;
-        f.r = must(v.Renderer.init(gpa, size));
+        f.r = must(v.Renderer.init(gpa, size, caps));
         f.lines = must(v.Screen.init(gpa, .{ .cols = c.cols, .rows = 2 }));
         f.lines.measure = .unicode;
         f.out = .init(gpa);
-        must(f.r.enter(&f.out.writer, caps, .@"inline", .{}));
+        must(f.r.enter(&f.out.writer, .@"inline", .{}));
         drawView(&f.view, 0);
-        _ = must(f.r.draw(&f.out.writer, &f.view, null, caps));
+        _ = must(f.r.draw(&f.out.writer, &f.view, null));
         if (c.check) line("wire", f.out.written());
     }
 
@@ -1019,7 +1019,7 @@ const PrintAbove = struct {
             _ = must(f.lines.window().printSegment(.{ .text = text }, .{ .row = @intCast(k), .wrap = .none }));
         }
         drawView(&f.view, n + 1);
-        const stats = must(f.r.printAbove(&f.out.writer, &f.lines, &f.view, null, caps));
+        const stats = must(f.r.printAbove(&f.out.writer, &f.lines, &f.view, null));
         c.bytes += stats.bytes;
         c.count += 2;
         if (c.check) line("wire", f.out.written());
@@ -1137,11 +1137,11 @@ const TermFeed = struct {
 
     pub fn init(f: *TermFeed, c: *Ctx) !void {
         f.s = c.screen();
-        f.r = must(v.Renderer.init(c.gpa, c.size()));
+        f.r = must(v.Renderer.init(c.gpa, c.size(), caps));
         f.drawn = .init(c.gpa);
         const src = c.lines("wide.txt");
         for (0..c.rows) |y| _ = must(f.s.window().printSegment(.{ .text = src[y % src.len], .style = .{ .fg = rgb(y, 0), .bold = y % 2 == 0 } }, .{ .row = @intCast(y), .wrap = .none }));
-        _ = must(f.r.draw(&f.drawn.writer, &f.s, null, caps));
+        _ = must(f.r.draw(&f.drawn.writer, &f.s, null));
         f.term = must(v.Term.init(c.gpa, c.size()));
         f.term.setMeasure(.unicode);
         f.dump = .init(c.gpa);
@@ -1225,11 +1225,15 @@ fn PictureFrame(comptime protocol: Protocol) type {
         pixels: []u8,
         width: u32,
         height: u32,
-        policy: v.Caps,
 
         pub fn init(f: *Self, c: *Ctx) !void {
             f.screen = c.screen();
-            f.renderer = must(v.Renderer.init(c.gpa, c.size()));
+            f.renderer = must(v.Renderer.init(c.gpa, c.size(), .{ .width_method = .unicode, .truecolor = true, .picture_protocol = switch (protocol) {
+                .kitty => .kitty,
+                .sixel => .sixel,
+                .iterm => .iterm,
+                .cells => .cells,
+            } }));
             f.layers = .init(c.gpa);
             f.layers.configureSize(.{ .cells = c.size(), .cell = .{ .width = 8, .height = 16 } });
             f.out = .init(c.gpa);
@@ -1237,12 +1241,6 @@ fn PictureFrame(comptime protocol: Protocol) type {
             f.height = (@as(u32, c.rows) - 1) * 16;
             f.pixels = c.fixture.alloc(u8, @as(usize, f.width) * f.height * 4) catch @panic("oom");
             for (0..@as(usize, f.width) * f.height) |i| @memcpy(f.pixels[i * 4 ..][0..4], &[_]u8{ 255, 0, 0, 255 });
-            f.policy = .{ .width_method = .unicode, .truecolor = true, .picture_protocol = switch (protocol) {
-                .kitty => .kitty,
-                .sixel => .sixel,
-                .iterm => .iterm,
-                .cells => .cells,
-            } };
             switch (protocol) {
                 .kitty => _ = must(f.layers.transmit(&f.out.writer, .fromRaw(7), f.pixels, .{ .width = .fromRaw(f.width), .height = .fromRaw(f.height), .compress = false })),
                 .sixel => must(f.layers.storeSixel(.fromRaw(7), .{ .width = f.width, .height = f.height, .pixels = .{ .rgba = f.pixels }, .palette = &.{.{ .r = 255, .g = 0, .b = 0 }} })),
@@ -1251,7 +1249,7 @@ fn PictureFrame(comptime protocol: Protocol) type {
             }
             if (c.check and protocol == .kitty) line("setup", f.out.written());
             must(f.out.ensureTotalCapacity(f.pixels.len * 2 + 8192));
-            _ = must(f.renderer.draw(&f.out.writer, &f.screen, null, f.policy));
+            _ = must(f.renderer.draw(&f.out.writer, &f.screen, null));
         }
 
         pub fn deinit(f: *Self, _: *Ctx) void {
@@ -1268,7 +1266,7 @@ fn PictureFrame(comptime protocol: Protocol) type {
                 f.screen.clear();
                 must((w.Sextants{ .width = f.width, .height = f.height, .pixels = f.pixels }).draw(f.screen.window().sub(.{ .col = col, .row = 0, .cols = c.cols - 1, .rows = c.rows - 1 })));
             } else must(f.layers.declare(.{ .image = .fromRaw(7), .rect = .{ .col = col, .row = 0, .cols = c.cols - 1, .rows = c.rows - 1 } }));
-            const stats = must(f.renderer.draw(&f.out.writer, &f.screen, if (protocol == .cells) null else &f.layers, f.policy));
+            const stats = must(f.renderer.draw(&f.out.writer, &f.screen, if (protocol == .cells) null else &f.layers));
             c.count += stats.placements;
             c.bytes += stats.bytes;
             if (c.check) line("wire", f.out.written());
@@ -1294,7 +1292,7 @@ const PictureReplace = struct {
 
     pub fn init(f: *PictureReplace, c: *Ctx) !void {
         f.s = c.screen();
-        f.r = must(v.Renderer.init(c.gpa, c.size()));
+        f.r = must(v.Renderer.init(c.gpa, c.size(), pic));
         f.layers = .init(c.gpa);
         f.out = .init(c.gpa);
         f.ids = must(v.ImageIds.init(.fromRaw(100), .fromRaw(107), must(v.morse.QueryImageId.fromRaw(1))));
@@ -1316,7 +1314,7 @@ const PictureReplace = struct {
         const now: std.Io.Timestamp = .{ .nanoseconds = @as(i96, @intCast(n)) * 100 * std.time.ns_per_ms };
         if (f.replacement.canSend()) _ = must(f.replacement.send(&f.layers, &f.out.writer, &f.ids, &f.pixels, .{ .width = .fromRaw(16), .height = .fromRaw(16), .compress = false, .now = now }));
         _ = must(f.replacement.declare(&f.layers, .{ .image = .fromRaw(0), .rect = .{ .col = @intCast(n % 2), .row = 0, .cols = 2, .rows = 2 } }, now.addDuration(.fromMilliseconds(60)), .fromMilliseconds(50)));
-        _ = must(f.r.draw(&f.out.writer, &f.s, &f.layers, pic));
+        _ = must(f.r.draw(&f.out.writer, &f.s, &f.layers));
         if (f.replacement.current() != null) f.swaps += 1;
         c.bytes += f.out.written().len;
         c.count += 1;
