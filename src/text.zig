@@ -858,22 +858,22 @@ test "fit and the bounded width are the whole string measured, at every number o
         "a\u{1f469}\u{200d}\u{1f680}\u{1f1e6}\u{1f1e7}\u{200b}",
         "ab\u{200b}\u{200b}cd\xff\u{301}",
     };
-    for ([_]Method{ .wcwidth, .unicode, .explicit }) |method| for (strings) |str| for ([_][]const u8{ "", "\u{2026}", "..." }) |ellipsis| for (0..14) |n| {
+    for ([_]Measure{ .wcwidth, .unicode, .explicit, .{ .ambiguous = .wide } }) |measure| for (strings) |str| for ([_][]const u8{ "", "\u{2026}", "..." }) |ellipsis| for (0..14) |n| {
         const cols: u16 = @intCast(n);
-        const whole = widthWide(str, method);
-        try expect.equal(@as(u16, @intCast(@min(whole, n))), widthWithin(str, cols, method));
-        const kept = fit(str, cols, ellipsis, method);
+        const whole = widthWide(str, measure);
+        try expect.equal(@as(u16, @intCast(@min(whole, n))), widthWithin(str, cols, measure));
+        const kept = fit(str, cols, ellipsis, measure);
         if (whole <= n) {
             try expect.equal(str.len, kept.len);
             continue;
         }
         // The longest run of whole clusters that fits beside the ellipsis.
-        const room = n -| width(ellipsis, method);
+        const room = n -| width(ellipsis, measure);
         var end: usize = 0;
         var used: usize = 0;
         var it: Graphemes = .init(str);
         while (it.nextAt()) |found| {
-            used += graphemeWidth(found.bytes, method);
+            used += graphemeWidth(found.bytes, measure);
             if (used > room) break;
             end = found.start + found.bytes.len;
         }

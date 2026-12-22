@@ -92,6 +92,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Screen.scroll`, `Window.scroll` and `Screen.clear` store and mark each row they change in one piece, from its first changed cell to its last.
 - Fixed
 - `fit` reads a string only as far as the columns it has, however long the string is.
+- `List` and `Tree` read a run and an aside, `Table` a cell and `Block` a title, only as far as the columns they are drawn in, however long the text is.
 
 ## [0.6.1] - 2026-12-20
 

@@ -170,7 +170,7 @@ pub const Table = struct {
                 .rows = 1,
             });
             const text = r.cells[i];
-            const taken = @min(body.width(text), rect.cols);
+            const taken = visor.widthWithin(text, rect.cols, body.screen().method);
             _ = try cell.printSegment(.{ .text = text, .style = style }, .{
                 .col = layout.offset(rect.cols, taken, t.where),
                 .wrap = .none,
@@ -194,7 +194,9 @@ pub const Table = struct {
 
 const testing = std.testing;
 const expect = @import("shakedown").expect;
+const corpus = @import("shakedown").corpus;
 const Harness = @import("../testing/widget_harness.zig").Harness;
+const text_access = @import("../testing/widget_harness.zig").text_access;
 
 const rows = [_]Table.Row{
     .{ .cells = &.{ "one", "1" } },
@@ -233,6 +235,26 @@ test "a column too narrow for its text cuts it rather than spilling" {
         \\
         \\
     );
+}
+
+test "a cell is read as far as its column's edge, however long its text is" {
+    for ([_]Align{ .left, .center, .right }) |where| {
+        var reads: [2]text_access.Reads = undefined;
+        for ([_][]const u8{ corpus.repeat("\u{e9}", 12), corpus.repeat("\u{e9}", 4096) }, &reads) |text, *read| {
+            var h: Harness = try .init(testing.allocator, 10, 1);
+            defer h.deinit();
+            var state: Table.State = .{};
+            const before = text_access.reads();
+            try (Table{
+                .rows = &.{.{ .cells = &.{text} }},
+                .widths = &.{.{ .fixed = 10 }},
+                .where = where,
+            }).draw(h.window(), &state);
+            read.* = text_access.since(before);
+            try h.expectFrame(corpus.repeat("\u{e9}", 10) ++ "\n");
+        }
+        try expect.equal(reads[0], reads[1]);
+    }
 }
 
 test "the selection scrolls under a header that does not move" {

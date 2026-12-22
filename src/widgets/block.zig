@@ -102,7 +102,7 @@ pub const Block = struct {
         const right: u16 = if (b.borders.right) 1 else 0;
         const room = win.cols() -| left -| right;
         if (room == 0 or row >= win.rows()) return;
-        const taken = @min(win.width(t.text), room);
+        const taken = visor.widthWithin(t.text, room, win.screen().method);
         const title = win.child(.{ .col = left, .row = row, .cols = room, .rows = 1 });
         _ = try title.printSegment(
             .{ .text = t.text, .style = t.style },
@@ -113,7 +113,9 @@ pub const Block = struct {
 
 const testing = std.testing;
 const expect = @import("shakedown").expect;
+const corpus = @import("shakedown").corpus;
 const Harness = @import("../testing/widget_harness.zig").Harness;
+const text_access = @import("../testing/widget_harness.zig").text_access;
 
 test "a block draws its frame and gives back the inside" {
     var h: Harness = try .init(testing.allocator, 10, 4);
@@ -166,6 +168,18 @@ test "long block titles stay between the frame sides" {
             \\
         );
     }
+}
+
+test "a title is read as far as the frame's side, however long it is" {
+    var reads: [2]text_access.Reads = undefined;
+    for ([_][]const u8{ corpus.repeat("\u{e9}", 5), corpus.repeat("\u{e9}", 4096) }, &reads) |text, *read| {
+        var h: Harness = try .init(testing.allocator, 5, 2);
+        defer h.deinit();
+        const before = text_access.reads();
+        _ = try (Block{ .borders = .all, .title = .{ .text = text, .where = .center } }).draw(h.window());
+        read.* = text_access.since(before);
+    }
+    try expect.equal(reads[0], reads[1]);
 }
 
 test "padding takes cells off the inside and nothing off the frame" {

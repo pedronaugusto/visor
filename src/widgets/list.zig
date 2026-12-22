@@ -212,9 +212,13 @@ pub const List = struct {
         const room = win.cols();
         if (aside.len == 0) return l.drawRuns(win, runs, over, room);
 
-        const extent = l.extentOf(win, runs);
+        // Neither is measured past what the window decides anything by: text
+        // wider than the row is wider whatever it is, and an aside as wide as
+        // the row leaves nothing beside it.
+        const measure = win.screen().measure;
+        const extent = extentWithin(runs, room +| 1, measure);
         var aside_width: u16 = 0;
-        for (aside) |a| aside_width +|= win.width(a.text);
+        for (aside) |a| aside_width += visor.widthWithin(a.text, room - aside_width, measure);
 
         // Room for the text with the whole aside beside it, and what the
         // text is owed before the aside gives way.
@@ -232,14 +236,13 @@ pub const List = struct {
         try l.drawRuns(win.child(.{ .col = room -| drawn }), aside, over, drawn);
     }
 
-    /// How far a row's runs reach, uncut.
-    fn extentOf(l: List, win: visor.Window, runs: []const Segment) u16 {
-        _ = l;
+    /// How far a row's runs reach, uncut, or `most` when they reach further.
+    fn extentWithin(runs: []const Segment, most: u16, measure: visor.Measure) u16 {
         var at: u16 = 0;
         for (runs) |r| {
             const start = if (r.at) |c| @max(c, at) else at;
-            const w = win.width(r.text);
-            at = start +| if (r.cols) |most| @min(w, most) else w;
+            if (start >= most) return most;
+            at = start + visor.widthWithin(r.text, @min(r.cols orelse most, most - start), measure);
         }
         return at;
     }
@@ -263,13 +266,14 @@ pub const List = struct {
             }
             const style = over orelse r.style;
             const room = stop - start;
-            const w = win.width(r.text);
+            const measure = win.screen().measure;
+            const w = visor.widthWithin(r.text, room +| 1, measure);
             if (w <= room) {
                 _ = try win.printSegment(.{ .text = r.text, .style = style, .link = r.link }, .{ .col = start, .wrap = .none });
                 at = start + w;
                 continue;
             }
-            const kept = visor.fit(r.text, room, l.ellipsis, win.screen().measure);
+            const kept = visor.fit(r.text, room, l.ellipsis, measure);
             _ = try win.print(&.{
                 .{ .text = kept, .style = style, .link = r.link },
                 .{ .text = l.ellipsis, .style = style, .link = r.link },
@@ -324,7 +328,9 @@ const Run = List.Segment;
 
 const testing = std.testing;
 const expect = @import("shakedown").expect;
+const corpus = @import("shakedown").corpus;
 const Harness = @import("../testing/widget_harness.zig").Harness;
+const text_access = @import("../testing/widget_harness.zig").text_access;
 
 const three = [_]Item{ .{ .text = "alpha" }, .{ .text = "beta" }, .{ .text = "gamma" } };
 
@@ -604,6 +610,29 @@ test "an aside sits at the right edge, and the text is cut to the room it leaves
             \\a l… 3…
             \\
         );
+    }
+}
+
+test "an item is read as far as the row it is cut to, however long its text and its aside are" {
+    inline for (.{ "a", "\u{e9}", "\u{4e2d}" }) |glyph| {
+        const over = corpus.repeat(glyph, 42);
+        const long = corpus.repeat(glyph, 4096);
+        for ([_]u16{ 0, 10, std.math.maxInt(u16) }) |text_min| {
+            var short_h: Harness = try .init(testing.allocator, 40, 2);
+            defer short_h.deinit();
+            var long_h: Harness = try .init(testing.allocator, 40, 2);
+            defer long_h.deinit();
+            var reads: [2]text_access.Reads = undefined;
+            for ([_][]const u8{ over, long }, [_]*Harness{ &short_h, &long_h }, &reads) |text, h, *read| {
+                const items = [_]Item{ .{ .text = text }, .{ .text = text, .aside = &.{.{ .text = text }} } };
+                var state: List.State = .{};
+                const before = text_access.reads();
+                try (List{ .items = &items, .ellipsis = "\u{2026}", .text_min = text_min }).draw(h.window(), &state);
+                read.* = text_access.since(before);
+            }
+            try expect.equal(reads[0], reads[1]);
+            try testing.expectEqualStrings(try short_h.frame(), try long_h.frame());
+        }
     }
 }
 

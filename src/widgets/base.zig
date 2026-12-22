@@ -44,6 +44,7 @@ pub const Wrap = text.Wrap;
 pub const Graphemes = text.Graphemes;
 pub const Row = text.Row;
 pub const width = text.width;
+pub const widthWithin = text.widthWithin;
 pub const graphemeWidth = text.graphemeWidth;
 pub const wrap = text.wrap;
 pub const fit = text.fit;
