@@ -202,6 +202,45 @@ test "print measuring only writes nothing" {
     try testing.expect(!s.damage.any());
 }
 
+test "a cluster printed is found once and measured once by each width model" {
+    var s = try made(200, 1);
+    defer s.deinit();
+    const text = corpus.repeat("\u{4e2d}", 100);
+    const before = textmod.test_access.reads();
+    const at = try s.window().printSegment(.{ .text = text }, .{});
+    const read = textmod.test_access.since(before);
+    try expect.equal(@as(u16, 200), at.col);
+    // A hundred clusters and the end of the text.
+    try expect.equal(@as(usize, 101), read.steps);
+    try expect.equal(@as(usize, 200), read.lookups);
+}
+
+test "text printed is the cells its clusters written one by one are" {
+    const text = "a\u{e9}e\u{301}\u{4e2d}\t\xff\u{85}\u{200b}\xe4\xb8\u{26a0}\u{fe0f}\u{1f469}\u{200d}\u{1f680}\u{d4e}a\u{1f1e6}\u{1f1e7}\xff\u{301}z";
+    for ([_]textmod.Method{ .wcwidth, .unicode, .explicit }) |method| {
+        var printed = try made(40, 1);
+        defer printed.deinit();
+        printed.method = method;
+        var written = try made(40, 1);
+        defer written.deinit();
+        written.method = method;
+
+        const at = try printed.window().printSegment(.{ .text = text }, .{ .wrap = .none });
+        var col: u16 = 0;
+        var it: textmod.Graphemes = .init(text);
+        while (it.next()) |g| {
+            const cols = textmod.graphemeWidth(g, method);
+            if (cols != 0) try written.window().write(col, 0, g, .{}, .none);
+            col += cols;
+        }
+        try expect.equal(col, at.col);
+        for (0..40) |c| {
+            try testing.expectEqualStrings(written.textAt(@intCast(c), 0), printed.textAt(@intCast(c), 0));
+            try expect.equal(written.readCell(@intCast(c), 0).?.shape, printed.readCell(@intCast(c), 0).?.shape);
+        }
+    }
+}
+
 test "a newline in a segment ends the row whatever the wrap is" {
     var s = try made(6, 3);
     defer s.deinit();

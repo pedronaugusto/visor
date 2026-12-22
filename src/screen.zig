@@ -71,6 +71,16 @@ pub const internal = struct {
     pub fn printable(text: []const u8, measure: textmod.Measure) Screen.PrintableError!?Printable {
         return Screen.printable(text, measure);
     }
+    /// `printable` for a cluster `Graphemes` found and measured: `cols` is
+    /// its width by `method`.
+    pub fn printableCluster(cluster: []const u8, cols: u16, method: textmod.Method) ?Printable {
+        if (cluster.len == 1 and cluster[0] >= 0x20 and cluster[0] < 0x7f) return .{ .bytes = cluster, .cols = 1, .method = method };
+        const grapheme = Screen.valid(cluster);
+        // The replacement character has a width of its own.
+        const drawn = if (std.mem.eql(u8, grapheme, cluster)) cols else textmod.graphemeWidth(grapheme, method);
+        if (drawn == 0 or Screen.hasControl(grapheme)) return null;
+        return .{ .bytes = grapheme, .cols = drawn, .method = method };
+    }
     /// `Screen.write` for a cluster already checked. The link is looked at
     /// here: a window's ink runs between its own look and this one.
     pub fn writePrintable(s: *Screen, col: u16, row_n: u16, text: Printable, style: Style, to: Link) (Allocator.Error || Screen.HandleError)!void {

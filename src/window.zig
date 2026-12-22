@@ -374,6 +374,14 @@ pub fn WindowApi(comptime screen_module: type) type {
                 return w.writePrintable(col, row, text, style, link);
             }
 
+            /// `write` for a cluster `Graphemes` found, `span` columns wide by
+            /// the screen's method.
+            fn writeCluster(w: Window, col: u16, row: u16, cluster: []const u8, span: u16, style: Style, link: Link) Screen.DrawError!void {
+                if (link != .none and w.own_screen.target(link) == null) return error.InvalidHandle;
+                const text = screen_module.internal.printableCluster(cluster, span, w.own_screen.method) orelse return;
+                return w.writePrintable(col, row, text, style, link);
+            }
+
             /// A cluster already checked and measured, placed where its whole
             /// extent fits.
             fn writePrintable(w: Window, col: u16, row: u16, text: screen_module.internal.Printable, style: Style, link: Link) Screen.DrawError!void {
@@ -620,7 +628,7 @@ pub fn WindowApi(comptime screen_module: type) type {
                             },
                         }
                     }
-                    if (options.commit) try w.write(at.col, at.row, g, segment.style, segment.link);
+                    if (options.commit) try w.writeCluster(at.col, at.row, g, cluster, segment.style, segment.link);
                     at.col += cluster;
                 }
                 return at;
