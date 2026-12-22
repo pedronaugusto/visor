@@ -488,18 +488,39 @@ pub fn wrap(str: []const u8, cols: u16, mode: Wrap, measure: Measure, rows_out: 
 /// a cluster boundary when it does not; the caller writes `ellipsis` itself,
 /// because this allocates nothing and joins nothing.
 pub fn fit(str: []const u8, cols: u16, ellipsis: []const u8, measure: Measure) []const u8 {
-    if (widthWide(str, measure) <= cols) return str;
+    const shown = prefix(str, cols, measure);
+    if (shown.end == str.len) return str;
     const room = cols -| width(ellipsis, measure);
-    var used: u16 = 0;
+    return str[0..prefix(str[0..shown.end], room, measure).end];
+}
+
+/// `width` of a string nobody needs the whole of: its columns, or `most`
+/// when it takes more. Reads no further than the cluster that passes `most`.
+pub fn widthWithin(str: []const u8, most: u16, measure: Measure) u16 {
+    const shown = prefix(str, most, measure);
+    return if (shown.end == str.len) shown.columns else most;
+}
+
+/// Where the clusters of `str` that fit in `cols` columns end, and the
+/// columns they take. Reads no further than the first that does not fit.
+fn prefix(str: []const u8, cols: u16, measure: Measure) struct { end: usize, columns: u16 } {
+    // Printable ASCII is a column a byte. With one byte more of it than
+    // there are columns, no cluster that fits reaches past them, and what
+    // follows that byte cannot make its cluster take no column.
+    if (printableAscii(str[0..@min(str.len, @as(usize, cols) + 1)])) {
+        const end = @min(str.len, cols);
+        return .{ .end = end, .columns = @intCast(end) };
+    }
+    var columns: u16 = 0;
     var end: usize = 0;
     var it: Graphemes = .init(str);
     while (it.nextAt()) |found| {
         const w = graphemeWidth(found.bytes, measure);
-        if (@as(u32, used) + w > room) break;
-        used += w;
+        if (@as(u32, columns) + w > cols) break;
+        columns += w;
         end = found.start + found.bytes.len;
     }
-    return str[0..end];
+    return .{ .end = end, .columns = columns };
 }
 
 /// The suffix that fits in `cols` columns beside a leading `ellipsis`, for
@@ -809,6 +830,55 @@ test "fit keeps what fits and leaves room for the ellipsis" {
     try testing.expectEqualStrings("hello", fit("hello", 5, "\u{2026}", .unicode));
     try testing.expectEqualStrings("hel", fit("hello", 4, "\u{2026}", .unicode));
     try testing.expectEqualStrings("", fit("hello", 1, "\u{2026}", .unicode));
+}
+
+test "fit reads a string as far as the columns it has, however long the string is" {
+    inline for (.{ "a", "\u{e9}", "\u{4e2d}" }) |glyph| {
+        var reads: [2]test_access.Reads = undefined;
+        for ([_][]const u8{ corpus.repeat(glyph, 42), corpus.repeat(glyph, 4096) }, &reads) |str, *read| {
+            const before = test_access.reads();
+            const kept = fit(str, 40, "\u{2026}", .unicode);
+            read.* = test_access.since(before);
+            try expect.equal(@as(u16, if (glyph.len == 3) 38 else 39), width(kept, .unicode));
+        }
+        try expect.equal(reads[0], reads[1]);
+        // The columns there are, the ellipsis, and the room left beside it.
+        try testing.expect(reads[1].steps <= 41 + 2 + 41);
+    }
+}
+
+test "fit and the bounded width are the whole string measured, at every number of columns" {
+    const strings = [_][]const u8{
+        "",
+        "hello",
+        "hello\u{301}",
+        "ab\u{4e2d}\u{6587}cd",
+        "\u{301}a\u{200b}",
+        "x#\u{fe0f}\u{20e3}y",
+        "a\u{1f469}\u{200d}\u{1f680}\u{1f1e6}\u{1f1e7}\u{200b}",
+        "ab\u{200b}\u{200b}cd\xff\u{301}",
+    };
+    for ([_]Method{ .wcwidth, .unicode, .explicit }) |method| for (strings) |str| for ([_][]const u8{ "", "\u{2026}", "..." }) |ellipsis| for (0..14) |n| {
+        const cols: u16 = @intCast(n);
+        const whole = widthWide(str, method);
+        try expect.equal(@as(u16, @intCast(@min(whole, n))), widthWithin(str, cols, method));
+        const kept = fit(str, cols, ellipsis, method);
+        if (whole <= n) {
+            try expect.equal(str.len, kept.len);
+            continue;
+        }
+        // The longest run of whole clusters that fits beside the ellipsis.
+        const room = n -| width(ellipsis, method);
+        var end: usize = 0;
+        var used: usize = 0;
+        var it: Graphemes = .init(str);
+        while (it.nextAt()) |found| {
+            used += graphemeWidth(found.bytes, method);
+            if (used > room) break;
+            end = found.start + found.bytes.len;
+        }
+        try expect.equal(end, kept.len);
+    };
 }
 
 test "width never overflows on a very long string" {
