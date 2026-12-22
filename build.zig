@@ -1,7 +1,10 @@
 const std = @import("std");
 
 /// What a project that depends on visor builds: the `visor` module, and
-/// morse's, for a consumer who wants the writers separately.
+/// morse's, for a consumer who wants the writers separately. The Markdown
+/// widget and the picture encoders are `markdown`'s and `pictures`' to make,
+/// on first ask: each stands on a lazy package, which a program on `visor`
+/// alone never fetches.
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -27,16 +30,9 @@ pub fn build(b: *std.Build) void {
     const reactor = b.dependency("reactor", .{ .target = target, .optimize = optimize });
     const warp = b.dependency("warp", .{ .target = target, .optimize = optimize });
     const imports = dependencies(morse, conduit, xenoglyph, aegis, reactor, warp);
-    // `datapad` reads Markdown for the Markdown widget. It is lazy: fetched
-    // with visor, and compiled only in a program that imports
-    // `visor.markdown`.
-    const datapad: ?*std.Build.Module = if (b.dependencyLazy("datapad", .{ .target = target, .optimize = optimize })) |package| package.module("datapad") else |_| null;
-    // `aperture` makes the files and palettes picture protocols take, for
-    // `visor.pictures`, and is lazy the same way.
-    const aperture: ?*std.Build.Module = if (b.dependencyLazy("aperture", .{ .target = target, .optimize = optimize })) |package| package.module("aperture") else |_| null;
 
     //=====================================================================
-    // The modules.
+    // The module.
     //
     // `visor`, with the widgets as `visor.widgets` inside it. Those widgets
     // bring no dependency and link nothing the base does not, so a module of
@@ -44,46 +40,68 @@ pub fn build(b: *std.Build) void {
     // not already give: a program that never names a widget compiles none.
     // The base never imports the widgets, which gantry's layer check
     // enforces on the files (ci/layers.zig).
-    //
-    // `visor.markdown`, the Markdown widget, is a module of its own because
-    // it brings a dependency: it imports `visor` and datapad, and `visor`
-    // never imports it, so a program on `visor` alone has nothing of
-    // datapad in it (`bay check-markdown-consumer`).
-    //
-    // `visor.pictures` is the same for aperture: a sixel's palette and an
-    // iTerm2 file made from an image (`bay check-pictures-consumer`).
     //=====================================================================
 
-    const module = b.addModule("visor", .{
+    _ = b.addModule("visor", .{
         .root_source_file = b.path("src/visor.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &imports,
     });
-    // Declared before datapad is fetched: a consumer's first pass must find
-    // the module it asks for, and only learns here what to fetch. datapad is
-    // imported once it is there.
-    const markdown = b.addModule("visor.markdown", .{
-        .root_source_file = b.path("src/markdown/markdown.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "visor", .module = module }},
-    });
-    if (datapad) |m| markdown.addImport("datapad", m);
-    const pictures = b.addModule("visor.pictures", .{
-        .root_source_file = b.path("src/pictures/pictures.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "visor", .module = module },
-            .{ .name = "aegis", .module = aegis.module("aegis") },
-        },
-    });
-    if (aperture) |m| pictures.addImport("aperture", m);
 
     // A consumer who wants the writers separately gets them from here
     // rather than fetching morse a second time.
     b.modules.put(b.allocator, b.graph.dupeString("morse"), morse.module("morse")) catch @panic("OOM");
+}
+
+/// The Markdown widget, `visor.markdown`, of the visor instance `dep`: a
+/// module of its own because it brings a dependency, datapad, which reads the
+/// Markdown. It stands on that instance's `visor` and is built as it is. Made
+/// on the first ask and kept with the instance, so whatever asks one instance
+/// gets one module.
+///
+///     if (@import("visor").markdown(visor_dep)) |module| exe.root_module.addImport("visor.markdown", module);
+///
+/// Null until datapad is fetched: Zig fetches it when `build` returns, and
+/// configures again.
+pub fn markdown(dep: *std.Build.Dependency) ?*std.Build.Module {
+    const d = dep.builder;
+    if (d.modules.get("visor.markdown")) |made| return made;
+    const base = dep.module("visor");
+    const target = base.resolved_target.?;
+    const optimize = base.optimize.?;
+    const datapad = fetched(d, "datapad", .{ .target = target, .optimize = optimize }) orelse return null;
+    return d.addModule("visor.markdown", .{
+        .root_source_file = d.path("src/markdown/markdown.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "visor", .module = base },
+            .{ .name = "datapad", .module = datapad.module("datapad") },
+        },
+    });
+}
+
+/// The picture encoders, `visor.pictures`, of the visor instance `dep`: a
+/// sixel's palette and an iTerm2 file made from an image, through aperture.
+/// Made, kept and null as `markdown` is.
+pub fn pictures(dep: *std.Build.Dependency) ?*std.Build.Module {
+    const d = dep.builder;
+    if (d.modules.get("visor.pictures")) |made| return made;
+    const base = dep.module("visor");
+    const target = base.resolved_target.?;
+    const optimize = base.optimize.?;
+    const aperture = fetched(d, "aperture", .{ .target = target, .optimize = optimize }) orelse return null;
+    return d.addModule("visor.pictures", .{
+        .root_source_file = d.path("src/pictures/pictures.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "visor", .module = base },
+            .{ .name = "aegis", .module = d.dependency("aegis", .{ .target = target, .optimize = optimize }).module("aegis") },
+            .{ .name = "aperture", .module = aperture.module("aperture") },
+        },
+    });
 }
 
 /// The lazy dependency `name` of `p`, or null where it is not fetched yet: std has marked it
@@ -110,14 +128,15 @@ pub fn dev(b: *std.Build, tools: type) void {
     const reactor = p.dependency("reactor", .{ .target = target, .optimize = optimize });
     const warp = p.dependency("warp", .{ .target = target, .optimize = optimize });
     const imports = dependencies(morse, conduit, xenoglyph, aegis, reactor, warp);
-    // datapad and aperture are lazy: one not fetched yet ends this configure
-    // pass (`fetched`), each asked for before either is used.
-    const datapad_package = fetched(p, "datapad", .{ .target = target, .optimize = optimize });
-    const aperture_package = fetched(p, "aperture", .{ .target = target, .optimize = optimize });
-    const datapad = datapad_package orelse return;
-    const aperture = aperture_package orelse return;
-    const markdown = package.module("visor.markdown");
-    const pictures = package.module("visor.pictures");
+    // Asked for as a consumer asks. datapad and aperture are lazy: one not
+    // fetched yet ends this configure pass, both asked for before either is
+    // used, so one more pass is enough.
+    const markdown_asked = markdown(package);
+    const pictures_asked = pictures(package);
+    const markdown_module = markdown_asked orelse return;
+    const pictures_module = pictures_asked orelse return;
+    const datapad = p.dependency("datapad", .{ .target = target, .optimize = optimize });
+    const aperture = p.dependency("aperture", .{ .target = target, .optimize = optimize });
 
     // What the round-trip properties count of their draws. Its own module
     // because the suite inside the package and the conformance build outside
@@ -278,7 +297,7 @@ pub fn dev(b: *std.Build, tools: type) void {
                 .optimize = optimize,
                 .imports = &.{
                     .{ .name = "visor", .module = module },
-                    .{ .name = "visor.markdown", .module = markdown },
+                    .{ .name = "visor.markdown", .module = markdown_module },
                 },
             }),
         });
@@ -369,24 +388,26 @@ pub fn dev(b: *std.Build, tools: type) void {
     preflight.addConsumerCheck(b, p, .{
         .package = "visor",
         .program = p.path("ci/consumer.zig"),
-        .modules = &.{ "visor", "visor.markdown", "visor.pictures" },
+        .modules = &.{"visor"},
         // conduit waits through reactor, and visor listens for a resize through it.
     });
-    addLeanConsumerCheck(b, p, "markdown", module, markdown, datapad);
-    addLeanConsumerCheck(b, p, "pictures", module, pictures, aperture);
+    addLeanConsumerCheck(b, package, "markdown", markdown, markdown_module, datapad);
+    addLeanConsumerCheck(b, package, "pictures", pictures, pictures_module, aperture);
 }
 
 /// `check-<name>-consumer`: a program on `visor` alone has nothing of the
-/// lazy package `visor.<name>` brings. No module that package's build made
-/// is in `visor`'s module graph, which the same walk finds in
-/// `visor.<name>`'s, and a program that imports `visor` and nothing else
-/// builds.
-fn addLeanConsumerCheck(b: *std.Build, p: *std.Build, comptime name: []const u8, visor: *std.Build.Module, brings: *std.Build.Module, package: *std.Build.Dependency) void {
+/// lazy package the build function `ask` fetches. No module that package's
+/// build made is in `visor`'s module graph, which the same walk finds in the
+/// module `made` that `ask` returned, and a program that imports `visor` and
+/// nothing else builds. Asking twice gives one module.
+fn addLeanConsumerCheck(b: *std.Build, visor: *std.Build.Dependency, comptime name: []const u8, ask: *const fn (*std.Build.Dependency) ?*std.Build.Module, made: *std.Build.Module, package: *std.Build.Dependency) void {
     const step = b.step("check-" ++ name ++ "-consumer", "Hold visor." ++ name ++ "'s package outside a program that imports visor alone");
-    if (reaches(b, visor, package.builder)) step.dependOn(&b.addFail("visor's module graph reaches visor." ++ name ++ "'s package: a program on visor alone would compile it").step);
-    if (!reaches(b, brings, package.builder)) step.dependOn(&b.addFail("visor." ++ name ++ "'s module graph does not reach its package: the walk cannot see it").step);
-    const root = b.createModule(.{ .root_source_file = p.path("ci/visor_program.zig"), .target = b.graph.host, .optimize = .debug });
-    root.addImport("visor", visor);
+    const base = visor.module("visor");
+    if (reaches(b, base, package.builder)) step.dependOn(&b.addFail("visor's module graph reaches visor." ++ name ++ "'s package: a program on visor alone would compile it").step);
+    if (!reaches(b, made, package.builder)) step.dependOn(&b.addFail("visor." ++ name ++ "'s module graph does not reach its package: the walk cannot see it").step);
+    if (ask(visor) != made) step.dependOn(&b.addFail("asking twice gives one module: visor." ++ name ++ " asked for again was another").step);
+    const root = b.createModule(.{ .root_source_file = visor.builder.path("ci/visor_program.zig"), .target = b.graph.host, .optimize = .debug });
+    root.addImport("visor", base);
     step.dependOn(&b.addObject(.{ .name = "visor_program_" ++ name, .root_module = root }).step);
 }
 
@@ -432,7 +453,7 @@ fn benchImports(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.l
         .optimize = optimize,
         .imports = &dependencies(morse, conduit, xenoglyph, p.dependency("aegis", .{ .target = target, .optimize = optimize }), p.dependency("reactor", .{ .target = target, .optimize = optimize }), p.dependency("warp", .{ .target = target, .optimize = optimize })),
     });
-    const markdown = b.createModule(.{
+    const widget = b.createModule(.{
         .root_source_file = p.path("src/markdown/markdown.zig"),
         .target = target,
         .optimize = optimize,
@@ -443,7 +464,7 @@ fn benchImports(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.l
     });
     return b.allocator.dupe(std.Build.Module.Import, &.{
         .{ .name = "visor", .module = visor },
-        .{ .name = "visor.markdown", .module = markdown },
+        .{ .name = "visor.markdown", .module = widget },
         .{ .name = "aegis", .module = p.dependency("aegis", .{ .target = target, .optimize = optimize }).module("aegis") },
         .{ .name = "xenoglyph", .module = xenoglyph.module("xenoglyph") },
     }) catch @panic("OOM");

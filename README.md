@@ -20,23 +20,28 @@ zig fetch --save git+https://github.com/pedronaugusto/visor
 const visor_dep = b.dependency("visor", .{ .target = target, .optimize = optimize });
 exe.root_module.addImport("visor", visor_dep.module("visor"));
 // For the Markdown widget:
-exe.root_module.addImport("visor.markdown", visor_dep.module("visor.markdown"));
+if (@import("visor").markdown(visor_dep)) |module| exe.root_module.addImport("visor.markdown", module);
 // For pictures as sixels and iTerm2 files:
-exe.root_module.addImport("visor.pictures", visor_dep.module("visor.pictures"));
+if (@import("visor").pictures(visor_dep)) |module| exe.root_module.addImport("visor.pictures", module);
 ```
 
-One fetch, three modules. `visor` is the grid and the renderer, and
+`visor` is the grid and the renderer, and
 `visor.widgets` inside it is the layout solver and the widgets. Those widgets
 bring no dependency and link nothing the base does not, and Zig compiles only
 what a program names, so a program that draws no widget builds none.
 `visor.markdown` is the Markdown widget, a module of its own because it brings
 a dependency, [datapad](https://github.com/pedronaugusto/datapad), which reads
-the Markdown: `visor` never imports it, so a program on `visor` alone compiles
-nothing of datapad. `visor.pictures` is the same for
-[aperture](https://github.com/pedronaugusto/aperture), which makes the PNG
-files and sixel palettes picture protocols take from an image. `morse` comes with it, re-exported as `visor.morse`, and
+the Markdown. `markdown(visor_dep)` in visor's `build.zig` makes it on the first
+ask and gives the same module on every other; it is null while datapad is not
+fetched, and Zig fetches it when `build` returns and configures again. A program
+that never asks fetches nothing of datapad. `pictures(visor_dep)` is the same
+for `visor.pictures` and [aperture](https://github.com/pedronaugusto/aperture),
+which makes the PNG files and sixel palettes picture protocols take from an
+image; the module hands aperture on as `pictures.aperture`, whose `View` its
+calls take. `morse` comes with visor, re-exported as `visor.morse`, and
 is also available as `visor_dep.module("morse")` for a program that wants the
-writers on their own.
+writers on their own; `visor.reactor` is there for `Tty.resizeWake`, which
+returns its `Wake`.
 
 Its dependencies: [`morse`](https://github.com/pedronaugusto/morse) for
 every escape sequence written and every reply parsed,
@@ -49,10 +54,9 @@ nothing is generated at build time,
 [`aegis`](https://github.com/pedronaugusto/aegis) for distinct pool identities,
 byte addresses, table positions and checked byte counts, and
 [`datapad`](https://github.com/pedronaugusto/datapad), for `visor.markdown`
-alone, a lazy dependency: fetched with visor, compiled only in a program that
-imports that module. [`aperture`](https://github.com/pedronaugusto/aperture) is the same
-for `visor.pictures`. All are pinned by release but datapad and aperture,
-which have none yet and are pinned by commit.
+alone, a lazy dependency: fetched for a program that asks for that module, and
+for no other. [`aperture`](https://github.com/pedronaugusto/aperture) is the same
+for `visor.pictures`. All are pinned by release.
 
 **Allocation.** One allocator, taken at `Screen.init` and `Renderer.init`.
 `draw` allocates nothing. With `commit = false`, `print` only measures and
@@ -946,8 +950,9 @@ Development runs through bay.
 builds a project that depends on visor with only visor's own dependencies
 present, so nothing visor fetches for its CI is needed to build on it.
 `bay check-markdown-consumer` holds datapad outside a program on `visor`
-alone: no module datapad's build made is in `visor`'s module graph, and a
-program that imports `visor` and nothing else builds.
+alone: no module datapad's build made is in `visor`'s module graph, a
+program that imports `visor` and nothing else builds, and asking twice for the
+widget gives one module.
 `bay check-pictures-consumer` holds aperture outside it the same way.
 
 `bay test` runs both suites and the examples under

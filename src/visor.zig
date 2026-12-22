@@ -52,6 +52,10 @@ const winsize_mod = @import("winsize.zig");
 /// or the kitty keyboard protocol reaches them through here rather than
 /// adding a second dependency.
 pub const morse = @import("dependencies.zig").morse;
+/// The waits this package stands on, re-exported whole: `Tty.resizeWake`
+/// returns its `Wake`, which a program with a loop of its own waits on beside
+/// its other handles, with `reactor.waitAny`.
+pub const reactor = @import("dependencies.zig").reactor;
 
 //=========================================================================
 // The grid's contents.

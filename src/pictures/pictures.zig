@@ -8,7 +8,9 @@
 //! it, or a caller's pixels described in place.
 const std = @import("std");
 const aegis = @import("aegis");
-const aperture = @import("aperture");
+/// The images encoded here, re-exported whole: `storeSixel` and `storeIterm`
+/// take its `View`, and `storeSixel` its `QuantizeOptions`.
+pub const aperture = @import("aperture");
 const visor = @import("visor");
 const Allocator = std.mem.Allocator;
 

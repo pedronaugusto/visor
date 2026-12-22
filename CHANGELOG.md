@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Session.setRows(rows)`, how many rows an inline screen takes, at most the terminal's; null is all of them. The next `resize` applies it.
 - `Session.mousePixels()`, whether the terminal was asked for mouse reports in pixels: `parser.mouse_pixels = session.mousePixels()` for a program that feeds its own `morse.KeyParser`.
 - `Input.Options.escape` is 20 ms unless the program says otherwise.
+- `visor.reactor`, whose `Wake` `Tty.resizeWake` returns, and `visor.pictures`'s `aperture`, whose `View` `storeSixel` and `storeIterm` take.
 
 ### Breaking
 
@@ -37,6 +38,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Session.enter` and `Session.setModes` take a `?*Input` in place of a `*morse.KeyParser`, and set the unit it reads the mouse in. Pass null when the program feeds its own parser, and set `parser.mouse_pixels = session.mousePixels()` after the call.
 - `Session.enter` and `Session.setModes` ask the terminal only for modes it has: keyboard flags need `Caps.kitty_keyboard`, and `.sgr_pixels` needs `Caps.sgr_pixels` and a known cell size and is `.sgr` otherwise. Call `setModes` with the same modes once more is known.
 - `Input.setMousePixels` and `Input.mousePixels` are gone; `Session.enter` and `Session.setModes` set the unit.
+- `dep.module("visor.markdown")` is `@import("visor").markdown(dep)` in `build.zig`. It is null while datapad is not fetched, which Zig then does, and configures again. A program that asks for neither module fetches neither datapad nor aperture.
+- `dep.module("visor.pictures")` is `@import("visor").pictures(dep)`, the same way.
 
 ### Fixed
 
