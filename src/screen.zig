@@ -974,8 +974,8 @@ pub const Screen = struct {
 
     /// Stores a cell and marks it changed, or does neither when it is what
     /// was already there. Damage is marked here, by the write of one cell
-    /// over another in `placeOwnedCell` and for the runs `copyRun` and
-    /// `blankRun` store, each only for a cell that differs.
+    /// over another in `placeOwnedCell`, and by `copyRun` and `blankRun`
+    /// from the first cell that differs to the last.
     fn place(s: *Screen, i: usize, c: StoredCell) void {
         if (s.own_cells[i].eql(c)) return;
         s.own_cells[i] = c;

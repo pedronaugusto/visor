@@ -144,11 +144,11 @@ pub const Caps = struct {
     /// scroll rather than as a repaint.
     ///
     /// Off by default and deliberately: hashing both frames costs a fifth of
-    /// a full repaint's emit on every frame, and pays only on the frames
-    /// where rows really moved. A caller whose program scrolls — a log, a
-    /// pager, an editor — turns it on; one that draws a dashboard does not.
-    /// It also needs `su`, and `decstbm` unless the rows that moved are the
-    /// whole screen.
+    /// a full repaint's emit on every frame in which two rows or more
+    /// changed, and pays only on the frames where rows really moved. A
+    /// caller whose program scrolls — a log, a pager, an editor — turns it
+    /// on; one that draws a dashboard does not. It also needs `su`, and
+    /// `decstbm` unless the rows that moved are the whole screen.
     scroll_detection: bool = false,
     /// Mode 8452: after a sixel, the cursor is left to the right of the
     /// graphic rather than below it, so a picture can reach the bottom row
