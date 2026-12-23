@@ -1006,7 +1006,9 @@ Development runs through bay.
 
 `bay check-consumer`, part of the lint `bay ci` runs first,
 builds a project that depends on visor with only visor's own dependencies
-present, so nothing visor fetches for its CI is needed to build on it.
+present, so nothing visor fetches for its CI is needed to build on it. The
+project takes `visor.markdown` and `visor.pictures` from the functions that make
+them.
 `bay check-markdown-consumer` holds datapad outside a program on `visor`
 alone: no module datapad's build made is in `visor`'s module graph, a
 program that imports `visor` and nothing else builds, and asking twice for the

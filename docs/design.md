@@ -16,7 +16,7 @@ brings a dependency, datapad and aperture. Both are lazy, and Zig fetches a lazy
 package for every build that asks for it, so `build` asks for neither. The
 functions `markdown` and `pictures` in `build.zig` do, on the first ask, and keep
 the module in the instance's own table, so one instance has one of each.
-`check-consumer` builds a program with only the eager packages present, and
+`check-consumer` builds a program that takes both from those functions, and
 `check-markdown-consumer` and `check-pictures-consumer` hold the lazy ones
 outside the graph of a program on `visor` alone.
 

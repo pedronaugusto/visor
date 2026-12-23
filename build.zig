@@ -385,11 +385,13 @@ pub fn dev(b: *std.Build, tools: type) void {
     // A project that depends on visor by path, built with fetching off
     // and only visor's own dependencies beside it, so nothing visor
     // fetches for its own CI can be reached. It is the build a consumer
-    // gets.
+    // gets, with the modules the functions above make: datapad and aperture
+    // are fetched already, asked for first.
     preflight.addConsumerCheck(b, p, .{
         .package = "visor",
         .program = p.path("ci/consumer.zig"),
         .modules = &.{"visor"},
+        .functions = &.{ "markdown", "pictures" },
         // conduit waits through reactor, and visor listens for a resize through it.
     });
     addLeanConsumerCheck(b, package, "markdown", markdown, markdown_module, datapad);
