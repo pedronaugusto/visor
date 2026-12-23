@@ -112,7 +112,7 @@ pub const Document = struct {
         if (input.len == 0) return d;
         // The text is mostly the source with its markup taken out: one allocation holds it.
         try d.own_text.ensureTotalCapacity(gpa, input.len);
-        var parsed = try datapad.Document.parse(gpa, .init(d.own_source), .{ .extensions = .gfm });
+        var parsed = try datapad.Document.parse(gpa, d.own_source, .{ .extensions = .gfm });
         defer parsed.deinit();
         var events = try datapad.Events.init(gpa, &parsed);
         defer events.deinit();
