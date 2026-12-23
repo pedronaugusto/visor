@@ -34,16 +34,6 @@
       "zig",
       "build",
       "check-consumer"
-    ],
-    [
-      "zig",
-      "build",
-      "check-markdown-consumer"
-    ],
-    [
-      "zig",
-      "build",
-      "check-pictures-consumer"
     ]
   ],
   "shipped": {

@@ -47,6 +47,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Tty.EnterError` is gone with `Tty.enter`.
 - `visor.morse` is morse 0.10.0, whose CHANGELOG lists its new names: the graphics names are in `morse.graphics` and the Windows console's in `morse.console`, and `cursorTo` and `cost.cursorTo` take a `Position`. Here `ImageIds.init` takes a `morse.graphics.QueryImageId`, `Layer.source` is a `morse.graphics.Rect`, `Transmit.format` a `morse.graphics.Format`, and `Layers.ack` takes a `morse.graphics.Response`.
 
+### Changed
+
+- `check-consumer` is the one check of what a consumer builds: preflight's builds a project on `visor` alone from a store that holds neither datapad nor aperture, and asks `markdown` and `pictures` twice for one module. The development build's `check-markdown-consumer` and `check-pictures-consumer`, which held the same, are gone.
+
 ### Fixed
 
 - The mouse's unit can change while another task is in `Input.next`: it is atomic, and the reports parsed after the change are read in it.

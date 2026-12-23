@@ -134,7 +134,7 @@ pub fn dev(b: *std.Build, tools: type) void {
     const markdown_asked = markdown(package);
     const pictures_asked = pictures(package);
     const markdown_module = markdown_asked orelse return;
-    const pictures_module = pictures_asked orelse return;
+    if (pictures_asked == null) return;
     const datapad = p.dependency("datapad", .{ .target = target, .optimize = optimize });
     const aperture = p.dependency("aperture", .{ .target = target, .optimize = optimize });
 
@@ -386,7 +386,9 @@ pub fn dev(b: *std.Build, tools: type) void {
     // and only visor's own dependencies beside it, so nothing visor
     // fetches for its own CI can be reached. It is the build a consumer
     // gets, with the modules the functions above make: datapad and aperture
-    // are fetched already, asked for first.
+    // are fetched already, asked for first. A second project imports `visor`
+    // alone, built with neither of the two there, so a `build` that asked for
+    // one would fail it.
     preflight.addConsumerCheck(b, p, .{
         .package = "visor",
         .program = p.path("ci/consumer.zig"),
@@ -394,37 +396,6 @@ pub fn dev(b: *std.Build, tools: type) void {
         .functions = &.{ "markdown", "pictures" },
         // conduit waits through reactor, and visor listens for a resize through it.
     });
-    addLeanConsumerCheck(b, package, "markdown", markdown, markdown_module, datapad);
-    addLeanConsumerCheck(b, package, "pictures", pictures, pictures_module, aperture);
-}
-
-/// `check-<name>-consumer`: a program on `visor` alone has nothing of the
-/// lazy package the build function `ask` fetches. No module that package's
-/// build made is in `visor`'s module graph, which the same walk finds in the
-/// module `made` that `ask` returned, and a program that imports `visor` and
-/// nothing else builds. Asking twice gives one module.
-fn addLeanConsumerCheck(b: *std.Build, visor: *std.Build.Dependency, comptime name: []const u8, ask: *const fn (*std.Build.Dependency) ?*std.Build.Module, made: *std.Build.Module, package: *std.Build.Dependency) void {
-    const step = b.step("check-" ++ name ++ "-consumer", "Hold visor." ++ name ++ "'s package outside a program that imports visor alone");
-    const base = visor.module("visor");
-    if (reaches(b, base, package.builder)) step.dependOn(&b.addFail("visor's module graph reaches visor." ++ name ++ "'s package: a program on visor alone would compile it").step);
-    if (!reaches(b, made, package.builder)) step.dependOn(&b.addFail("visor." ++ name ++ "'s module graph does not reach its package: the walk cannot see it").step);
-    if (ask(visor) != made) step.dependOn(&b.addFail("asking twice gives one module: visor." ++ name ++ " asked for again was another").step);
-    const root = b.createModule(.{ .root_source_file = visor.builder.path("ci/visor_program.zig"), .target = b.graph.host, .optimize = .debug });
-    root.addImport("visor", base);
-    step.dependOn(&b.addObject(.{ .name = "visor_program_" ++ name, .root_module = root }).step);
-}
-
-/// Whether a module `owner`'s build made is in `root`'s module graph.
-fn reaches(b: *std.Build, root: *std.Build.Module, owner: *std.Build) bool {
-    var seen: std.array_hash_map.Auto(*std.Build.Module, void) = .empty;
-    seen.put(b.graph.arena, root, {}) catch @panic("OOM");
-    var next: usize = 0;
-    while (next < seen.count()) : (next += 1) {
-        const m = seen.keys()[next];
-        if (m.owner == owner) return true;
-        for (m.import_table.values()) |imported| seen.put(b.graph.arena, imported, {}) catch @panic("OOM");
-    }
-    return false;
 }
 
 /// The modules visor imports.
