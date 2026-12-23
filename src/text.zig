@@ -330,7 +330,7 @@ pub fn width(str: []const u8, measure: Measure) u16 {
 
 /// What is drawn for `glyph` in a place whose default glyphs are `defaults`.
 ///
-/// Lines, blocks, bullets and arrows are ambiguous characters, two columns on
+/// Lines, blocks and bullets are ambiguous characters, two columns on
 /// a terminal set to draw those wide. A default that is wider than its place
 /// there is replaced by `ascii`, printable ASCII exactly as wide as the
 /// place. Any other glyph is one the caller chose, and is drawn as given.

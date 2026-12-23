@@ -304,8 +304,8 @@ terminal which, so a program that knows sets `Caps.ambiguous = .wide`.
 `Caps.measure()` is the measure of a terminal and `Screen.measure` the one a
 grid is written by; a frame drawn from a screen that holds another is refused
 with `MeasureMismatch` before a byte goes out. On such a terminal a widget's
-own lines, blocks and arrows would take two columns, so a default glyph that
-is wider than its place there is ASCII (`|`, `-`, `+`, `#`, `.`, `>`), and what
+own lines, blocks and bullets would take two columns, so a default glyph that
+is wider than its place there is ASCII (`|`, `-`, `+`, `#`, `.`, `*`), and what
 is made of blocks, a canvas's marks and sextants, is braille, which is narrow
 everywhere. A glyph the program gives is drawn as given. The conformance build feeds
 what visor writes to a real emulator and holds visor's grid to the one the

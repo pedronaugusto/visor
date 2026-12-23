@@ -27,9 +27,6 @@ const List = list_mod.List;
 const Item = list_mod.Item;
 const Style = visor.Style;
 
-const default_open = "▾ ";
-const default_closed = "▸ ";
-
 /// Nodes under nodes, with a selection.
 pub const Tree = struct {
     /// The nodes, in the order they are read: each followed by its
@@ -105,14 +102,13 @@ pub const Tree = struct {
         pub const ascii: Guides = .{ .branch = "|- ", .last = "`- ", .through = "|  ", .blank = "   " };
     };
 
-    /// What says whether a node is open. Each should be the same width. A
-    /// default that is wider where ambiguous characters are wide is drawn as
-    /// `v` or `>`.
+    /// What says whether a node is open. Each should be the same width. The
+    /// default triangles are one column on every terminal.
     pub const Symbols = struct {
         /// Before an open node.
-        open: []const u8 = default_open,
+        open: []const u8 = "▾ ",
         /// Before a closed node.
-        closed: []const u8 = default_closed,
+        closed: []const u8 = "▸ ",
         /// Before a node with no children.
         leaf: []const u8 = "  ",
     };
@@ -370,7 +366,7 @@ pub const Tree = struct {
         }
     }
 
-    /// The tree with the pieces it is drawn from on a screen measured by
+    /// The tree with the guides it is drawn with on a screen measured by
     /// `measure`.
     fn withFallbacks(t: Tree, measure: visor.Measure) Tree {
         if (measure.ambiguous == .narrow) return t;
@@ -384,8 +380,6 @@ pub const Tree = struct {
             .through = visor.fallback(g.through, &.{ a.through, b.through }, ascii.through, measure),
             .blank = g.blank,
         };
-        out.symbols.open = visor.fallback(t.symbols.open, &.{default_open}, "v ", measure);
-        out.symbols.closed = visor.fallback(t.symbols.closed, &.{default_closed}, "> ", measure);
         return out;
     }
 

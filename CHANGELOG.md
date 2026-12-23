@@ -15,7 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Caps.ambiguous`, how many columns the terminal gives an ambiguous character, `.narrow` by default. The probe leaves it alone, so a late answer about mode 2027 keeps the program's `.wide`.
 - `Caps.measure()`, the `Measure` a screen drawn for these capabilities holds.
 - `Renderer.capabilities()`, what every frame is drawn for. The renderer holds the only copy, so a frame cannot be drawn for others than were entered.
-- Widgets keep their shape on a terminal whose ambiguous characters are wide: a default glyph that is wider than its place there is drawn in ASCII (`|`, `-` and `+` for lines and corners, `#` and `.` for full and empty blocks, `*` for a bullet, `>` and `v` for arrows), and a canvas, a chart and `Sextants` draw braille in place of blocks. A glyph the program gives is drawn as given.
+- Widgets keep their shape on a terminal whose ambiguous characters are wide: a default glyph that is wider than its place there is drawn in ASCII (`|`, `-` and `+` for lines and corners, `#` and `.` for full and empty blocks, `*` for a bullet), and a canvas, a chart and `Sextants` draw braille in place of blocks. A glyph the program gives is drawn as given.
 - `Session.setRows(rows)`, how many rows an inline screen takes, at most the terminal's; null is all of them. The next `resize` applies it.
 - `Session.mousePixels()`, whether the terminal was asked for mouse reports in pixels: `parser.mouse_pixels = session.mousePixels()` for a program that feeds its own `morse.KeyParser`.
 - `Input.Options.escape` is 20 ms unless the program says otherwise.
