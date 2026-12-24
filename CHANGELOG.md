@@ -50,39 +50,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - `check-consumer` is the one check of what a consumer builds: preflight's builds a project on `visor` alone from a store that holds neither datapad nor aperture, and asks `markdown` and `pictures` twice for one module. The development build's `check-markdown-consumer` and `check-pictures-consumer`, which held the same, are gone.
-
-### Fixed
-
-- The mouse's unit can change while another task is in `Input.next`: it is atomic, and the reports parsed after the change are read in it.
-
-## [0.6.1] - 2026-12-20
-
-### Changed
-
-- Pins morse 0.9.1 and conduit 0.11.3 and reactor 0.10.3 and warp 0.5.2 and xenoglyph 0.6.3 and datapad 0.1.1 and aperture 0.1.2 and aegis 0.5.1.
-- Development on preflight 0.23.1, the workflow generated for it; `site` in ci/preflight.json says what the package
-  is in a release's `site.json`.
-- Development on preflight 0.21.1, the workflow generated for it. ci/workflow.json gives the Linux release legs' measured seconds (`legs_seconds`, from the latest nightly) in place of `release_legs`, which preflight 0.21 refuses; each tier folds the legs into the fewest jobs they fit.
-
-### Fixed
-
-- `Input.nextWithin` settles a lone `ESC` (or `ESC [`, `ESC O`) once `Options.escape` has passed since it was held, however many calls that takes: a program that polls at a frame's deadline, shorter than the escape timeout, gets the Escape key. A resize or a console record that is no key does not start the timeout again. Bytes already waiting are read first, so a sequence whose rest came between two calls is still that sequence.
-- A frame written as a scroll (`Caps.scroll_detection`) places every kitty picture again after it: the terminal moves its pictures with the rows, and each stays where the program declared it.
-- `Caps.su`, `Caps.decstbm`, `Caps.ech` and `Caps.hpa` decide what a frame is made of, as their docs say: without `su` no frame is written as a scroll, and without `decstbm` only one of the whole screen; without `ech` a run of blanks inside a row, and the cells `Layers.clear` blanks, are written as blanks; without `hpa` a move is relative or names the row as well. `su` and `decstbm` are off until the program sets them, so a program that turns `scroll_detection` on sets them too, for a terminal that has the sequences.
-- On Linux a picture's shared memory is had whole before any of it is written: one that `/dev/shm` has no room for goes in the escape code, from `Layers.transmit` and `Layers.prepare` alike, and leaves no object behind.
-- `Window.print` and `printSegment` under `.word` break where a word ends at the window's edge: the spaces after it are the break, as in `visor.wrap`, and take no cell of the next row, no row of their own, and are not an overflow.
-- `Term` passes over a device control string (a sixel, `ESC P ... ST`), and the two other strings it does not act on (`ESC X`, `ESC ^`), whole, where it is fed: a frame with a sixel picture reads back equal to the screen it drew.
-- `TextInput.at` answers with a place in the row it is asked for: past the end of a row that ends on a soft break it is the row's last cluster, where it was the next row's start. `TextInput.Buffer.moveRows` moves up past a wrapped row shorter than the column it keeps to, and down onto it; a click right of such a row lands on it.
-- `Graphemes` reads its string as it is walked, where `init` read all of it, so laying out one long line of ASCII costs its length: `TextInput` (its rows, `place`, `at`, `moveRows` and `draw`) and `Paragraph.Rows` read the rest of the text again for every row, or every 32 rows, they broke.
-- `Paragraph.scroll_columns` comes off every row, the ones a newline inside a `Line` begins included, where it came off the line's first row alone and could take whole rows with it; `rowCount` is the same however far the paragraph is scrolled sideways.
-- `Canvas.draw` draws cells on a sixel terminal when its `Picture` has no `sixel_palette`, as it does on an iTerm2 one, where it failed with `InvalidImage`.
-- `Chart` draws both axes' titles, with labels or without: the x axis's at the end of its line, the y axis's on a row of its own above the plot. The x title was never drawn, and the y title was drawn over the top label, or not at all without labels.
-- `Markdown.Document.init` bounds the empty cells it fills short table rows with, as cmark-gfm does: a document whose cells pass its length in bytes by more than 524,288 fails with `ExpansionTooLarge`, so the cells a document holds are bounded by its size.
-- `TextInput.Buffer.reset` and `replaceAll` change nothing when their allocation fails: the text, the cursor, the selection and the history stay as they were. Undoing a `replaceAll` puts back the selection it replaced, as undoing any other edit does.
-- A border glyph the screen's width method gives three columns or more is skipped like any other a cell cannot hold, where it stopped the program.
-
-### Changed
-
 - An unwrapped `Paragraph` reads only the rows it draws, as far as the window's edge: a row above `scroll` costs the search for its newline, and `rowCount` counts newlines, so a long log costs the same wherever it is scrolled to but for that search. `wrap` under `.none` passes over what it drops the same way.
 - `Screen.write`, `Window.write`, `Window.print`, `writeScaled` and a cell handed to a screen check a grapheme that is not ASCII once and measure it once by each width model; `Term` measures what it prints once as well.
 - A border checks each of its glyphs once, however long its sides are, and `Window.fill` its cell once where it lays wide or scaled cells or draws in an ink.
@@ -101,6 +68,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Layers` keeps one buffer to cut sixel pictures in, as long as the largest one's pixels, where it kept one of four bytes a pixel for every picture.
 - Under mode 2027 a frame holds each cluster that is not ASCII against the cell on its left once, where it did so twice.
 - With `Caps.scroll_detection`, a frame in which fewer than two rows changed is not searched for a scroll, however many rows were cleared and drawn the same.
+
+### Fixed
+
+- The mouse's unit can change while another task is in `Input.next`: it is atomic, and the reports parsed after the change are read in it.
+- `Input.next` settles a lone `ESC` (or `ESC [`, `ESC O`) once `Options.escape` has passed since it was held, however many calls that takes: a program that polls at a frame's deadline, shorter than the escape timeout, gets the Escape key. A resize or a console record that is no key does not start the timeout again. Bytes already waiting are read first, so a sequence whose rest came between two calls is still that sequence.
+- A frame written as a scroll (`Caps.scroll_detection`) places every kitty picture again after it: the terminal moves its pictures with the rows, and each stays where the program declared it.
+- `Caps.su`, `Caps.decstbm`, `Caps.ech` and `Caps.hpa` decide what a frame is made of, as their docs say: without `su` no frame is written as a scroll, and without `decstbm` only one of the whole screen; without `ech` a run of blanks inside a row, and the cells `Layers.clear` blanks, are written as blanks; without `hpa` a move is relative or names the row as well. `su` and `decstbm` are off until the program sets them, so a program that turns `scroll_detection` on sets them too, for a terminal that has the sequences.
+- On Linux a picture's shared memory is had whole before any of it is written: one that `/dev/shm` has no room for goes in the escape code, from `Layers.transmit` and `Layers.prepare` alike, and leaves no object behind.
+- `Window.print` and `printSegment` under `.word` break where a word ends at the window's edge: the spaces after it are the break, as in `visor.wrap`, and take no cell of the next row, no row of their own, and are not an overflow.
+- `Term` passes over a device control string (a sixel, `ESC P ... ST`), and the two other strings it does not act on (`ESC X`, `ESC ^`), whole, where it is fed: a frame with a sixel picture reads back equal to the screen it drew.
+- `TextInput.at` answers with a place in the row it is asked for: past the end of a row that ends on a soft break it is the row's last cluster, where it was the next row's start. `TextInput.Buffer.moveRows` moves up past a wrapped row shorter than the column it keeps to, and down onto it; a click right of such a row lands on it.
+- `Graphemes` reads its string as it is walked, where `init` read all of it, so laying out one long line of ASCII costs its length: `TextInput` (its rows, `place`, `at`, `moveRows` and `draw`) and `Paragraph.Rows` read the rest of the text again for every row, or every 32 rows, they broke.
+- `Paragraph.scroll_columns` comes off every row, the ones a newline inside a `Line` begins included, where it came off the line's first row alone and could take whole rows with it; `rowCount` is the same however far the paragraph is scrolled sideways.
+- `Canvas.draw` draws cells on a sixel terminal when its `Picture` has no `sixel_palette`, as it does on an iTerm2 one, where it failed with `InvalidImage`.
+- `Chart` draws both axes' titles, with labels or without: the x axis's at the end of its line, the y axis's on a row of its own above the plot. The x title was never drawn, and the y title was drawn over the top label, or not at all without labels.
+- `Markdown.Document.init` bounds the empty cells it fills short table rows with, as cmark-gfm does: a document whose cells pass its length in bytes by more than 524,288 fails with `ExpansionTooLarge`, so the cells a document holds are bounded by its size.
+- `TextInput.Buffer.reset` and `replaceAll` change nothing when their allocation fails: the text, the cursor, the selection and the history stay as they were. Undoing a `replaceAll` puts back the selection it replaced, as undoing any other edit does.
+- A border glyph the screen's width method gives three columns or more is skipped like any other a cell cannot hold, where it stopped the program.
 
 ## [0.6.1] - 2026-12-20
 
