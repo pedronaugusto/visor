@@ -712,9 +712,10 @@ a colour, a size, a mode, a graphics acknowledgement — which `Palette`,
 `Winsize`, `Caps.Probe` and `Layers.ack` take as they come, so nothing is
 parsed twice, nothing is dropped on the way and there is no second event
 type. The lone `ESC` is settled on `Input.Options.escape`, 20 ms unless the
-program says otherwise, on Windows too; a resize wakes the wait through a pipe
-the signal handler writes to and comes back as the same `resize` event an
-in-band report is, with pixels. It starts no thread and keeps no clock: it
+program says otherwise, on Windows too; a resize wakes the wait through the
+wake the signal handler sets and comes back as the same `resize` event an
+in-band report is, with pixels. A Windows console sends no signal, so there
+the wait looks at the window's size four times a second. It starts no thread and keeps no clock: it
 blocks on the caller's `std.Io`, and cancelling the task it runs in is what
 stops it. `next(io, timeout)` is null
 when the timeout passes in silence, which is how a probe's quiet period is
@@ -986,8 +987,10 @@ the examples without running them, and the release tier does that for `x86_64-li
 programs that run a child on a pseudo-terminal alike. It is compiled on all
 three platforms in CI, and on Linux and macOS the suite runs it against a
 pseudo-terminal conduit opens: the size with its pixels, entering and leaving,
-the panic path's way back, and a resize waking `Input`. The Windows half is
-compiled and not run.
+the panic path's way back, and a resize waking `Input`. On Windows the suite
+runs what needs only the console it was started in: raw mode and the way
+back, and a changed window waking `Input`. Drawing to a console and reading
+keys from one are compiled there and not run.
 
 ## Built with
 

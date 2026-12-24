@@ -118,6 +118,8 @@ pub const Tty = struct {
     controlling: ?terminal.Controlling = null,
     /// Private: this terminal's listener for the resize signal, while it watches for one.
     resize: ?reactor.Signals = null,
+    /// Private: on Windows, the size last taken note of while it watches for another.
+    seen: ?terminal.Size = null,
 
     /// Anything opening the terminal can fail with.
     pub const OpenError = terminal.OpenControllingError;
@@ -291,10 +293,17 @@ pub const Tty = struct {
     /// among them. A burst of signals is one wake and one event.
     ///
     /// A terminal that answers for mode 2048 makes this unnecessary: the
-    /// resize arrives on the input stream, in step with everything else. On
-    /// Windows there is no signal and this does nothing.
+    /// resize arrives on the input stream, in step with everything else.
+    ///
+    /// On Windows there is no signal: the size is compared with the one last
+    /// seen, by `resized` when it is asked and by `Input.next` four times a
+    /// second while it waits. A console that will not tell its size is not
+    /// watched.
     pub fn watchResize(t: *Tty, io: Io) WatchResizeError!void {
-        if (is_windows) return;
+        if (is_windows) {
+            if (t.seen == null) t.seen = terminal.winSize(io, t.outputFile().handle) catch null;
+            return;
+        }
         if (t.resize != null) return;
         t.resize = reactor.Signals.start(io, &.{.window_change}) catch |err| switch (err) {
             error.TooManyListeners => return error.SystemResources,
@@ -307,7 +316,10 @@ pub const Tty = struct {
     /// signal, reactor puts back the handler it found. Safe to call when
     /// nothing is being watched.
     pub fn unwatchResize(t: *Tty, io: Io) void {
-        if (is_windows) return;
+        if (is_windows) {
+            t.seen = null;
+            return;
+        }
         if (t.resize) |*listener| listener.stop(io);
         t.resize = null;
     }
@@ -327,7 +339,12 @@ pub const Tty = struct {
     }
 
     fn takeResize(t: *Tty, io: Io) bool {
-        if (is_windows) return false;
+        if (is_windows) {
+            const seen = t.seen orelse return false;
+            const now = terminal.winSize(io, t.outputFile().handle) catch return false;
+            t.seen = now;
+            return !std.meta.eql(seen, now);
+        }
         const listener = &(t.resize orelse return false);
         var any = false;
         // The listener's error ends the drain: what was taken so far is the answer.
@@ -342,7 +359,8 @@ pub const Tty = struct {
     }
 
     /// The wake a delivery of the resize signal sets, to wait on beside the
-    /// terminal while it watches.
+    /// terminal while it watches. Always null on Windows, which has no such
+    /// signal: ask `resized`.
     pub fn resizeWake(t: *const Tty) ?*reactor.Wake {
         if (is_windows) return null;
         const listener = t.resize orelse return null;

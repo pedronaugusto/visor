@@ -225,15 +225,26 @@ pub const Input = struct {
     /// input mode passes over the ones that are not keys (focus, menu,
     /// buffer size), so those are taken off the queue and the wait begun
     /// again rather than left to a read that would block on them.
+    ///
+    /// Nor does the console say when its window changes, in the mode raw
+    /// input leaves it, so while the terminal watches for that the wait is
+    /// cut in pieces and the size looked at between them.
     fn waitWindows(in: *Input, io: Io, until: Io.Timeout) Error!Woke {
         const file = in.tty.inputFile();
+        const watches = in.tty.seen != null;
         while (true) {
+            if (in.tty.resized(io)) {
+                in.resize_due = true;
+                return .resized;
+            }
             const lim = in.limit(io, until);
-            if (lim.timeout == .none) return in.readBlocking(io, file);
-            const woke = try console.waitInput(io, file.handle, lim.timeout);
+            if (lim.timeout == .none and !watches) return in.readBlocking(io, file);
+            const cut = watches and outlasts(lim.timeout, io, size_period);
+            const timeout: Io.Timeout = if (cut) .{ .duration = .{ .raw = size_period, .clock = .awake } } else lim.timeout;
+            const woke = try console.waitInput(io, file.handle, timeout);
             switch (woke) {
                 .ready => {},
-                .timed_out => return if (lim.expires) .expired else .quiet,
+                .timed_out => if (cut) continue else return if (lim.expires) .expired else .quiet,
             }
             var records: [16]console.InputRecord = undefined;
             const n = try console.peekInput(io, file.handle, &records);
@@ -298,11 +309,32 @@ test "a wait that fails reads only when it cannot be had" {
     try expect.failure(error.Unexpected, readsAfter(error.Unexpected));
 }
 
-/// Whether a console's queued input holds a key going down, which is what a
-/// read in terminal input mode returns bytes for.
+/// How long a console's window may have changed before a wait notices.
+const size_period: Io.Duration = .fromMilliseconds(250);
+
+/// Whether `timeout` ends after `span` from now, or never.
+fn outlasts(timeout: Io.Timeout, io: Io, span: Io.Duration) bool {
+    const left = timeout.toDurationFromNow(io) orelse return true;
+    return left.raw.toNanoseconds() > span.toNanoseconds();
+}
+
+/// Whether a console's queued input holds a key going down that a read in
+/// terminal input mode returns bytes for. A modifier or a lock pressed alone
+/// has none, and the read would wait on past it.
 fn keyWaiting(records: []const console.InputRecord) bool {
-    for (records) |r| if (r.keyDown()) return true;
+    for (records) |r| {
+        if (r.keyDown() and !(r.event.key.character == 0 and isModifier(r.event.key.virtual_key))) return true;
+    }
     return false;
+}
+
+/// Whether a virtual key is one that only changes others: shift, control,
+/// alt and Windows, on either side, and the three locks.
+fn isModifier(virtual_key: u16) bool {
+    return switch (virtual_key) {
+        0x10...0x12, 0x14, 0x5b, 0x5c, 0x90, 0x91, 0xa0...0xa5 => true,
+        else => false,
+    };
 }
 
 /// The console's input records and waits are conduit's.
@@ -862,8 +894,67 @@ test "a console queue with a key going down is one a read returns for, and one w
     down.event.key.down = 1;
     try testing.expect(keyWaiting(&.{ focus, down }));
     try testing.expect(!keyWaiting(&.{}));
+    // Shift alone, then with the letter it was held for.
+    var shift = down;
+    shift.event.key.virtual_key = 0x10;
+    shift.event.key.character = 0;
+    try testing.expect(!keyWaiting(&.{shift}));
+    try testing.expect(keyWaiting(&.{ shift, down }));
+    // An arrow has no character either, and has bytes.
+    var arrow = shift;
+    arrow.event.key.virtual_key = 0x26;
+    try testing.expect(keyWaiting(&.{arrow}));
     _ = &focus;
     _ = &up;
+}
+
+test "a wait is cut only where it would outlast the look at the size" {
+    const io = testing.io;
+    const awake = struct {
+        fn in(ms: i64) Io.Timeout {
+            return .{ .duration = .{ .raw = .fromMilliseconds(ms), .clock = .awake } };
+        }
+    };
+    try testing.expect(outlasts(.none, io, size_period));
+    try testing.expect(outlasts(awake.in(60_000), io, size_period));
+    try testing.expect(outlasts(awake.in(60_000).toDeadline(io), io, size_period));
+    try testing.expect(!outlasts(awake.in(250), io, size_period));
+    try testing.expect(!outlasts(awake.in(-1), io, size_period));
+}
+
+test "a console whose window changed is a resize event, with nothing typed" {
+    if (!is_windows) return error.SkipZigTest;
+    const io = testing.io;
+    var t = Tty.open(io) catch |err| switch (err) {
+        // A process with no console has no window.
+        error.NotATerminal => return error.SkipZigTest,
+        else => return err,
+    };
+    defer t.close(io);
+    try testing.expect(!t.resized(io));
+    try t.watchResize(io);
+    // A console with no window tells no size.
+    const size = t.seen orelse return error.SkipZigTest;
+    try testing.expect(!t.resized(io));
+
+    // The window was another size when it was last looked at.
+    t.seen.?.cols = size.cols +% 1;
+    try testing.expect(t.resized(io));
+    try testing.expect(!t.resized(io));
+
+    var parser: [morse.KeyParser.min_buffer]u8 = undefined;
+    var read: [16]u8 = undefined;
+    var in = try inputOver(&t, &parser, &read, 25);
+    t.seen.?.rows = size.rows +% 1;
+    const event = (try in.next(io, .{ .duration = .{ .raw = .fromSeconds(5), .clock = .awake } })).?;
+    try expect.equal(@as(u32, size.cols), event.resize.cols);
+    try expect.equal(@as(u32, size.rows), event.resize.rows);
+    // And in silence the whole timeout is waited out, piece by piece.
+    const started: Io.Timestamp = .now(io, .awake);
+    try expect.equal(null, try in.next(io, .{ .duration = .{ .raw = .fromMilliseconds(600), .clock = .awake } }));
+    try testing.expect(started.durationTo(.now(io, .awake)).toMilliseconds() >= 550);
+    t.unwatchResize(io);
+    try testing.expect(!t.resized(io));
 }
 
 test "the pump is compiled for every target, the Windows wait included" {
