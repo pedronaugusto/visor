@@ -5,8 +5,8 @@
 visor is a cell grid and a diff renderer for programs that draw their own
 screen. You draw into a grid; it writes the shortest run of bytes that moves
 the terminal from the frame it is showing to the one it should be showing.
-`visor.widgets` holds a layout solver and twenty widgets drawn on that grid,
-and the base never imports it.
+`visor.widgets` holds a layout and the widgets drawn on that grid, and the base
+never imports it.
 
 ## Install
 
@@ -26,7 +26,7 @@ if (@import("visor").pictures(visor_dep)) |module| exe.root_module.addImport("vi
 ```
 
 `visor` is the grid and the renderer, and
-`visor.widgets` inside it is the layout solver and the widgets. Those widgets
+`visor.widgets` inside it is the layout and the widgets. Those widgets
 bring no dependency and link nothing the base does not, and Zig compiles only
 what a program names, so a program that draws no widget builds none.
 `visor.markdown` is the Markdown widget, a module of its own because it brings
@@ -581,7 +581,7 @@ written.
 `Layers.init(allocator)` captures the allocator for its images, placements and
 compression storage. `transmit`, `declare`, `retire` and `deinit`, and the
 `Replacement` operations using those layers, take no allocator. Metadata
-accessors return borrowed, read-only slices; fields prefixed `_` are internal.
+accessors return borrowed, read-only slices.
 
 `Layers.configureSharedMemory(true)` allows pictures through shared memory;
 `false` disables it. Allowing it again while allowed keeps the terminal's
@@ -649,8 +649,8 @@ Window keeps its screen and clipped rectangle together behind `screen()` and
 apply ink through `inked`. Recreate windows after their screen is resized.
 
 Damage owns its row storage behind marking and clearing methods; `rowCount()`
-returns its extent. Its allocation API is unmanaged: pass the init allocator
-to `resize` and `deinit`.
+returns its extent. It keeps the allocator `init` was given, which `resize` and
+`deinit` use.
 
 Text and visual-row iterators keep their source, cursor and refill state
 internal. Construct them through `init` or `TextInput.rows`, and advance
