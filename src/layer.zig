@@ -389,11 +389,13 @@ pub const Replacement = struct {
     }
 
     /// Sends the picture `prepare` gave out, as `send` sends one. A failure
-    /// leaves nothing prepared and `takeDirty` asking for the picture again.
-    /// Asserts a picture is prepared.
+    /// leaves nothing prepared and `takeDirty` asking for the picture again,
+    /// but for `Busy`: with one sent since and still in flight, this one
+    /// stays prepared until that is settled. Asserts a picture is prepared.
     pub fn sendPrepared(p: *Replacement, layers: *Layers, w: *Writer) Error!Sent {
         // unreachable: a picture is prepared, as asserted above
         const id = (layers.prepared orelse unreachable).id;
+        if (!p.canSend()) return error.Busy;
         // Reserve cleanup before any command can reach the terminal.
         layers.retired.ensureUnusedCapacity(layers.gpa, 1) catch |err| {
             layers.discardPrepared();

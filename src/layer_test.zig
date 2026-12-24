@@ -868,6 +868,29 @@ test "a replacement written where it is sent from: one in flight, a failed write
     try expect.equal(@as(?ImageId, .fromRaw(6)), p.current());
 }
 
+test "a prepared replacement waits for the one sent after it was prepared" {
+    var f: Fixture = try .init(testing.allocator, 20, 6);
+    defer f.deinit();
+    var ids = try ImageIds.init(.fromRaw(6), .fromRaw(9), try morse.graphics.QueryImageId.fromRaw(8));
+    var p: Replacement = .{};
+    var sink: Writer.Discarding = .init(&.{});
+    const at: Layer = .{ .image = .fromRaw(0), .rect = .{ .col = 2, .row = 1, .cols = 8, .rows = 4 } };
+    @memset(try p.prepare(&f.layers, &ids, 16, .{ .width = .fromRaw(2), .height = .fromRaw(2) }), 0);
+    const pixels: [16]u8 = @splat(1);
+    const sent = try p.send(&f.layers, &sink.writer, &ids, &pixels, .{ .width = .fromRaw(2), .height = .fromRaw(2) });
+    try expect.failure(error.Busy, p.sendPrepared(&f.layers, &sink.writer));
+    try expect.equal(@as(?ImageId, sent.id), p.pending());
+    try testing.expect(f.layers.prepared != null);
+    try testing.expect(!p.takeDirty());
+
+    // Settled, the one prepared can go.
+    _ = try p.declare(&f.layers, at, ms(0), .fromMilliseconds(250));
+    const last = try p.sendPrepared(&f.layers, &sink.writer);
+    try testing.expect(!last.id.eql(sent.id));
+    try expect.equal(@as(?ImageId, last.id), p.pending());
+    try expect.equal(@as(?ImageId, sent.id), p.current());
+}
+
 test "a replacement lands over the old picture, placed before dropped before freed" {
     var f: Fixture = try .init(testing.allocator, 20, 6);
     defer f.deinit();
