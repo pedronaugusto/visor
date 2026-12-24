@@ -170,18 +170,31 @@ test "a word that ends at the window's edge breaks at the space after it, which 
 }
 
 test "print by word fills the rows wrap measures, at every width that holds the words" {
-    const text = "hello world! foo bar  baz qux";
-    var rows: [text.len]textmod.Row = undefined;
+    // The text, and the columns of its longest word.
+    const Case = struct { []const u8, usize };
+    const cases = [_]Case{
+        .{ "hello world! foo bar  baz qux", 6 },
+        // Indentation is a line's own, and stays.
+        .{ "  indented words", 8 },
+        .{ "a\n  b\n    cd", 2 },
+        // Spaces that end a line begin no row.
+        .{ "hello \nworld  ", 5 },
+        .{ "abc  \n\n de ", 3 },
+    };
+    var rows: [32]textmod.Row = undefined;
     var buf: [64]u8 = undefined;
-    for (6..text.len + 2) |cols| {
-        var s = try made(@intCast(cols), 8);
-        defer s.deinit();
-        const at = try s.window().printSegment(.{ .text = text }, .{ .wrap = .word });
-        const n = textmod.wrap(text, @intCast(cols), .word, .unicode, &rows);
-        try expect.equal(n, @as(usize, at.row) + 1);
-        for (rows[0..n], 0..) |row, i| {
-            const want = std.mem.trimEnd(u8, text[row.start..row.end], " ");
-            try testing.expectEqualStrings(want, std.mem.trimEnd(u8, rowText(&s, @intCast(i), &buf), " "));
+    for (cases) |case| {
+        const text, const longest = case;
+        for (longest..text.len + 2) |cols| {
+            var s = try made(@intCast(cols), 8);
+            defer s.deinit();
+            const at = try s.window().printSegment(.{ .text = text }, .{ .wrap = .word });
+            const n = textmod.wrap(text, @intCast(cols), .word, .unicode, &rows);
+            try expect.equal(n, @as(usize, at.row) + 1);
+            for (rows[0..n], 0..) |row, i| {
+                const want = std.mem.trimEnd(u8, text[row.start..row.end], " ");
+                try testing.expectEqualStrings(want, std.mem.trimEnd(u8, rowText(&s, @intCast(i), &buf), " "));
+            }
         }
     }
 }

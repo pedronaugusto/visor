@@ -504,9 +504,10 @@ pub fn WindowApi(comptime screen_module: type) type {
             /// longer than six bytes, by the same rule as `Screen.write`. A newline
             /// always ends a row; a word break swallows the spaces it broke at, and
             /// looks ahead within one segment, so a word split across two segments
-            /// breaks at the join. Under `.none` the rest of a line that does not
-            /// fit is dropped, in the segments after it too, up to the newline
-            /// that begins the next row.
+            /// breaks at the join. Spaces that begin a line are printed: they are
+            /// its indentation. Under `.none` the rest of a line that does not fit
+            /// is dropped, in the segments after it too, up to the newline that
+            /// begins the next row.
             pub fn print(w: Window, segments: []const Segment, options: PrintOptions) Screen.DrawError!Print {
                 var run: PrintRun = .{ .at = .{ .col = options.col, .row = options.row } };
                 if (w.own_rect.isEmpty()) {
@@ -651,10 +652,10 @@ pub fn WindowApi(comptime screen_module: type) type {
                         continue;
                     }
                     // A space where the row is full is the break itself, as in
-                    // `wrap`: it takes no cell, and neither do the spaces
-                    // that begin a row. The row ends when something else does
-                    // not fit in it.
-                    if (options.wrap == .word and g.len == 1 and g[0] == ' ' and (at.col == 0 or at.col >= w.own_rect.cols)) continue;
+                    // `wrap`: it takes no cell. The row ends when something
+                    // else does not fit in it, so no row a break began starts
+                    // with the spaces broken at.
+                    if (options.wrap == .word and g.len == 1 and g[0] == ' ' and at.col >= w.own_rect.cols) continue;
                     if (options.wrap == .word and atWordStart(segment.text, start)) {
                         const word = wordWidth(w, segment.text, start);
                         if (@as(u32, at.col) + word > w.own_rect.cols and word <= w.own_rect.cols) {
