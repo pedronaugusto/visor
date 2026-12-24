@@ -111,11 +111,11 @@ fn mouseOff(w: *Writer, m: morse.Mouse) Writer.Error!void {
     try morse.setMode(w, m.encoding.number(), false);
 }
 
-/// The modes a command may have turned on, which the way out turns off, kept
-/// apart from the configuration requested and only by `Renderer`: its fields
-/// are internal. An off command clears its obligation only after the writer
-/// accepts it. Keyboard pops must never be repeated after success; DEC mode
-/// resets are idempotent.
+/// The modes a command may have turned on and the shapes it may have set,
+/// which the way out turns off and resets, kept apart from the configuration
+/// requested and only by `Renderer`: its fields are internal. An off command
+/// clears its obligation only after the writer accepts it. Keyboard pops
+/// must never be repeated after success; DEC mode resets are idempotent.
 pub const ModeCleanup = struct {
     keyboard: bool = false,
     motion: std.enums.EnumSet(morse.Mouse.Motion) = .{},
@@ -126,6 +126,7 @@ pub const ModeCleanup = struct {
     in_band_resize: bool = false,
     unicode_core: bool = false,
     sixel_cursor_right: bool = false,
+    cursor_shape: bool = false,
 
     fn init(caps: Caps, modes: Modes) ModeCleanup {
         var held: ModeCleanup = .{
@@ -513,6 +514,14 @@ pub const Renderer = struct {
         return r.drawFrame(w, lines, s, layers);
     }
 
+    /// A frame failed, and how much of it the terminal took is not known:
+    /// neither what it shows nor how its cursor looks is.
+    fn undrawn(r: *Renderer) void {
+        r.repaint();
+        r.shown = null;
+        r.shape = null;
+    }
+
     fn drawFrame(r: *Renderer, w: *Writer, above: ?*Screen, s: *Screen, layers: ?*Layers) Error!Stats {
         const caps = r.caps;
         if (!std.meta.eql(r.dimensions(), s.dimensions())) return error.SizeMismatch;
@@ -522,7 +531,7 @@ pub const Renderer = struct {
         // received, so the next attempt must establish the whole frame from
         // an absolute position again. Damage and layers are committed only
         // after the caller accepted every byte below.
-        errdefer r.repaint();
+        errdefer r.undrawn();
         var stats: Stats = .{};
 
         // Damage cannot distinguish a reused pool identity from the old
@@ -801,8 +810,9 @@ pub const Renderer = struct {
         }
         try morse.resetStyle(w);
         r.style = .{};
-        if (r.shape) |_| {
+        if (r.cleanup.cursor_shape) {
             try morse.cursorShape(w, .default);
+            r.cleanup.cursor_shape = false;
             r.shape = null;
         }
         try morse.cursorVisible.set(w, true);
@@ -2010,6 +2020,7 @@ pub const Renderer = struct {
             return;
         }
         if (r.shape != s.cursor.shape) {
+            r.cleanup.cursor_shape = true;
             try morse.cursorShape(out, s.cursor.shape);
             r.shape = s.cursor.shape;
         }
@@ -2931,7 +2942,43 @@ test "a failed frame is written in full when retried" {
 
     // Every row, the blank one erased: what part of the failed frame got
     // through is not known.
-    try f.expectBytes("\x1b]8;;\x1b\\\x1b[0m\x1b[1;1H\x1b[0K\x1b[2d    x\x1b[0K");
+    try f.expectBytes("\x1b[?25l\x1b]8;;\x1b\\\x1b[0m\x1b[1;1H\x1b[0K\x1b[2d    x\x1b[0K");
+    try f.expectBytes("");
+}
+
+test "a cursor hidden or shaped by a failed frame is hidden and shaped by the next" {
+    var f: Fixture = try .init(testing.allocator, 10, 2);
+    defer f.deinit();
+    try f.renderer.enter(&f.out.writer, .alt, .{});
+    f.screen.cursor = .{ .visible = true, .shape = .block };
+    _ = try f.draw();
+
+    var short: [1]u8 = undefined;
+    var failing: Writer = .fixed(&short);
+    f.screen.cursor.visible = false;
+    try f.screen.write(4, 1, "x", .{}, .none);
+    try expect.failure(error.WriteFailed, f.renderer.draw(&failing, &f.screen, null));
+    _ = try f.draw();
+    try testing.expect(std.mem.find(u8, f.written(), "\x1b[?25l") != null);
+
+    f.screen.cursor = .{ .visible = true, .shape = .bar };
+    failing = .fixed(&short);
+    try expect.failure(error.WriteFailed, f.renderer.draw(&failing, &f.screen, null));
+    // Left now, the shape that may have arrived is put back.
+    {
+        var left: Fixture = try .init(testing.allocator, 10, 2);
+        defer left.deinit();
+        try left.renderer.enter(&left.out.writer, .alt, .{});
+        left.screen.cursor = f.screen.cursor;
+        failing = .fixed(&short);
+        try expect.failure(error.WriteFailed, left.renderer.draw(&failing, &left.screen, null));
+        left.out.clearRetainingCapacity();
+        try left.renderer.leave(&left.out.writer);
+        try testing.expect(std.mem.find(u8, left.written(), "\x1b[0 q") != null);
+    }
+    _ = try f.draw();
+    try testing.expect(std.mem.find(u8, f.written(), "\x1b[6 q") != null);
+    try testing.expect(std.mem.endsWith(u8, f.written(), "\x1b[?25h"));
     try f.expectBytes("");
 }
 
