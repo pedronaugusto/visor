@@ -1193,6 +1193,47 @@ test "inline pictures redraw after text damage, moves, removals and repaint, but
     }
 }
 
+test "inline pictures declared in another order are painted in it" {
+    inline for (.{ Caps.Pictures.sixel, Caps.Pictures.iterm }) |protocol| {
+        var f = try inlineFixture(protocol);
+        defer f.deinit();
+        if (protocol == .sixel) {
+            try f.layers.storeSixel(.fromRaw(8), .{ .width = 1, .height = 1, .pixels = .{ .indexed = &.{1} }, .palette = &inline_palette });
+        } else {
+            try f.layers.storeIterm(.fromRaw(8), "another", 0);
+        }
+        const one: Layer = .{ .image = .fromRaw(7), .rect = .{ .cols = 2, .rows = 2 } };
+        const two: Layer = .{ .image = .fromRaw(8), .rect = .{ .cols = 2, .rows = 2 } };
+        // How each picture begins on the wire.
+        const first: []const u8 = if (protocol == .sixel) "q\"1;1;2;2" else ":UE5H";
+        const second: []const u8 = if (protocol == .sixel) "q\"1;1;1;1" else ":YW5vdGhlcg==";
+
+        try f.layers.declare(one);
+        try f.layers.declare(two);
+        try expect.equal(@as(u32, 2), (try f.draw()).placements);
+        try testing.expect(std.mem.find(u8, f.written(), first).? < std.mem.find(u8, f.written(), second).?);
+
+        try f.layers.declare(two);
+        try f.layers.declare(one);
+        try expect.equal(@as(u32, 2), (try f.draw()).placements);
+        try testing.expect(std.mem.find(u8, f.written(), second).? < std.mem.find(u8, f.written(), first).?);
+
+        // An order that says the same as the one shown changes nothing,
+        // whichever is declared first.
+        try f.layers.declare(two);
+        try f.layers.declare(one);
+        try expect.equal(@as(usize, 0), (try f.draw()).bytes);
+        var under = two;
+        under.order.z = -1;
+        try f.layers.declare(one);
+        try f.layers.declare(under);
+        _ = try f.draw();
+        try f.layers.declare(under);
+        try f.layers.declare(one);
+        try expect.equal(@as(usize, 0), (try f.draw()).bytes);
+    }
+}
+
 test "a frame cleared and drawn the same sends no inline picture, and one changed cell sends it" {
     inline for (.{ Caps.Pictures.sixel, Caps.Pictures.iterm }) |protocol| {
         var f = try inlineFixture(protocol);

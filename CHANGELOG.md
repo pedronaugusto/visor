@@ -92,6 +92,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `BarChart` draws a value and a label inside their bar: a decimal that does not fit whole is left out, and a label or a `Bar.text` is cut at the bar's width, where neighbouring numbers and names ran together. A lying bar's label and text take its own row alone.
 - Pictures on an inline screen are placed on the screen's own rows. They were placed at absolute rows of the terminal, over what the shell had written before, in every picture protocol; `Layers.clear` blanked cells there too. After `Layers.clear` the next frame's text lands in its place and its style.
 - A picture keeps its place above the others after `Layers.deleteImage` takes one from under it. A new picture declared above it could be drawn below it.
+- Sixel and iTerm2 pictures declared in another order are drawn again in it. A frame that only swapped two overlapping pictures wrote nothing.
 
 ## [0.6.1] - 2026-12-20
 

@@ -608,13 +608,13 @@ pub const Layers = struct {
         l.inline_dirty = true;
     }
 
-    /// Whether an inline picture changed since the last accepted frame.
+    /// Whether an inline picture changed since the last accepted frame, or
+    /// the order they are painted in did.
     /// The diff renderer erases the old footprint before drawing again.
     pub fn inlineChanged(l: *const Layers) bool {
         if (l.inline_dirty or l.replace_all or l.shown.items.len != l.declared.items.len) return true;
-        for (l.declared.items) |now| {
-            const i = findSameIndex(l.shown.items, now) orelse return true;
-            if (!now.eql(l.shown.items[i])) return true;
+        for (l.declared.items, 0..) |now, i| {
+            if (!now.eql(l.shown.items[paintedAt(l.declared.items, i)])) return true;
         }
         return false;
     }
@@ -1130,8 +1130,8 @@ pub const Layers = struct {
             }
         }
         if (caps.pictures() == .cells) return removed;
-        if (caps.pictures() != .kitty) return removed + try l.emitInline(w, caps);
         std.mem.sort(Layer, l.declared.items, {}, lessThan);
+        if (caps.pictures() != .kitty) return removed + try l.emitInline(w, caps);
         var written: usize = 0;
 
         // Here: a placement command, which replaces whatever was at the same
@@ -1222,7 +1222,6 @@ pub const Layers = struct {
 
     fn emitInline(l: *Layers, w: *Writer, caps: Caps) Writer.Error!usize {
         if (!l.inlineChanged()) return 0;
-        std.mem.sort(Layer, l.declared.items, {}, lessThan);
         var written: usize = 0;
         for (l.declared.items) |layer| {
             const rec = l.image(layer.image) orelse continue;
@@ -1383,6 +1382,16 @@ fn zOf(layer: Layer, position: usize) i32 {
 fn lessThan(_: void, a: Layer, b: Layer) bool {
     if (a.under != b.under) return a.under and !b.under;
     return Layer.Order.before(a.order, b.order);
+}
+
+/// Where the layer at `i` stands once `list` is sorted into painting order,
+/// which keeps layers of one order as they are.
+fn paintedAt(list: []const Layer, i: usize) usize {
+    var before: usize = 0;
+    for (list, 0..) |other, j| {
+        if (lessThan({}, other, list[i]) or (j < i and !lessThan({}, list[i], other))) before += 1;
+    }
+    return before;
 }
 
 fn findSameIndex(list: []const Layer, layer: Layer) ?usize {
