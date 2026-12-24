@@ -277,10 +277,11 @@ pub const List = struct {
                 continue;
             }
             const kept = visor.fit(r.text, room, l.ellipsis, measure);
-            _ = try win.print(&.{
+            // In the run's own columns, which an ellipsis may be wider than.
+            _ = try win.child(.{ .col = start, .cols = room }).print(&.{
                 .{ .text = kept, .style = style, .link = r.link },
                 .{ .text = l.ellipsis, .style = style, .link = r.link },
-            }, .{ .col = start, .wrap = .none });
+            }, .{ .wrap = .none });
             at = stop;
         }
     }
@@ -614,6 +615,21 @@ test "an aside sits at the right edge, and the text is cut to the room it leaves
             \\
         );
     }
+}
+
+test "an ellipsis wider than a run's room stays in it" {
+    var h: Harness = try .init(testing.allocator, 8, 2);
+    defer h.deinit();
+    var state: List.State = .{};
+    try (List{ .items = &.{
+        .{ .text = "", .segments = &.{.{ .text = "abcdef", .cols = 1 }} },
+        .{ .text = "abcdef", .aside = &.{.{ .text = "12345" }} },
+    }, .ellipsis = "...", .text_min = 0 }).draw(h.window(), &state);
+    try h.expectFrame(
+        \\.
+        \\.. 12345
+        \\
+    );
 }
 
 test "an aside takes the columns its runs are held to, against the right edge" {
