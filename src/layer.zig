@@ -70,6 +70,12 @@ pub const Image = struct {
     /// Private: whether the terminal has it, which `state` reads; moved only
     /// along `Status`'s edges.
     status: Status.Runtime(void) = sending(false),
+    /// Private: whether the terminal was asked to answer for it and has not.
+    asked: bool = false,
+    /// Private: how many answers for pictures sent under this id before it
+    /// are still to come. The terminal answers in the order it was asked,
+    /// and by the id alone, so they are told apart by counting.
+    owed: u32 = 0,
     /// When it was sent, on the caller's clock.
     sent: std.Io.Timestamp = .zero,
     /// The name it was sent through, until the terminal answers. This is
@@ -121,6 +127,18 @@ pub const Image = struct {
         // A refused picture stays refused.
         if (image.status.isTerminal()) return;
         _ = image.status.step(.has) catch aegis.assert.never("loading and ready both take `has`");
+    }
+
+    /// Sending it failed: it is refused, and no answer for it is counted on.
+    fn undelivered(image: *Image) void {
+        image.asked = false;
+        image.refuse();
+    }
+
+    /// No answer under this id is waited for any more.
+    fn unanswered(image: *Image) void {
+        image.asked = false;
+        image.owed = 0;
     }
 
     /// The terminal refused it, or sending it failed.
@@ -216,6 +234,8 @@ pub const SharedObject = struct {
     name: shm.Name,
     generation: shm.Namespace,
     held: shm.Held,
+    /// How many answers for the same id come before this object's own.
+    owed: u32 = 0,
 
     /// An object and its memory, mapped for the picture to be written in.
     pub const Created = struct { object: SharedObject, mapping: shm.Mapping };
@@ -737,7 +757,7 @@ pub const Layers = struct {
         pixels: []const u8,
         how: Transmit,
     ) TransmitError!usize {
-        if (shm.supported) if (l.shared_memory) |*sm| if (sm.state != .no and how.format != .png) {
+        if (shm.supported) if (l.shared_memory) |*sm| if (sm.state != .no and how.format != .png and !l.onTrial(id)) {
             if (try l.transmitShared(w, sm, id, pixels, how)) |n| return n;
         };
         return l.transmitEscape(w, id, pixels, how);
@@ -761,7 +781,7 @@ pub const Layers = struct {
     /// until it is sent.
     pub fn prepare(l: *Layers, id: ImageId, len: usize, how: Transmit) PrepareError![]u8 {
         if (l.prepared != null) return error.Busy;
-        if (shm.supported) if (l.shared_memory) |*sm| if (sm.state != .no and how.format != .png) {
+        if (shm.supported) if (l.shared_memory) |*sm| if (sm.state != .no and how.format != .png and !l.onTrial(id)) {
             _ = try sharedSize(len);
             try l.reserveShared(id);
             if (SharedObject.create(sm.*, id, len)) |created| {
@@ -785,7 +805,7 @@ pub const Layers = struct {
         const p = l.prepared orelse unreachable;
         l.prepared = null;
         const created = p.shared orelse return l.transmitEscape(w, p.id, l.staged.items[0..p.len], p.how);
-        if (l.policyFor(created.object)) |sm| if (sm.state != .no) {
+        if (l.policyFor(created.object)) |sm| if (sm.state != .no and !l.onTrial(p.id)) {
             created.mapping.unmap();
             const size = sharedSize(p.len) catch aegis.assert.never("`prepare` checked the size before making the object");
             return l.sendShared(w, sm, created.object, size, p.how);
@@ -828,10 +848,11 @@ pub const Layers = struct {
             .width = how.width,
             .height = how.height,
             .status = Image.sending(how.answer),
+            .asked = how.answer,
             .sent = how.now,
         });
 
-        errdefer l.find(id).?.refuse();
+        errdefer l.find(id).?.undelivered();
         try morse.graphics.transmit(w, .{
             .image = .{ .id = id },
             .format = how.format,
@@ -853,8 +874,12 @@ pub const Layers = struct {
 
     fn recordReserved(l: *Layers, rec: Image) void {
         if (l.find(rec.id)) |held| {
-            l.release(held);
+            const owed = held.owed + @intFromBool(held.asked);
+            // An object the terminal is still being tried with stays until
+            // its answer, which then says whether the terminal could read it.
+            if (l.onTrial(rec.id)) l.releaseInline(rec.id) else l.release(held);
             held.* = rec;
+            held.owed = owed;
         } else l.own_images.appendAssumeCapacity(rec);
         l.forgetShown(rec.id);
     }
@@ -900,11 +925,14 @@ pub const Layers = struct {
             .width = how.width,
             .height = how.height,
             .status = Image.sending(how.answer or trying),
+            .asked = how.answer or trying,
             .sent = how.now,
             .shm = object.name,
         });
-        l.shared_objects.appendAssumeCapacity(object);
-        errdefer l.find(id).?.refuse();
+        var recorded = object;
+        recorded.owed = l.find(id).?.owed;
+        l.shared_objects.appendAssumeCapacity(recorded);
+        errdefer l.find(id).?.undelivered();
         try morse.graphics.transmit(w, .{
             .image = .{ .id = id },
             .format = how.format,
@@ -929,14 +957,32 @@ pub const Layers = struct {
         return null;
     }
 
+    /// Whether the terminal has yet to answer for an object under `id`, the
+    /// answer that settles the medium. Another picture under that id goes in
+    /// the escape code until it comes.
+    fn onTrial(l: *Layers, id: ImageId) bool {
+        const held = l.find(id) orelse return false;
+        if (!held.asked and held.owed == 0) return false;
+        const policy = l.policyFor(l.sharedObject(id) orelse return false) orelse return false;
+        return policy.state == .trying;
+    }
+
     fn release(l: *Layers, held: *Image) void {
-        held.shm = null;
+        l.releaseInline(held.id);
+        l.releaseShared(held);
+    }
+
+    fn releaseInline(l: *Layers, id: ImageId) void {
         for (l.own_inline.items, 0..) |inline_image, i| {
-            if (inline_image.id != held.id) continue;
+            if (inline_image.id != id) continue;
             l.own_inline.swapRemove(i).deinit(l.gpa);
             l.inline_dirty = true;
-            break;
+            return;
         }
+    }
+
+    fn releaseShared(l: *Layers, held: *Image) void {
+        held.shm = null;
         for (l.shared_objects.items, 0..) |object, i| {
             if (object.id != held.id) continue;
             const owned = l.shared_objects.swapRemove(i);
@@ -970,8 +1016,9 @@ pub const Layers = struct {
             .loading => {
                 // Silence permits only bytes sent through the escape code
                 // to be taken on trust. Shared memory needs its own proof.
-                const shared = l.sharedObject(id);
-                if (shared == null and l.answers == false) {
+                const shared = held.shm != null;
+                if (!shared and l.answers == false) {
+                    held.unanswered();
                     held.has();
                     return true;
                 }
@@ -979,9 +1026,12 @@ pub const Layers = struct {
                 // A picture in shared memory is not taken on trust: a
                 // terminal that never said it read one is one that is
                 // not given another, and this one is sent again.
-                if (shared) |object| {
-                    l.release(held);
+                held.unanswered();
+                if (l.sharedObject(id)) |object| {
+                    l.releaseShared(held);
                     if (l.policyFor(object)) |sm| sm.state = .no;
+                }
+                if (shared) {
                     held.refuse();
                     return false;
                 }
@@ -995,20 +1045,34 @@ pub const Layers = struct {
 
     /// The terminal answered about an image: ready or refused. An answer
     /// about an id this program never sent — the answer to a probe, say —
-    /// changes nothing. A failed image stays refused until transmitted again.
+    /// changes nothing, and one for a picture since replaced under its id
+    /// says nothing about the picture there now. A failed image stays
+    /// refused until transmitted again.
     pub fn ack(l: *Layers, response: morse.graphics.Response) void {
         const id = response.id orelse return;
         const held = l.find(id) orelse return;
         l.answers = true;
-        if (response.ok()) held.has() else held.refuse();
-        if (l.sharedObject(id)) |object| {
-            l.release(held);
-            if (l.policyFor(object)) |sm| {
+        if (held.owed != 0) {
+            held.owed -= 1;
+        } else {
+            held.asked = false;
+            if (response.ok()) held.has() else held.refuse();
+        }
+        for (l.shared_objects.items) |*object| {
+            if (object.id != id) continue;
+            if (object.owed != 0) {
+                object.owed -= 1;
+                return;
+            }
+            const answered = object.*;
+            l.releaseShared(held);
+            if (l.policyFor(answered)) |sm| {
                 if (sm.state == .trying) sm.state = if (response.ok()) .yes else .no;
                 // a medium that worked and now fails (a terminal reached
                 // through ssh by a later attach, say) is off from here
                 if (!response.ok()) sm.state = .no;
             }
+            return;
         }
     }
 

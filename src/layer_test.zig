@@ -16,6 +16,8 @@ const Layer = @import("layer.zig").Layer;
 const ImageIds = @import("layer.zig").ImageIds;
 const Replacement = @import("layer.zig").Replacement;
 const Layers = @import("layer.zig").Layers;
+const SharedMemory = @import("layer.zig").SharedMemory;
+const Transmit = @import("layer.zig").Transmit;
 const layer_access = @import("layer.zig").test_access;
 const testing = std.testing;
 const expect = @import("shakedown").expect;
@@ -663,6 +665,56 @@ test "a picture through shared memory: the name goes, the terminal's word settle
     try testing.expect(l.image(.fromRaw(5)).?.shm == null);
     // the object was released: its name can be put again
     shm.release(name, try shm.put(name, &pixels));
+}
+
+test "a picture sent again before the first answer leaves the trial of shared memory open" {
+    if (!shm.supported) return error.SkipZigTest;
+    const how: Transmit = .{ .width = .fromRaw(1), .height = .fromRaw(1), .compress = false };
+    for ([_]struct { answer: []const u8, medium: @FieldType(SharedMemory, "state") }{
+        .{ .answer = "OK", .medium = .yes },
+        .{ .answer = "EBADF:no such object", .medium = .no },
+    }) |case| {
+        var out: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer out.deinit();
+        var l: Layers = .init(testing.allocator);
+        defer l.deinit();
+        l.configureSharedMemory(true);
+        _ = try l.transmit(&out.writer, .fromRaw(7), "abcd", how);
+        const name = l.image(.fromRaw(7)).?.shm.?;
+
+        // The terminal may not have read the first yet, so its object stays
+        // and the second goes in the escape code.
+        var again = how;
+        again.answer = true;
+        out.clearRetainingCapacity();
+        _ = try l.transmit(&out.writer, .fromRaw(7), "efgh", again);
+        try testing.expect(std.mem.find(u8, out.written(), "t=s") == null);
+        try expect.equal(@as(usize, 1), l.shared_objects.items.len);
+        try testing.expect(l.shared_memory.?.state == .trying);
+
+        // The first answer is about the first picture and settles the
+        // medium; the second is about the one there now.
+        l.ack(.{ .id = .fromRaw(7), .message = case.answer });
+        try testing.expect(l.shared_memory.?.state == case.medium);
+        try expect.equal(Image.State.loading, l.image(.fromRaw(7)).?.state());
+        shm.release(name, try shm.put(name, "gone"));
+        l.ack(.{ .id = .fromRaw(7), .message = "OK" });
+        try testing.expect(l.ready(.fromRaw(7), ms(0), .fromMilliseconds(1000)));
+        try testing.expect(l.shared_memory.?.state == case.medium);
+    }
+}
+
+test "an answer for a picture since replaced under its id is not taken for the new one's" {
+    var l: Layers = .init(testing.allocator);
+    defer l.deinit();
+    var sink: Writer.Discarding = .init(&.{});
+    const how: Transmit = .{ .width = .fromRaw(1), .height = .fromRaw(1), .answer = true };
+    _ = try l.transmit(&sink.writer, .fromRaw(7), "abcd", how);
+    _ = try l.transmit(&sink.writer, .fromRaw(7), "efgh", how);
+    l.ack(.{ .id = .fromRaw(7), .message = "ENODATA:cut short" });
+    try expect.equal(Image.State.loading, l.image(.fromRaw(7)).?.state());
+    l.ack(.{ .id = .fromRaw(7), .message = "OK" });
+    try expect.equal(Image.State.ready, l.image(.fromRaw(7)).?.state());
 }
 
 test "a terminal that cannot read shared memory gets the picture again in the escape code" {
