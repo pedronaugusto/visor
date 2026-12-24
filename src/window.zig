@@ -28,6 +28,13 @@ pub fn WindowApi(comptime screen_module: type) type {
     return struct {
         const Screen = screen_module.Screen;
 
+        /// A rectangle of cells.
+        pub const Rect = geom.Rect;
+        /// A place on the grid.
+        pub const Point = geom.Point;
+        /// How big something is, in cells.
+        pub const Size = geom.Size;
+
         // Cooperation inside the package; this namespace is not exported by visor.
         pub const internal = struct {
             /// The glyphs a frame is drawn with on a screen measured by
@@ -47,17 +54,7 @@ pub fn WindowApi(comptime screen_module: type) type {
                 }
                 return drawn;
             }
-        };
 
-        /// A rectangle of cells.
-        pub const Rect = geom.Rect;
-        /// A place on the grid.
-        pub const Point = geom.Point;
-        /// How big something is, in cells.
-        pub const Size = geom.Size;
-
-        // Cooperation inside the package; this namespace is not exported by visor.
-        pub const internal = struct {
             /// `Window.write` of one glyph with no link in every cell of
             /// `area`, the glyph checked once for all of them.
             pub fn writeOver(w: Window, area: Rect, glyph: []const u8, style: Style) Screen.DrawError!void {

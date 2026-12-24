@@ -222,10 +222,10 @@ test "text printed is the cells its clusters written one by one are" {
     for ([_]textmod.Method{ .wcwidth, .unicode, .explicit }) |method| {
         var printed = try made(40, 1);
         defer printed.deinit();
-        printed.method = method;
+        printed.measure = .{ .method = method };
         var written = try made(40, 1);
         defer written.deinit();
-        written.method = method;
+        written.measure = .{ .method = method };
 
         const at = try printed.window().printSegment(.{ .text = text }, .{ .wrap = .none });
         var col: u16 = 0;
@@ -597,10 +597,10 @@ test "a glyph written over an area is the cells writing it place by place gives"
     for ([_]textmod.Method{ .wcwidth, .unicode, .explicit }) |method| for (glyphs) |glyph| for ([_]Size{ .{ .cols = 1, .rows = 1 }, .{ .cols = 2, .rows = 1 }, .{ .cols = 3, .rows = 2 } }) |step| for ([_]bool{ false, true }) |inked| {
         var over = try made(9, 4);
         defer over.deinit();
-        over.method = method;
+        over.measure = .{ .method = method };
         var each = try made(9, 4);
         defer each.deinit();
-        each.method = method;
+        each.measure = .{ .method = method };
         var over_ink: Dimmer = .{};
         var each_ink: Dimmer = .{};
         const over_look = over_ink.ink();
