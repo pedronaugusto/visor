@@ -528,9 +528,11 @@ fn fenceAt(src: []const u8, at: usize, info: []const u8) Fence {
 /// the blocks `Document` makes of it.
 ///
 /// A fence opens on a line whose quotation is followed by at most three
-/// spaces and a run of three or more backticks or tildes, and closes on a
-/// line at the same quote depth with a run of the same character at least as
-/// long and nothing after it. Inside a fenced block a `>` is the code's own:
+/// spaces and a run of three or more backticks or tildes, a run of backticks
+/// with no other backtick after it. It closes on a line at the same quote
+/// depth with at most three spaces, a run of the same character at least as
+/// long and nothing after it, and ends before a line that is quoted less
+/// deep. Inside a fenced block a `>` is the code's own:
 /// the block's depth is the depth of the line that opened it, and only that
 /// many quote markers come off each line in it.
 ///
@@ -577,11 +579,16 @@ pub const Quoted = struct {
         const raw = q.lines.next() orelse return null;
         const text = std.mem.trimEnd(u8, raw, "\r");
         const marked = quote(text);
+        // The quote a fence is in ends with a line that has fewer markers,
+        // and the fence with it.
+        if (q.own_fence) |open| if (marked.depth < open.depth) {
+            q.own_fence = null;
+        };
         if (q.own_fence) |open| {
             const body = stripQuote(text, open.depth);
             const trimmed = std.mem.trimStart(u8, body, " ");
             const closes = if (fence(trimmed)) |run|
-                marked.depth == open.depth and run.char == open.fence.char and run.count >= open.fence.count and
+                body.len - trimmed.len < 4 and marked.depth == open.depth and run.char == open.fence.char and run.count >= open.fence.count and
                     std.mem.trim(u8, trimmed[run.count..], " \t").len == 0
             else
                 false;
@@ -595,6 +602,8 @@ pub const Quoted = struct {
         const trimmed = std.mem.trim(u8, marked.rest, " \t");
         const run = fence(trimmed) orelse return plain;
         const opened: Fence = .{ .char = run.char, .count = run.count, .info = std.mem.trim(u8, trimmed[run.count..], " \t") };
+        // Backticks on both sides are a code span.
+        if (run.char == '`' and std.mem.findScalar(u8, opened.info, '`') != null) return plain;
         q.own_fence = .{ .fence = opened, .depth = marked.depth };
         return .{ .text = text, .body = marked.rest, .depth = marked.depth, .code = true, .fence = opened, .opens = true };
     }

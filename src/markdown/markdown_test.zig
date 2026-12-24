@@ -228,6 +228,28 @@ test "quoted lines close a fence only with its own character, at least as long, 
     , got);
 }
 
+test "quoted lines open no fence at a code span, and end one with its quote" {
+    const got = try quotedLines("```ls -la``` lists\nplain\n~~~ a`b\n    ~~~\nx\n   ~~~\n> ```\n> code\nafter\n> ```\n\n> > ```\n> ~~~\n> y");
+    defer t.allocator.free(got);
+    try t.expectEqualStrings(
+        \\0|```ls -la``` lists|false
+        \\0|plain|false
+        \\0|~~~ a`b|true
+        \\0|    ~~~|true
+        \\0|x|true
+        \\0|   ~~~|true
+        \\1|```|true
+        \\1|code|true
+        \\0|after|false
+        \\1|```|true
+        \\0||false
+        \\2|```|true
+        \\1|~~~|true
+        \\1|y|true
+        \\
+    , got);
+}
+
 test "quoted lines say which line opens and which closes, and the fence's info" {
     var lines: widgets.Markdown.Quoted = .init("   ~~~ zig \nx\n~~~");
     const open = lines.next().?;
