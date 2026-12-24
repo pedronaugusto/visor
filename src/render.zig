@@ -1086,8 +1086,11 @@ pub const Renderer = struct {
         if (r.region) |had| {
             try r.home(out);
             if (had != r.dimensions().rows) {
+                // `reserve` erases the rows it takes, and here there are
+                // none, only the last ones to give back.
+                if (r.dimensions().rows == 0) try morse.clearScreen(out, .to_end);
                 try r.reserve(out, r.dimensions().rows);
-            } else {
+            } else if (had != 0) {
                 try morse.clearScreen(out, .to_end);
             }
             @memset(r.prev, .blank(.{}));
@@ -4194,6 +4197,21 @@ test "shrinking an inline screen gives its rows back blank" {
     try expectRowText(&t, 4, "");
     try expect.equal(@as(u16, 1), t.savedCursor().?.row);
     try f.expectBytes("");
+
+    // To none at all, and back.
+    try f.screen.resize(.{ .cols = 10, .rows = 0 });
+    try f.renderer.resize(.{ .cols = 10, .rows = 0 });
+    _ = try f.draw();
+    try t.feed(f.written());
+    try expectRowText(&t, 0, "line 0");
+    for (1..8) |row| try expectRowText(&t, @intCast(row), "");
+    try f.screen.resize(.{ .cols = 10, .rows = 1 });
+    try f.renderer.resize(.{ .cols = 10, .rows = 1 });
+    try f.screen.write(0, 0, "y", .{}, .none);
+    _ = try f.draw();
+    try t.feed(f.written());
+    try expectRowText(&t, 0, "line 0");
+    try expectRowText(&t, 1, "y");
 }
 
 test "a repaint in inline mode starts from a blank screen at the origin" {
