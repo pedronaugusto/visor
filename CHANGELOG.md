@@ -20,6 +20,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Session.mousePixels()`, whether the terminal was asked for mouse reports in pixels: `parser.mouse_pixels = session.mousePixels()` for a program that feeds its own `morse.KeyParser`.
 - `Input.Options.escape` is 20 ms unless the program says otherwise.
 - `visor.reactor`, whose `Wake` `Tty.resizeWake` returns, and `visor.pictures`'s `aperture`, whose `View` `storeSixel` and `storeIterm` take.
+- A limit on the size a terminal may report: `Session.max_cells`, 1048576 cells, set by `Session.setMaxCells` or `Terminal.Options.max_cells`. A larger size is left out and the grids stay as they are; before, twenty bytes from the other end of a connection could ask for some 275 GB.
 
 ### Breaking
 
@@ -94,6 +95,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A picture keeps its place above the others after `Layers.deleteImage` takes one from under it. A new picture declared above it could be drawn below it.
 - Sixel and iTerm2 pictures declared in another order are drawn again in it. A frame that only swapped two overlapping pictures wrote nothing.
 - A kitty picture that begins outside the grid is not placed, as with sixel and iTerm2 pictures, and one that was on the grid is taken down when it leaves it. The terminal drew such a picture at its nearest edge.
+- A picture sent again under one id before the terminal answered for the first keeps shared memory on, and the first answer is no longer taken for the second picture's. The replacement goes in the escape code while the medium is on trial.
+- `Replacement.sendPrepared` returns `Busy` while another picture of the same replacement is in flight, and keeps the prepared one. It forgot the id of the one in flight, which was then never freed.
+- After a frame whose write failed, the next one writes the cursor's visibility and shape again. The renderer took both for delivered, so a cursor that frame hid stayed visible.
+- `Screen.pointer` is drawn: a frame writes the mouse pointer's shape (OSC 22) when it changed, null puts the terminal's own back, and so does leaving, a panic's way out included. Nothing read the field.
+- An inline screen shrunk to no rows gives its old ones back blank. They stayed on the terminal, under the prompt that came after.
+- A mode `Terminal` turned off is off after a panic too, when the frame that carries the change was never sent, and after a `leave` whose first write failed. The mouse, paste, focus or keyboard flags stayed on for the shell.
+- `Tty.resized`, `Tty.drainResize` and `Input.next` keep a cancellation that arrives as a resize is taken: the task's next wait ends with `error.Canceled`. It was lost, and cancelling the reading task could then wait forever.
+- On Windows an adopted `Tty` gives its console handle back in the mode it was found in. The one handle was saved twice, the second time already raw, and that mode was the one put back.
+- On Windows a changed window is a `resize` event, so `Terminal.begin` gives the grid at the window's size without mode 2048. `Tty.watchResize` did nothing there; now `Input.next` looks at the size four times a second while it waits, and `Tty.resized` when it is asked. A modifier pressed alone no longer holds `Input.next` past its timeout.
+- A `Session`'s screen is measured again when its capabilities change how text is measured, by `Session.setCaps` or by an answer such as mode 2027's. What was painted before kept the columns of the old measure, and the rest of its row was drawn out of place until it was painted again.
+- A Markdown table in a list item is laid out in the room it is drawn in, so its last column is wrapped and not cut off. An item that begins with a table or a thematic break shows its marker.
+- A `Canvas` or `Chart` whose first bound is the larger is drawn that way round, on cells and on a picture: `.y_bounds = .{ 10, 0 }` puts nought at the top. The order of the two was dropped, and the plot came out upside down or mirrored.
+- `TextInput.Buffer` takes a part of its own text in `insert`, `replaceAll` and `reset`: `b.insert(b.text())` doubles a line. The text growing or moving under the slice it was given put freed or overwritten bytes in the text and in the history.
+- `Term` moves wide characters whole when a row's cells are deleted (DCH), and reads DCH and ICH on a grid of no rows. The character after the cursor came out blank, and the empty grid panicked.
+- A `List` or `Tree` aside whose runs set `cols` or `at` stands against the right edge and takes only those columns from the text; its runs were measured uncut.
+- A `List` or `Tree` ellipsis wider than the columns a run has is cut to them.
+- `Tabs` draws on the window's first row alone; a newline in a title or in the divider went on to the second.
+- A `Tree` with no style of its own blanks the marker's columns of a row that is not selected, as `blank_marker` says and `List` does; the marker stayed beside the node selected before.
+- `TextInput` keeps a word that ends exactly at the width in its row when a space follows it; the word went down a row as the space was typed, and a row as narrow as one word had a blank one under it. The spaces after such a word stay in its row past the width, so `TextInput.Place.col` may be more than the width.
+- `Markdown.Quoted` reads fences as `Document` does: three backticks with more after them on the line are a code span and open nothing, a line quoted less deep ends the fence, and a run indented by four spaces is code and closes nothing.
+- A `Chart` too small for all its axis labels leaves out the ones that would touch another; they were drawn over each other and read as numbers that were none of them.
+- A newline in a label of a `Keys`, `Gauge`, `LineGauge` or `Chart`, or in a `Chart`'s title or a dataset's name, ends it; the rest was drawn on the row below.
+- `Caps.legacy_sgr` does what it is for: no underline style past the plain one and no underline colour is written, since those are the parameters spelled with colons. The field was read by nothing.
 
 ## [0.6.1] - 2026-12-20
 
