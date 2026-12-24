@@ -986,21 +986,21 @@ structural marks. `examples/gallery.zig` includes a themed document.
 | macOS | `macos-latest` in CI, every tier |
 | Windows | `windows-latest` in CI, every tier; `windows-11-arm` nightly |
 
-Everything but `tty` is arithmetic and bytes, so the same source builds
-wherever Zig does; `bay check -Dtarget=...` compiles both suites and
-the examples without running them, and the release tier does that for `x86_64-linux-gnu`,
-`aarch64-linux-gnu`, `x86_64-linux-musl`, `x86_64-windows-gnu`,
-`aarch64-windows-gnu`, `x86_64-macos` and `aarch64-macos`.
+Everything but the terminal and shared memory is arithmetic and bytes, so the
+same source builds wherever Zig does; `bay check -Dtarget=...` compiles the
+suites and the examples without running them, and the release tier does that for
+`x86_64-linux-gnu`, `aarch64-linux-gnu`, `x86_64-linux-musl`,
+`x86_64-windows-gnu`, `aarch64-windows-gnu`, `x86_64-macos` and `aarch64-macos`.
 
-`Tty` is the one file that reaches the operating system, through
-`conduit.tty`, which owns the terminal's calls for this package and for
-programs that run a child on a pseudo-terminal alike. It is compiled on all
-three platforms in CI, and on Linux and macOS the suite runs it against a
-pseudo-terminal conduit opens: the size with its pixels, entering and leaving,
-the panic path's way back, and a resize waking `Input`. On Windows the suite
-runs what needs only the console it was started in: raw mode and the way
-back, and a changed window waking `Input`. Drawing to a console and reading
-keys from one are compiled there and not run.
+The memory a picture is shared through is made in `src/layer/shm.zig`. `Tty`
+reaches the terminal through `conduit.tty`, which owns the terminal's calls for
+this package and for programs that run a child on a pseudo-terminal alike. It is
+compiled on all three platforms in CI, and on Linux and macOS the suite runs it
+against a pseudo-terminal conduit opens: the size with its pixels, entering and
+leaving, the panic path's way back, and a resize waking `Input`. On Windows the
+suite runs what needs only the console it was started in: raw mode and the way
+back, and a changed window waking `Input`. Drawing to a console and reading keys
+from one are compiled there and not run.
 
 ## Built with
 
@@ -1030,17 +1030,21 @@ project takes `visor.markdown` and `visor.pictures` from the functions that make
 them, asking each twice for its one module. A second project imports `visor`
 and nothing else, and builds with neither datapad nor aperture there to fetch.
 
-`bay test` runs both suites and the examples under
-`std.testing.allocator`, so a leak or an invalid free fails the test rather
-than the process. [CI](.github/workflows/ci.yml) runs in tiers. The fast
-tier runs the source checks and the Debug suite on `ubuntu-latest`; the merge
-tier, on the candidate for `main`, adds the Debug suite on `macos-latest` and
-`windows-latest`; the release tier, before a cut, runs the suites in Debug
-and ReleaseSafe on all three, plus ReleaseFast on Ubuntu, compiles
-ReleaseSmall, and runs the hardened profile: `bay hardened` (the suites with
-safety on and `std.testing.allocator` on shakedown's quarantine),
-`bay hardened-fuzz` (the properties under Zig's fuzzer) and, on x86_64 or
-aarch64 Linux, `bay hardened-tsan` (the suites under ThreadSanitizer).
+`bay test` runs the suites of `visor`, `visor.markdown` and `visor.pictures`,
+and the examples. The suites run under `std.testing.allocator`, so a leak or an
+invalid free fails the test rather than the process.
+
+[CI](.github/workflows/ci.yml) runs in tiers. A pull request, a push to a
+`land/` branch and a weekly run on `main` take the `ci` tier: the source checks
+on Ubuntu, the suites in Debug on Ubuntu, macOS and Windows, and the conformance
+build on Ubuntu and macOS. A push that changes only documentation runs nothing.
+The release tier runs before a tag: the source checks, the suites in Debug on
+Ubuntu, in ReleaseSafe on all three and in ReleaseFast on Ubuntu, the cross
+builds, and `bay hardened`, the suites with safety on and
+`std.testing.allocator` on shakedown's quarantine. A nightly run adds arm64
+Linux and Windows, musl, riscv64 Linux under QEMU, FreeBSD in a virtual machine,
+coverage, the suites under ThreadSanitizer (`bay hardened-tsan`) and the
+properties under Zig's fuzzer (`bay hardened-fuzz`).
 
 `bay bench` builds visor's own benchmarks in `bench/` in ReleaseFast and
 runs them: every drawing-core workload and every public operation, checked by

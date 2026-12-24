@@ -358,7 +358,7 @@ pub fn dev(b: *std.Build, tools: type) void {
     // CI wiring, and the test doubles
     //=====================================================================
 
-    // Both suites' clocks, fault plans and allocators.
+    // The suites' clocks, fault plans and allocators.
     const shakedown = b.dependency("shakedown", .{ .target = target, .optimize = optimize }).module("shakedown");
     tests.root_module.addImport("shakedown", shakedown);
     libc_tests.root_module.addImport("shakedown", shakedown);
