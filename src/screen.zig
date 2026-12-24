@@ -182,8 +182,9 @@ pub const Screen = struct {
     damage: Damage,
     /// Where the cursor should end the frame.
     cursor: Cursor = .{},
-    /// The shape the terminal should draw under the mouse, or null to leave
-    /// it as the user set it.
+    /// The shape the terminal should draw under the mouse (OSC 22), or null
+    /// to leave it as the user set it. Written by the next frame where it
+    /// changed, and put back by `Renderer.leave`.
     pointer: ?morse.PointerShape = null,
     /// How this screen measures text. The caller sets it from `Caps.measure`;
     /// this package never guesses and never reads an environment variable. A

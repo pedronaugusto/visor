@@ -127,6 +127,7 @@ pub const ModeCleanup = struct {
     unicode_core: bool = false,
     sixel_cursor_right: bool = false,
     cursor_shape: bool = false,
+    pointer_shape: bool = false,
 
     fn init(caps: Caps, modes: Modes) ModeCleanup {
         var held: ModeCleanup = .{
@@ -301,6 +302,9 @@ pub const Renderer = struct {
     /// Private: the shape the terminal is drawing its cursor as, or null when
     /// unknown.
     shape: ?morse.CursorShape = null,
+    /// Private: the shape the terminal is drawing the mouse pointer as, null
+    /// for the user's own, or `.unknown`.
+    pointer: PointerState = .{ .known = null },
     /// Private: what the last frame's colours were fitted to.
     colors: ?ColorFit = null,
     /// Private: whether the next draw writes every cell.
@@ -520,6 +524,8 @@ pub const Renderer = struct {
         r.repaint();
         r.shown = null;
         r.shape = null;
+        // Where none was ever set, the pointer is still the user's.
+        if (r.cleanup.pointer_shape) r.pointer = .unknown;
     }
 
     fn drawFrame(r: *Renderer, w: *Writer, above: ?*Screen, s: *Screen, layers: ?*Layers) Error!Stats {
@@ -702,6 +708,7 @@ pub const Renderer = struct {
         r.own_cursor = .{ .col = 0, .row = 0 };
         r.shown = false;
         r.shape = null;
+        r.pointer = .{ .known = null };
         r.repaint_all = false;
         if (r.drawn) r.repaint();
     }
@@ -814,6 +821,11 @@ pub const Renderer = struct {
             try morse.cursorShape(w, .default);
             r.cleanup.cursor_shape = false;
             r.shape = null;
+        }
+        if (r.cleanup.pointer_shape) {
+            try morse.pointerShapeReset(w);
+            r.cleanup.pointer_shape = false;
+            r.pointer = .{ .known = null };
         }
         try morse.cursorVisible.set(w, true);
         r.shown = true;
@@ -1017,8 +1029,10 @@ pub const Renderer = struct {
         return false;
     }
 
-    /// Whether the cursor's place, visibility or shape needs a sequence.
+    /// Whether the cursor's place, visibility or shape, or the mouse
+    /// pointer's shape, needs a sequence.
     fn cursorWork(r: *const Renderer, s: *const Screen) bool {
+        if (!r.pointer.is(s.pointer)) return true;
         if (s.cursor.visible) {
             if (r.shown != true) return true;
             if (r.shape != s.cursor.shape) return true;
@@ -2008,10 +2022,17 @@ pub const Renderer = struct {
         try emitMove(out, origin, to, from_origin.choice);
     }
 
-    /// The cursor, its shape and its visibility, settled at the end of the
-    /// frame.
+    /// The mouse pointer's shape, and the cursor, its shape and its
+    /// visibility, settled at the end of the frame.
     fn finishCursor(r: *Renderer, out: *Writer, s: *const Screen) Error!void {
         var ignored: Stats = .{};
+        if (!r.pointer.is(s.pointer)) {
+            if (s.pointer) |shape| {
+                r.cleanup.pointer_shape = true;
+                try morse.pointerShape(out, shape);
+            } else try morse.pointerShapeReset(out);
+            r.pointer = .{ .known = s.pointer };
+        }
         if (!s.cursor.visible) {
             if (r.shown != false) {
                 try morse.cursorVisible.set(out, false);
@@ -2040,6 +2061,21 @@ pub const Renderer = struct {
 //=========================================================================
 // The pieces the renderer's methods are made of.
 //=========================================================================
+
+/// What a renderer knows of the mouse pointer: the shape a frame gave it,
+/// null for the one the user has, or nothing, after a frame that failed. Kept
+/// only by `Renderer`.
+pub const PointerState = union(enum) {
+    known: ?morse.PointerShape,
+    unknown,
+
+    fn is(state: PointerState, shape: ?morse.PointerShape) bool {
+        return switch (state) {
+            .known => |known| std.meta.eql(known, shape),
+            .unknown => false,
+        };
+    }
+};
 
 /// The terminal state carried through an arithmetic price.
 const CostState = struct {
@@ -2234,12 +2270,14 @@ pub const internal = struct {
         const entered = r.own_entered;
         const region = r.region;
         const shape = r.shape;
+        const pointer = r.pointer;
         const cleanup = r.cleanup;
         const written = r.own_written;
         errdefer {
             r.own_entered = entered;
             r.region = region;
             r.shape = shape;
+            r.pointer = pointer;
             r.cleanup = cleanup;
             r.own_written = written;
         }
@@ -2989,6 +3027,47 @@ test "the cursor is settled at the end of the frame and not before" {
     f.screen.cursor = .{ .col = 3, .row = 1, .visible = true, .shape = .bar };
     try f.expectBytes("\x1b[6 q\x1b[2;4H\x1b[?25h");
     try f.expectBytes("");
+}
+
+test "the mouse pointer takes the screen's shape, once, and gives it back" {
+    var f: Fixture = try .init(testing.allocator, 10, 2);
+    defer f.deinit();
+    try f.renderer.enter(&f.out.writer, .alt, .{});
+    try f.expectBytes("");
+    f.screen.pointer = .pointer;
+    try f.expectBytes("\x1b]22;pointer\x1b\\");
+    try f.expectBytes("");
+    f.screen.pointer = .col_resize;
+    try f.expectBytes("\x1b]22;col-resize\x1b\\");
+    f.screen.pointer = null;
+    try f.expectBytes("\x1b]22;\x1b\\");
+    try f.expectBytes("");
+
+    // A frame that failed may have set it, and may not.
+    f.screen.pointer = .text;
+    var short: [1]u8 = undefined;
+    var failing: Writer = .fixed(&short);
+    try expect.failure(error.WriteFailed, f.renderer.draw(&failing, &f.screen, null));
+    _ = try f.draw();
+    try testing.expect(std.mem.find(u8, f.written(), "\x1b]22;text\x1b\\") != null);
+
+    f.out.clearRetainingCapacity();
+    try f.renderer.leave(&f.out.writer);
+    try testing.expect(std.mem.find(u8, f.written(), "\x1b]22;\x1b\\") != null);
+}
+
+test "a pointer never given a shape is never reset" {
+    var f: Fixture = try .init(testing.allocator, 10, 2);
+    defer f.deinit();
+    try f.renderer.enter(&f.out.writer, .alt, .{});
+    var failing: Writer = .fixed(&.{});
+    try f.screen.write(0, 0, "x", .{}, .none);
+    try expect.failure(error.WriteFailed, f.renderer.draw(&failing, &f.screen, null));
+    _ = try f.draw();
+    try testing.expect(std.mem.find(u8, f.written(), "\x1b]22;") == null);
+    f.out.clearRetainingCapacity();
+    try f.renderer.leave(&f.out.writer);
+    try testing.expect(std.mem.find(u8, f.written(), "\x1b]22;") == null);
 }
 
 test "a frame drawn while the cursor shows hides it first and shows it last" {
