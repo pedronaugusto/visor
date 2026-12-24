@@ -413,7 +413,7 @@ pub fn restoreGlobal() void {
 /// Yours to install, and never installed behind your back:
 ///
 /// ```zig
-/// pub const panic = visor.Tty.Panic;
+/// pub const panic = visor.Panic;
 /// ```
 ///
 /// Without it, a program that panics in raw mode leaves the user with a
@@ -516,8 +516,6 @@ test "the panic handler is a type to install, not something installed" {
     try testing.expect(@hasDecl(Panic, "call"));
 }
 
-/// The master end read on a thread of its own, for the calls that wait for
-/// the output to drain before they return.
 /// Everything the master end has been sent, until `want` bytes have come.
 fn readAtLeast(io: Io, file: Io.File, buf: []u8, want: usize) ![]const u8 {
     var got: usize = 0;
