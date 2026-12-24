@@ -33,9 +33,11 @@ const widths = [8][]const u8{
 pub const Bar = struct {
     /// How tall or how long the bar is.
     value: u64,
-    /// The name under it, or beside it when the bars lie down.
+    /// The name under it, cut at the bar's width, or beside it when the bars
+    /// lie down.
     label: []const u8 = "",
-    /// Text drawn on the bar itself. Null draws the value in decimal.
+    /// Text drawn on the bar itself, cut at the width of a standing bar.
+    /// Null draws the value in decimal.
     text: ?[]const u8 = null,
     /// The style the bar draws in.
     style: Style = .{},
@@ -57,7 +59,9 @@ pub const BarChart = struct {
     label_style: Style = .{},
     /// The style the text on a bar draws in.
     text_style: Style = .{ .reverse = true },
-    /// Whether a bar carries its value. Off leaves the bars plain.
+    /// Whether a bar carries its value. Off leaves the bars plain. A decimal
+    /// that does not fit whole is left out, because a number cut short is
+    /// another number: a standing bar needs a `bar_width` of its digits.
     show_values: bool = true,
 
     /// Draws every bar that fits.
@@ -94,7 +98,7 @@ pub const BarChart = struct {
             const thick = @min(c.bar_width, win.cols() - col);
             try visor.writeOver(win, .{ .col = col, .row = rows - whole, .cols = thick, .rows = whole }, visor.eighth(&heights, 8, measure), b.style);
             if (part != 0) try visor.writeOver(win, .{ .col = col, .row = rows - whole - 1, .cols = thick, .rows = 1 }, visor.eighth(&heights, part, measure), b.style);
-            if (c.show_values) try c.drawValue(win, b, col, rows - 1);
+            if (c.show_values) try c.drawValue(win.child(.{ .col = col, .row = rows - 1, .cols = c.bar_width, .rows = 1 }), b);
             if (label_row) |r| try c.drawLabel(win, b.label, col, r, c.bar_width);
             col +|= c.bar_width +| c.bar_gap;
         }
@@ -120,28 +124,28 @@ pub const BarChart = struct {
             try visor.writeOver(win, .{ .col = label_width, .row = row, .cols = whole, .rows = thick }, visor.eighth(&widths, 8, measure), b.style);
             if (part != 0 and whole < cols) try visor.writeOver(win, .{ .col = label_width + whole, .row = row, .cols = 1, .rows = thick }, visor.eighth(&widths, part, measure), b.style);
             if (label_width != 0) {
-                _ = try win.printSegment(
+                _ = try win.child(.{ .row = row, .cols = label_width - 1, .rows = 1 }).printSegment(
                     .{ .text = b.label, .style = c.label_style },
-                    .{ .col = 0, .row = row, .wrap = .none },
+                    .{ .wrap = .none },
                 );
             }
-            if (c.show_values) try c.drawValue(win, b, label_width, row);
+            if (c.show_values) try c.drawValue(win.child(.{ .col = label_width, .row = row, .cols = cols, .rows = 1 }), b);
             row +|= c.bar_width +| c.bar_gap;
         }
     }
 
-    /// What a bar says about itself, on the bar.
-    fn drawValue(c: BarChart, win: visor.Window, b: Bar, col: u16, row: u16) visor.DrawError!void {
+    /// What a bar says about itself, in the one row of the bar it has.
+    fn drawValue(c: BarChart, place: visor.Window, b: Bar) visor.DrawError!void {
         var digits: [20]u8 = undefined;
-        const text = b.text orelse (std.mem.print(&digits, "{d}", .{b.value}) catch aegis.assert.never("20 bytes hold any u64 in decimal"));
-        if (text.len == 0) return;
-        _ = try win.printSegment(
-            .{ .text = text, .style = c.text_style },
-            .{ .col = col, .row = row, .wrap = .none },
-        );
+        const text = b.text orelse decimal: {
+            const whole = std.mem.print(&digits, "{d}", .{b.value}) catch aegis.assert.never("20 bytes hold any u64 in decimal");
+            if (whole.len > place.cols()) return;
+            break :decimal whole;
+        };
+        _ = try place.printSegment(.{ .text = text, .style = c.text_style }, .{ .wrap = .none });
     }
 
-    /// A bar's name, centred under it.
+    /// A bar's name, centred under it and cut at its `room` columns.
     fn drawLabel(
         c: BarChart,
         win: visor.Window,
@@ -151,12 +155,10 @@ pub const BarChart = struct {
         room: u16,
     ) visor.DrawError!void {
         if (text.len == 0) return;
-        const taken = @min(win.width(text), room);
-        const start = @as(u32, col) + layout.offset(room, taken, .center);
-        if (start >= win.cols()) return;
-        _ = try win.printSegment(
+        const taken = visor.widthWithin(text, room, win.screen().measure);
+        _ = try win.child(.{ .col = col, .row = row, .cols = room, .rows = 1 }).printSegment(
             .{ .text = text, .style = c.label_style },
-            .{ .col = @intCast(start), .row = row, .wrap = .none },
+            .{ .col = layout.offset(room, taken, .center), .wrap = .none },
         );
     }
 };
@@ -261,6 +263,35 @@ test "a bar carries its value unless told not to" {
         \\42
         \\
     );
+}
+
+test "a standing bar's value and label stay inside its width" {
+    var h: Harness = try .init(testing.allocator, 6, 2);
+    defer h.deinit();
+    // Neither number fits in one column, and the gap between the bars stays.
+    try (BarChart{ .bars = &.{ .{ .value = 123 }, .{ .value = 45 } }, .max = 100_000 }).draw(h.window());
+    try h.expectFrame("\n\n");
+
+    h.window().clear();
+    try (BarChart{ .bars = &.{ .{ .value = 4 }, .{ .value = 45 }, .{ .value = 9, .text = "lots" } }, .max = 100_000 }).draw(h.window());
+    try h.expectFrame("\n4   l\n");
+
+    var wide: Harness = try .init(testing.allocator, 8, 2);
+    defer wide.deinit();
+    try (BarChart{
+        .bars = &.{ .{ .value = 0, .label = "alpha" }, .{ .value = 0, .label = "beta\nrate" } },
+        .bar_width = 3,
+        .show_values = false,
+    }).draw(wide.window());
+    try wide.expectFrame("\nalp bet\n");
+}
+
+test "a lying bar's value is drawn whole or not at all, and takes no row but its own" {
+    var h: Harness = try .init(testing.allocator, 6, 2);
+    defer h.deinit();
+    const bars = [_]Bar{ .{ .value = 1234, .label = "up" }, .{ .value = 7, .label = "on", .text = "a\nb" } };
+    try (BarChart{ .bars = &bars, .max = 100_000, .direction = .horizontal, .bar_gap = 0 }).draw(h.window());
+    try h.expectFrame("up\non a\n");
 }
 
 test "lying bars start after the widest label, measured the way the screen measures" {
