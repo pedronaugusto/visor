@@ -394,7 +394,10 @@ pub const Tree = struct {
         var x: u16 = 0;
         const marker_width = win.width(t.marker);
         if (marker_width != 0) {
-            const mark = if (chosen) t.marker else t.blank_marker orelse "";
+            const mark = if (chosen) t.marker else t.blank_marker orelse blank: {
+                try win.fill(.{ .col = 0, .row = y, .cols = marker_width, .rows = 1 }, .blank(mark_ink));
+                break :blank "";
+            };
             _ = try win.printSegment(.{ .text = mark, .style = mark_ink }, .{ .row = y, .wrap = .none });
         }
         x = marker_width +| t.gap;
@@ -518,6 +521,22 @@ test "without guides a level is indented, and the selection is marked and filled
     try testing.expect(h.styleAt(10, 2).bold);
     try testing.expect(h.styleAt(13, 2).bold);
     try testing.expect(!h.styleAt(10, 3).bold);
+}
+
+test "a node that is no longer selected loses its marker when the rows are left as they are" {
+    var h: Harness = try .init(testing.allocator, 6, 2);
+    defer h.deinit();
+    const nodes = [_]Tree.Node{ .{ .text = "one" }, .{ .text = "two" } };
+    const tree: Tree = .{ .nodes = &nodes, .style = null, .selected_style = null, .marker = "> ", .guides = null, .symbols = .{ .leaf = "" } };
+    var state: Tree.State = .{ .selected = 0 };
+    try tree.draw(h.window(), &state);
+    state.selected = 1;
+    try tree.draw(h.window(), &state);
+    try h.expectFrame(
+        \\  one
+        \\> two
+        \\
+    );
 }
 
 test "moving the selection walks the rows shown, into and out of open nodes" {
