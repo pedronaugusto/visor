@@ -231,7 +231,7 @@ test "text printed is the cells its clusters written one by one are" {
         var col: u16 = 0;
         var it: textmod.Graphemes = .init(text);
         while (it.next()) |g| {
-            const cols = textmod.graphemeWidth(g, method);
+            const cols = textmod.graphemeWidth(g, .{ .method = method });
             if (cols != 0) try written.window().write(col, 0, g, .{}, .none);
             col += cols;
         }
