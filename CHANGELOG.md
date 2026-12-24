@@ -23,6 +23,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `Markdown.Document.InitError` gains `TooManyCells`, datapad's limit on the empty cells short table rows are filled out with, 524,288 in a document: the cells a document holds are bounded by its size. A switch over its errors names it.
 - `Screen.method` is `Screen.measure`, a `Measure`. Write `screen.measure = caps.measure();` for `screen.method = caps.width_method;`.
 - `Term.setMethod` is `Term.setMeasure`.
 - `width`, `graphemeWidth`, `wrap`, `fit` and `fitEnd` take a `Measure` in place of a `Method`. A literal such as `.unicode` still compiles.
@@ -83,7 +84,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Paragraph.scroll_columns` comes off every row, the ones a newline inside a `Line` begins included, where it came off the line's first row alone and could take whole rows with it; `rowCount` is the same however far the paragraph is scrolled sideways.
 - `Canvas.draw` draws cells on a sixel terminal when its `Picture` has no `sixel_palette`, as it does on an iTerm2 one, where it failed with `InvalidImage`.
 - `Chart` draws both axes' titles, with labels or without: the x axis's at the end of its line, the y axis's on a row of its own above the plot. The x title was never drawn, and the y title was drawn over the top label, or not at all without labels.
-- `Markdown.Document.init` bounds the empty cells it fills short table rows with, as cmark-gfm does: a document whose cells pass its length in bytes by more than 524,288 fails with `ExpansionTooLarge`, so the cells a document holds are bounded by its size.
 - `TextInput.Buffer.reset` and `replaceAll` change nothing when their allocation fails: the text, the cursor, the selection and the history stay as they were. Undoing a `replaceAll` puts back the selection it replaced, as undoing any other edit does.
 - A border glyph the screen's width method gives three columns or more is skipped like any other a cell cannot hold, where it stopped the program.
 

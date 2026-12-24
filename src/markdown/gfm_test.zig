@@ -555,7 +555,7 @@ test "the cells short rows lack are bounded, and the bound is a named error" {
     try expect.equal(@as(usize, 1001 * 100), doc.cells().len);
     // Six kilobytes that ask for more than six hundred thousand cells.
     const wider = row("|a", 1024) ++ "\n" ++ row("|-", 1024) ++ "\n" ++ row("b\n", 600);
-    try expect.failure(error.ExpansionTooLarge, Document.init(t.allocator, wider));
+    try expect.failure(error.TooManyCells, Document.init(t.allocator, wider));
 }
 
 /// Pieces Markdown sources are made of, tables and tasks in particular.

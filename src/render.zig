@@ -4334,6 +4334,7 @@ test "printing above takes the rows a resized screen needs, and is refused outsi
     // No rows to print is a frame like any other.
     var empty: Screen = try .init(testing.allocator, .{ .cols = 6, .rows = 0 });
     defer empty.deinit();
+    empty.measure = .unicode;
     f.out.clearRetainingCapacity();
     const stats = try f.renderer.printAbove(&f.out.writer, &empty, &f.screen, null);
     try expect.equal(@as(usize, 0), stats.bytes);

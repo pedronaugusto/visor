@@ -57,9 +57,8 @@ pub const Document = struct {
     pub const TableCell = documentTableCell;
     pub const Table = documentTable;
     /// What `init` fails with: memory, or one of datapad's limits on what a document may
-    /// hold (`datapad.Limits`'s defaults), each named. `ExpansionTooLarge` is also a
-    /// document whose short table rows, filled out to their headers' columns, take its
-    /// `cells` more than 524,288 past its length in bytes.
+    /// hold (`datapad.Limits`'s defaults), each named. `TooManyCells` is one whose table
+    /// rows, filled out to their headers' columns, take more than 524,288 empty cells.
     pub const InitError = datapad.Document.ParseError || error{ExpansionTooLarge};
     /// Private: the allocator `init` was given.
     gpa: std.mem.Allocator,
@@ -331,7 +330,7 @@ const Reader = struct {
                 while (t.row_cells < t.columns) : (t.row_cells += 1) {
                     const at = r.d.own_text.items.len;
                     const spans_at = r.d.own_spans.items.len;
-                    try r.keepCell(.{ .start = at, .end = at, .first_span = spans_at, .end_span = spans_at });
+                    try r.d.own_cells.append(r.d.gpa, .{ .start = at, .end = at, .first_span = spans_at, .end_span = spans_at });
                 }
                 t.rows += 1;
             },
@@ -346,7 +345,7 @@ const Reader = struct {
                 } else {
                     t.cell.end = r.d.own_text.items.len;
                     t.cell.end_span = r.d.own_spans.items.len;
-                    try r.keepCell(t.cell);
+                    try r.d.own_cells.append(r.d.gpa, t.cell);
                 }
                 t.row_cells += 1;
             },
@@ -355,15 +354,6 @@ const Reader = struct {
             .strikethrough => r.strikethrough -|= 1,
             .link, .image => _ = r.links.pop(),
         }
-    }
-
-    /// One more cell of the table being read. A cell the source writes takes a byte of it at
-    /// least, so the cells past the source's length fill out short rows, and those are
-    /// bounded.
-    fn keepCell(r: *Reader, cell: TableCell) !void {
-        const d = r.d;
-        if (d.own_cells.items.len >= d.own_source.len +| filled_cells_max) return error.ExpansionTooLarge;
-        try d.own_cells.append(d.gpa, cell);
     }
 
     fn flags(r: *const Reader) Flags {
@@ -518,11 +508,6 @@ const Reader = struct {
         }
     }
 };
-
-/// How many cells past the source's length in bytes its tables may hold, filled in where
-/// rows are shorter than their header: as many as cmark-gfm fills in. A wide header over
-/// many short rows asks for their product, which the source's length does not bound.
-const filled_cells_max = 1 << 19;
 
 /// Columns a task's mark and the space after it take, as the widget draws them.
 const task_width = 4;

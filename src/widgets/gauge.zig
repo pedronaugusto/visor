@@ -139,7 +139,7 @@ test "a gauge that has not moved changes nothing, and one that has blanks what i
     defer h.deinit();
     const gauge: Gauge = .{ .ratio = 5.5 / 8.0, .style = .{ .bg = .ansi(.blue) } };
     try gauge.draw(h.window());
-    h.screen.damage.clear();
+    _ = try h.frame();
     try gauge.draw(h.window());
     try testing.expect(!h.screen.damage.any());
     try (Gauge{ .ratio = 2.0 / 8.0 }).draw(h.window());

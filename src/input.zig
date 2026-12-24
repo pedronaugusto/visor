@@ -415,7 +415,7 @@ test "a lone escape is the Escape key once the caller's timeout has passed" {
     if (is_windows) return error.SkipZigTest;
     var p: Piped = try .init();
     defer p.deinit();
-    var parser: [64]u8 = undefined;
+    var parser: [morse.KeyParser.min_buffer]u8 = undefined;
     var read: [16]u8 = undefined;
     var in = try inputOver(&p.tty, &parser, &read, 10);
 
@@ -433,7 +433,7 @@ test "an escape followed within the timeout is the start of a sequence" {
     if (is_windows) return error.SkipZigTest;
     var p: Piped = try .init();
     defer p.deinit();
-    var parser: [64]u8 = undefined;
+    var parser: [morse.KeyParser.min_buffer]u8 = undefined;
     var read: [16]u8 = undefined;
     // A long timeout, and the rest of the sequence well inside it.
     var in = try inputOver(&p.tty, &parser, &read, 5_000);
@@ -453,7 +453,7 @@ test "the end of the stream settles what was pending, then says so" {
     if (is_windows) return error.SkipZigTest;
     var p: Piped = try .init();
     defer p.deinit();
-    var parser: [64]u8 = undefined;
+    var parser: [morse.KeyParser.min_buffer]u8 = undefined;
     var read: [16]u8 = undefined;
     var in = try inputOver(&p.tty, &parser, &read, 5_000);
 
@@ -469,7 +469,7 @@ test "a read within a deadline hands over what came, and null once the deadline 
     if (is_windows) return error.SkipZigTest;
     var p: Piped = try .init();
     defer p.deinit();
-    var parser: [64]u8 = undefined;
+    var parser: [morse.KeyParser.min_buffer]u8 = undefined;
     var read: [16]u8 = undefined;
     var in = try inputOver(&p.tty, &parser, &read, 5_000);
 
@@ -500,7 +500,7 @@ test "a lone escape polled at deadlines shorter than its own timeout is the Esca
     if (is_windows) return error.SkipZigTest;
     var p: Piped = try .init();
     defer p.deinit();
-    var parser: [64]u8 = undefined;
+    var parser: [morse.KeyParser.min_buffer]u8 = undefined;
     var read: [16]u8 = undefined;
     var in = try inputOver(&p.tty, &parser, &read, 25);
     const tick: Io.Timeout = .{ .duration = .{ .raw = .fromMilliseconds(5), .clock = .awake } };
@@ -539,7 +539,7 @@ test "a resize wakes the wait and carries the size and pixels the system has now
     try t.watchResize(testing.io);
     defer t.unwatchResize(testing.io);
 
-    var parser: [64]u8 = undefined;
+    var parser: [morse.KeyParser.min_buffer]u8 = undefined;
     var read: [16]u8 = undefined;
     var in = try inputOver(&t, &parser, &read, 25);
 
@@ -612,7 +612,7 @@ test "cancelling the task that reads stops the wait, with nothing written to wak
     if (is_windows) return error.SkipZigTest;
     var p: Piped = try .init();
     defer p.deinit();
-    var parser: [64]u8 = undefined;
+    var parser: [morse.KeyParser.min_buffer]u8 = undefined;
     var read: [16]u8 = undefined;
     var in = try inputOver(&p.tty, &parser, &read, 25);
 
@@ -632,7 +632,7 @@ test "modes change while another task reads" {
     if (is_windows) return error.SkipZigTest;
     var p: Piped = try .init();
     defer p.deinit();
-    var parser: [64]u8 = undefined;
+    var parser: [morse.KeyParser.min_buffer]u8 = undefined;
     var read: [16]u8 = undefined;
     var in = try inputOver(&p.tty, &parser, &read, 5_000);
 
@@ -844,7 +844,7 @@ test "a silent deadline ends the wait at the caller's deadline, not at a fresh t
     if (is_windows) return error.SkipZigTest;
     var p: Piped = try .init();
     defer p.deinit();
-    var parser: [64]u8 = undefined;
+    var parser: [morse.KeyParser.min_buffer]u8 = undefined;
     var read: [16]u8 = undefined;
     // An escape timeout far past the deadline: only the deadline can end it.
     var in = try inputOver(&p.tty, &parser, &read, 60_000);
