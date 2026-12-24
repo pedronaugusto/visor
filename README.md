@@ -820,7 +820,8 @@ legend: one through 62 styles, two through 3,844, and more for larger legends.
 and maps in plot coordinates. A map is a slice of separate contours supplied
 by the caller; there is no bundled geographic dataset. The existing
 `painter(window)` writes cells immediately, with braille, sextants, blocks,
-half blocks, dots or bars. Its y bounds name the bottom and top.
+half blocks, dots or bars. Its y bounds name the bottom and top, and either may
+be the larger.
 
 ```zig
 const widgets = @import("visor").widgets;

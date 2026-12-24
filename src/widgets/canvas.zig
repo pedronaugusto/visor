@@ -148,7 +148,8 @@ pub const Canvas = struct {
         return .{ .canvas = c, .surface = surface };
     }
 
-    /// What the left and right edges of the window are worth.
+    /// What the left and right edges of the window are worth. The larger may
+    /// be either, here and in `y_bounds`.
     x_bounds: [2]f64 = .{ 0, 1 },
     /// What the bottom and top edges are worth. The first is the bottom,
     /// because a plot's y axis counts upward and a grid's rows count down,
@@ -434,11 +435,9 @@ fn bounded(v: f128) f64 {
     return @floatCast(std.math.clamp(v, -1e100, 1e100));
 }
 fn project(c: Canvas, x: f64, y: f64, width: u32, height: u32) [2]f64 {
-    const xmin: f128 = @min(c.x_bounds[0], c.x_bounds[1]);
-    const ymin: f128 = @min(c.y_bounds[0], c.y_bounds[1]);
-    const xs = @as(f128, @max(c.x_bounds[0], c.x_bounds[1])) - xmin;
-    const ys = @as(f128, @max(c.y_bounds[0], c.y_bounds[1])) - ymin;
-    return .{ bounded((@as(f128, x) - xmin) / xs * @as(f128, @floatFromInt(width - 1))), bounded((1 - (@as(f128, y) - ymin) / ys) * @as(f128, @floatFromInt(height - 1))) };
+    const xs = @as(f128, c.x_bounds[1]) - c.x_bounds[0];
+    const ys = @as(f128, c.y_bounds[1]) - c.y_bounds[0];
+    return .{ bounded((@as(f128, x) - c.x_bounds[0]) / xs * @as(f128, @floatFromInt(width - 1))), bounded((1 - (@as(f128, y) - c.y_bounds[0]) / ys) * @as(f128, @floatFromInt(height - 1))) };
 }
 fn projectRadius(c: Canvas, radius: f64, width: u32, height: u32) [2]f64 {
     return .{ @max(1e-100, bounded(@as(f128, radius) / @abs(@as(f128, c.x_bounds[1]) - c.x_bounds[0]) * @as(f128, @floatFromInt(width - 1)))), @max(1e-100, bounded(@as(f128, radius) / @abs(@as(f128, c.y_bounds[1]) - c.y_bounds[0]) * @as(f128, @floatFromInt(height - 1)))) };
@@ -498,7 +497,8 @@ fn clipEdge(p: f128, q: f128, interval: *[2]f128) bool {
     return true;
 }
 
-/// Where a number falls in a range, as a mark index, or null outside it.
+/// Where a number falls between two bounds, as a mark index counted from the
+/// first, whichever is the larger, or null outside them.
 fn place(value: f64, bounds: [2]f64, marks: u32) ?u32 {
     if (marks == 0 or !std.math.isFinite(value) or
         !std.math.isFinite(bounds[0]) or !std.math.isFinite(bounds[1])) return null;
@@ -506,8 +506,9 @@ fn place(value: f64, bounds: [2]f64, marks: u32) ?u32 {
     const hi = @max(bounds[0], bounds[1]);
     if (hi <= lo) return null;
     if (value < lo or value > hi) return null;
-    const span = hi - lo;
-    const t = if (std.math.isFinite(span)) (value - lo) / span else (value / 2 - lo / 2) / (hi / 2 - lo / 2);
+    const first = bounds[0];
+    const span = bounds[1] - first;
+    const t = if (std.math.isFinite(span)) (value - first) / span else (value / 2 - first / 2) / (bounds[1] / 2 - first / 2);
     const scaled: u32 = @intFromFloat(t * @as(f64, @floatFromInt(marks)));
     return @min(scaled, marks - 1);
 }
@@ -553,6 +554,29 @@ test "a line between two corners is drawn across the cells between them" {
         \\██
         \\
     );
+}
+
+test "bounds given the larger first turn the plane round" {
+    for ([_]Canvas{
+        .{ .x_bounds = .{ 0, 4 }, .y_bounds = .{ 2, 0 }, .marker = .block },
+        .{ .x_bounds = .{ 4, 0 }, .y_bounds = .{ 2, 0 }, .marker = .block },
+        .{ .x_bounds = .{ 4, 0 }, .y_bounds = .{ 0, 2 }, .marker = .block },
+    }, [_][]const u8{ "█\n  █\n", "   █\n █\n", " █\n   █\n" }) |c, frame| {
+        var h: Harness = try .init(testing.allocator, 4, 2);
+        defer h.deinit();
+        const p = c.painter(h.window());
+        // The corner both axes are nought at, and a place off the middle.
+        try p.point(0, 0, .{});
+        try p.point(2.5, 1.5, .{});
+        try h.expectFrame(frame);
+
+        // The pixels of a picture lie the same way.
+        try expect.equal([2]f64{
+            if (c.x_bounds[0] == 0) 0 else 40,
+            if (c.y_bounds[0] == 0) 20 else 0,
+        }, project(c, 0, 0, 41, 21));
+        try expect.equal([2]f64{ if (c.x_bounds[0] == 0) 25 else 15, if (c.y_bounds[0] == 0) 5 else 15 }, project(c, 2.5, 1.5, 41, 21));
+    }
 }
 
 test "a rectangle is drawn as its four sides and nothing inside" {
