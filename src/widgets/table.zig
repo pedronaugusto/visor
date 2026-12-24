@@ -170,7 +170,7 @@ pub const Table = struct {
                 .rows = 1,
             });
             const text = r.cells[i];
-            const taken = visor.widthWithin(text, rect.cols, body.screen().method);
+            const taken = visor.widthWithin(text, rect.cols, body.screen().measure);
             _ = try cell.printSegment(.{ .text = text, .style = style }, .{
                 .col = layout.offset(rect.cols, taken, t.where),
                 .wrap = .none,

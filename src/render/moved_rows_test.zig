@@ -190,8 +190,8 @@ test "a scroll is written only with the sequences the terminal has" {
         t.setMethod(.unicode);
         f.renderer.shown = null;
         f.renderer.own_cursor = null;
-        f.caps.su = case.su;
-        f.caps.decstbm = case.decstbm;
+        f.renderer.caps.su = case.su;
+        f.renderer.caps.decstbm = case.decstbm;
         try f.number();
         _ = try f.draw();
         try t.feed(f.out.written());

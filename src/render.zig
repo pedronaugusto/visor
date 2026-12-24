@@ -3370,8 +3370,8 @@ test "arithmetic row prices match emitted rows" {
     try Check.row(&f, true);
 
     // The same on a terminal without ECH or HPA.
-    f.caps.ech = false;
-    f.renderer.hpa = false;
+    f.renderer.caps.ech = false;
+    f.renderer.caps.hpa = false;
     try Check.row(&f, false);
     try Check.row(&f, true);
     f.renderer.region = null;
@@ -3380,10 +3380,10 @@ test "arithmetic row prices match emitted rows" {
 
     // And a run that ends in blanks inside the row, the one place ECH goes:
     // the unchanged cells after it are too many to write across.
-    f.caps.rep = false;
+    f.renderer.caps.rep = false;
     try f.screen.fill(.{ .col = 8, .row = 0, .cols = 12, .rows = 1 }, .blank(.{}));
     for ([_]bool{ true, false }) |ech| {
-        f.caps.ech = ech;
+        f.renderer.caps.ech = ech;
         try Check.row(&f, false);
         try Check.row(&f, true);
     }
@@ -3395,8 +3395,8 @@ test "a terminal without ECH or HPA is given neither" {
     var t: Term = try .init(testing.allocator, f.screen.dimensions());
     defer t.deinit();
     t.setMethod(.unicode);
-    f.caps.ech = false;
-    f.caps.hpa = false;
+    f.renderer.caps.ech = false;
+    f.renderer.caps.hpa = false;
     for (0..3) |row| {
         for (0..60) |col| try f.screen.write(@intCast(col), @intCast(row), "x", .{ .bold = true }, .none);
     }

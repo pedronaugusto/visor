@@ -183,9 +183,9 @@ test "after a resize every picture is placed again, and one that left is still d
 test "a frame written as a scroll places every picture again, after the scroll that moved them" {
     var f: Fixture = try .init(testing.allocator, 10, 12);
     defer f.deinit();
-    f.caps.scroll_detection = true;
-    f.caps.su = true;
-    f.caps.decstbm = true;
+    f.renderer.caps.scroll_detection = true;
+    f.renderer.caps.su = true;
+    f.renderer.caps.decstbm = true;
     const inside: Layer = .{ .image = .fromRaw(1), .rect = .{ .col = 5, .row = 4, .cols = 2, .rows = 2 } };
     const above: Layer = .{ .image = .fromRaw(2), .rect = .{ .col = 5, .row = 0, .cols = 2, .rows = 1 } };
     for (0..12) |row| {
@@ -1226,11 +1226,11 @@ test "clearing inline pictures blanks their cells, erased where the terminal has
     }) |case| {
         var f = try inlineFixture(.sixel);
         defer f.deinit();
-        f.caps.ech = case.ech;
+        f.renderer.caps.ech = case.ech;
         try f.layers.declare(.{ .image = .fromRaw(7), .rect = .{ .col = 1, .row = 0, .cols = 2, .rows = 2 } });
         _ = try f.draw();
         f.out.clearRetainingCapacity();
-        try f.layers.clear(&f.out.writer, f.caps);
+        try f.layers.clear(&f.out.writer, f.renderer.caps);
         try testing.expectEqualStrings(case.bytes, f.written());
     }
 }
