@@ -118,6 +118,15 @@ pub const internal = struct {
     pub fn resizeKeepingLink(s: *Screen, size: Size, link: *Link) Allocator.Error!void {
         try s.resizeKeepingLink(size, link);
     }
+    /// `cols` cells of a row, from column `from`, put at column `to` as they
+    /// are. What a move tore is cleared; what is left behind is not.
+    pub fn moveInRow(s: *Screen, row_n: u16, from: u16, to: u16, cols: u16) void {
+        if (cols == 0 or from == to) return;
+        const cells = rowMut(s, row_n);
+        @memmove(cells[to..][0..cols], cells[from..][0..cols]);
+        s.damage.markSpan(to, to + cols - 1, row_n);
+        s.heal(row_n -| max_reach, row_n +| max_reach);
+    }
     pub fn remeasure(s: *Screen, measure: textmod.Measure) void {
         s.remeasure(measure);
     }

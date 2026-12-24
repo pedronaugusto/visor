@@ -580,8 +580,6 @@ pub const Term = struct {
     // Erasing, inserting and deleting.
     //=====================================================================
 
-    /// The cell an erase leaves behind: a space in the background the
-    /// terminal is currently writing in.
     /// A cell into the grid. Every cell Term writes holds handles taken
     /// from its own screen and still live there: text interned a moment
     /// before or inline, and no link, the link Term holds in that screen, or
@@ -590,6 +588,8 @@ pub const Term = struct {
         t.scr.writeOwnedCellUnchecked(col, row, c) catch aegis.assert.never("the handles are this screen's own and live, as above");
     }
 
+    /// The cell an erase leaves behind: a space in the background the
+    /// terminal is currently writing in.
     fn erased(t: *const Term) Cell {
         return .blank(.{ .bg = t.style.bg, .reverse = t.style.reverse });
     }
@@ -674,12 +674,9 @@ pub const Term = struct {
     /// right.
     fn insertChars(t: *Term, n: u32) void {
         const cols = t.scr.dimensions().cols;
+        if (t.scr.dimensions().rows == 0) return;
         const count: u16 = @intCast(@min(n, cols - t.col));
-        var col = cols;
-        while (col > t.col + count) {
-            col -= 1;
-            t.setCell(col, t.own_row, t.scr.readCell(col - count, t.own_row).?);
-        }
+        screen_internal.moveInRow(&t.scr, t.own_row, t.col, t.col + count, cols - t.col - count);
         t.eraseRun(t.col, t.own_row, count);
     }
 
@@ -687,11 +684,9 @@ pub const Term = struct {
     /// left.
     fn deleteChars(t: *Term, n: u32) void {
         const cols = t.scr.dimensions().cols;
+        if (t.scr.dimensions().rows == 0) return;
         const count: u16 = @intCast(@min(n, cols - t.col));
-        var col = t.col;
-        while (col + count < cols) : (col += 1) {
-            t.setCell(col, t.own_row, t.scr.readCell(col + count, t.own_row).?);
-        }
+        screen_internal.moveInRow(&t.scr, t.own_row, t.col + count, t.col, cols - t.col - count);
         t.eraseRun(cols - count, t.own_row, count);
     }
 
@@ -1349,6 +1344,27 @@ test "insert and delete move a row sideways" {
     try testing.expectEqualStrings("a  bcd", rowText(&t, 0, &buf));
     try t.feed("\x1b[1;2H\x1b[2P");
     try testing.expectEqualStrings("abcd  ", rowText(&t, 0, &buf));
+}
+
+test "insert and delete move a wide character whole, and clear one they cut" {
+    for ([_][]const u8{
+        "\x1b[1;1H\x1b[1P", "\x1b[1;1H\x1b[1@", "\x1b[1;2H\x1b[1P", "\x1b[1;3H\x1b[1P", "\x1b[1;3H\x1b[1@", "\x1b[1;5H\x1b[9@",
+    }, [_][]const u8{ "\u{4e2d}b\u{6587} ", " a\u{4e2d}b ", "a b\u{6587} ", "a b\u{6587} ", "a   b ", "a\u{4e2d}b  " }) |moved, want| {
+        var t = try made(6, 1);
+        defer t.deinit();
+        try t.feed("a\u{4e2d}b\u{6587}");
+        try t.feed(moved);
+        var row: [32]u8 = undefined;
+        var w: Writer = .fixed(&row);
+        for (0..6) |col| {
+            if (!t.screen().readCell(@intCast(col), 0).?.isTail()) try w.writeAll(t.screen().textAt(@intCast(col), 0));
+        }
+        try testing.expectEqualStrings(want, w.buffered());
+    }
+    // A terminal of no rows has none to move.
+    var none = try made(4, 0);
+    defer none.deinit();
+    try none.feed("\x1b[P\x1b[@");
 }
 
 test "insert and delete move rows up and down" {
