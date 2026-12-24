@@ -237,6 +237,22 @@ test "a paragraph wraps by word and stops at the last row" {
     );
 }
 
+test "a space past the edge at the end of a line leaves no blank row under it" {
+    for ([_]visor.Wrap{ .grapheme, .word }) |wrap| {
+        var h: Harness = try .init(testing.allocator, 5, 3);
+        defer h.deinit();
+        const p: Paragraph = .{ .lines = &.{.{ .text = "hello \nworld " }}, .wrap = wrap };
+        try expect.equal(@as(usize, 2), p.rowCount(5, h.screen.measure));
+        try p.draw(h.window());
+        try h.expectFrame(
+            \\hello
+            \\world
+            \\
+            \\
+        );
+    }
+}
+
 test "a paragraph scrolls by rows and counts them" {
     var h: Harness = try .init(testing.allocator, 6, 2);
     defer h.deinit();

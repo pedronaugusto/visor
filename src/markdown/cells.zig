@@ -59,6 +59,7 @@ test "the lines of a cell taken in turn are the rows its text wraps into" {
         "unbreakable-word-longer-than-the-column and more",
         "\u{4e2d}\u{6587}\u{4e2d}\u{6587} \u{4e2d}\u{6587}",
         "one\ntwo\n\nthree \n four",
+        "three  \nfour ",
         "\n",
     };
     for (texts) |text| for ([_]visor.Measure{ .wcwidth, .unicode }) |measure| for (1..20) |cols| {

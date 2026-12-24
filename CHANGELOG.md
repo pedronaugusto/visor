@@ -86,6 +86,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Chart` draws both axes' titles, with labels or without: the x axis's at the end of its line, the y axis's on a row of its own above the plot. The x title was never drawn, and the y title was drawn over the top label, or not at all without labels.
 - `TextInput.Buffer.reset` and `replaceAll` change nothing when their allocation fails: the text, the cursor, the selection and the history stay as they were. Undoing a `replaceAll` puts back the selection it replaced, as undoing any other edit does.
 - A border glyph the screen's width method gives three columns or more is skipped like any other a cell cannot hold, where it stopped the program.
+- `wrap` gives no empty row for spaces past a row's edge that end a line or the string: "hello " in five columns is one row, and so are a `Paragraph`'s and a Markdown table cell's. The slice that holds every row is `str.len + 1` long, as its doc now says.
 
 ## [0.6.1] - 2026-12-20
 

@@ -386,12 +386,15 @@ pub const Row = struct {
 /// `rows_out` and returning how many it wrote.
 ///
 /// Stops when `rows_out` is full, so a caller that wants every row sizes the
-/// slice from `str.len`, which is the most rows there can be. A newline in
-/// `str` always ends a row, whatever the mode.
+/// slice to `str.len + 1`, the most rows there can be: one a byte, and the
+/// row after a newline that ends the string. A newline in `str` always ends
+/// a row, whatever the mode.
 ///
 /// A row is never wider than `cols` unless it is one cluster wider than
 /// `cols` on its own, and every row starts at or after where the one before
-/// it ended. A break swallows the spaces it broke at, so they are in no row.
+/// it ended. A break swallows the spaces it broke at, so they are in no row,
+/// and neither is a newline that follows them, or the end of the string: the
+/// row they came after has ended already.
 /// Leading spaces are spaces like any others: under `.word` a line's
 /// indentation is where its first word may break, and an indentation wider
 /// than the row is a row of the spaces that fit, the rest swallowed by the
@@ -419,6 +422,12 @@ pub fn wrap(str: []const u8, cols: u16, mode: Wrap, measure: Measure, rows_out: 
                 continue;
             }
             swallowing = false;
+            // The break came at the end of the line, whose newline ends the
+            // row already written and not an empty one after it.
+            if (isLineBreak(g)) {
+                row = .{ .start = at + g.len, .end = at + g.len, .columns = 0 };
+                continue;
+            }
         }
         if (isLineBreak(g)) {
             rows_out[written] = .{ .start = row.start, .end = at, .columns = row.columns };
@@ -478,6 +487,8 @@ pub fn wrap(str: []const u8, cols: u16, mode: Wrap, measure: Measure, rows_out: 
         row.columns += w;
         row.end = at + g.len;
     }
+    // The break swallowed what was left: there is no row after it.
+    if (swallowing) return written;
     rows_out[written] = .{ .start = row.start, .end = str.len, .columns = row.columns };
     return written + 1;
 }
@@ -738,6 +749,39 @@ test "a word that fills the row exactly breaks at the space after it" {
     try expect.equal(@as(usize, 2), m);
     try testing.expectEqualStrings("abcde", spaced[rows[0].start..rows[0].end]);
     try testing.expectEqualStrings("fg", spaced[rows[1].start..rows[1].end]);
+}
+
+test "spaces past the edge that end a line are no row of their own" {
+    const Case = struct { text: []const u8, rows: []const []const u8 };
+    const cases = [_]Case{
+        .{ .text = "hello ", .rows = &.{"hello"} },
+        .{ .text = "hello   ", .rows = &.{"hello"} },
+        .{ .text = "hello \nworld", .rows = &.{ "hello", "world" } },
+        .{ .text = "hello  \r\nworld", .rows = &.{ "hello", "world" } },
+        .{ .text = "hello \n", .rows = &.{ "hello", "" } },
+        .{ .text = "hello \n\nworld", .rows = &.{ "hello", "", "world" } },
+    };
+    var rows: [8]Row = undefined;
+    for (cases) |case| for ([_]Wrap{ .grapheme, .word }) |mode| {
+        const n = wrap(case.text, 5, mode, .unicode, &rows);
+        try expect.equal(case.rows.len, n);
+        for (case.rows, rows[0..n]) |want, row| try testing.expectEqualStrings(want, case.text[row.start..row.end]);
+    };
+}
+
+test "a row a byte and one more hold every row a string wraps into" {
+    for ([_][]const u8{ "", "\n", "\n\n", "abc", "a\nb\n", " a  b " }) |text| {
+        var rows: [16]Row = undefined;
+        for ([_]Wrap{ .none, .grapheme, .word }) |mode| {
+            const all = wrap(text, 1, mode, .unicode, &rows);
+            try testing.expect(all <= text.len + 1);
+            try expect.equal(all, wrap(text, 1, mode, .unicode, rows[0 .. text.len + 1]));
+        }
+    }
+    // An empty string and a newline alone take them all.
+    var rows: [16]Row = undefined;
+    try expect.equal(@as(usize, 1), wrap("", 1, .word, .unicode, &rows));
+    try expect.equal(@as(usize, 3), wrap("\n\n", 1, .word, .unicode, &rows));
 }
 
 test "a cluster wider than the row takes a row of its own" {
