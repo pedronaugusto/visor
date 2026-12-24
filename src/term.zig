@@ -1167,7 +1167,7 @@ test "a cluster printed is measured once by each width model" {
     for ([_]textmod.Method{ .wcwidth, .unicode }) |method| {
         var t = try made(8, 1);
         defer t.deinit();
-        t.setMethod(method);
+        t.setMeasure(.{ .method = method });
         const before = textmod.test_access.reads();
         try t.feed("\u{4e2d}");
         try expect.equal(@as(usize, 2), textmod.test_access.since(before).lookups);

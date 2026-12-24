@@ -1040,7 +1040,7 @@ fn layoutHolds(gpa: std.mem.Allocator, src: *Source, tally: ?*Tally) !void {
     try expect.equal(at.row - first, h.screen.cursor.row);
     var want: visor.Screen = try .init(gpa, .{ .cols = cols, .rows = 3 });
     defer want.deinit();
-    want.method = .unicode;
+    want.measure = .unicode;
     var all = TextInput.rows(t, cols, .unicode);
     var n: usize = 0;
     while (all.next()) |r| : (n += 1) {

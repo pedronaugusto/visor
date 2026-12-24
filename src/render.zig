@@ -3394,7 +3394,7 @@ test "a terminal without ECH or HPA is given neither" {
     defer f.deinit();
     var t: Term = try .init(testing.allocator, f.screen.dimensions());
     defer t.deinit();
-    t.setMethod(.unicode);
+    t.setMeasure(.unicode);
     f.renderer.caps.ech = false;
     f.renderer.caps.hpa = false;
     for (0..3) |row| {
@@ -4480,7 +4480,7 @@ test "without HPA no move names a column alone, and every move still lands" {
             const to: Point = .{ .col = @intCast(b % size.cols), .row = @intCast(b / size.cols) };
             var buffer: [32]u8 = undefined;
             var out: Writer = .fixed(&buffer);
-            try morse.cursorTo(&out, @as(u32, at.row) + 1, @as(u32, at.col) + 1);
+            try morse.cursorTo(&out, .{ .row = @as(u32, at.row) + 1, .col = @as(u32, at.col) + 1 });
             const start = out.buffered().len;
             const planned = plan(at, to, addressing, false);
             try emitMove(&out, at, to, planned.choice);
@@ -5054,7 +5054,7 @@ test "style cache collisions never substitute a different transition" {
 }
 
 test "a style transition that is not kept is looked for once, and the oldest of a full bucket goes for it" {
-    var r: Renderer = try .init(testing.allocator, .{ .cols = 4, .rows = 2 });
+    var r: Renderer = try .init(testing.allocator, .{ .cols = 4, .rows = 2 }, .{});
     defer r.deinit();
     const ways = StyleSequenceCache.ways;
     // One more transition of one bucket than it has room for.

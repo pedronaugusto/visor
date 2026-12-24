@@ -72,14 +72,14 @@ pub const internal = struct {
         return Screen.printable(text, measure);
     }
     /// `printable` for a cluster `Graphemes` found and measured: `cols` is
-    /// its width by `method`.
-    pub fn printableCluster(cluster: []const u8, cols: u16, method: textmod.Method) ?Printable {
-        if (cluster.len == 1 and cluster[0] >= 0x20 and cluster[0] < 0x7f) return .{ .bytes = cluster, .cols = 1, .method = method };
+    /// its width by `measure`.
+    pub fn printableCluster(cluster: []const u8, cols: u16, measure: textmod.Measure) ?Printable {
+        if (cluster.len == 1 and cluster[0] >= 0x20 and cluster[0] < 0x7f) return .{ .bytes = cluster, .cols = 1, .measure = measure };
         const grapheme = Screen.valid(cluster);
         // The replacement character has a width of its own.
-        const drawn = if (std.mem.eql(u8, grapheme, cluster)) cols else textmod.graphemeWidth(grapheme, method);
+        const drawn = if (std.mem.eql(u8, grapheme, cluster)) cols else textmod.graphemeWidth(grapheme, measure);
         if (drawn == 0 or Screen.hasControl(grapheme)) return null;
-        return .{ .bytes = grapheme, .cols = drawn, .method = method };
+        return .{ .bytes = grapheme, .cols = drawn, .measure = measure };
     }
     /// `Screen.write` for a cluster already checked. The link is looked at
     /// here: a window's ink runs between its own look and this one.

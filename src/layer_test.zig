@@ -1184,7 +1184,7 @@ test "a frame with an inline picture reads back as the screen it drew" {
         defer f.deinit();
         var t: term.Term = try .init(testing.allocator, f.screen.dimensions());
         defer t.deinit();
-        t.setMethod(.unicode);
+        t.setMeasure(.unicode);
         f.renderer.shown = null;
         const picture: Layer = .{ .image = .fromRaw(7), .rect = .{ .col = 1, .row = 0, .cols = 2, .rows = 2 } };
         try f.screen.write(0, 1, "a", .{ .bold = true }, .none);
@@ -1301,7 +1301,7 @@ test "sixel pictures are kept as their own pixels and one more of the largest, a
 
 /// What `emit` writes for `picture` placed over cells enough for all of it,
 /// from `source`, on a sixel terminal of so many registers.
-fn sixelWritten(gpa: Allocator, picture: morse.Sixel, source: morse.GraphicsRect, registers: u16) ![]u8 {
+fn sixelWritten(gpa: Allocator, picture: morse.Sixel, source: morse.graphics.Rect, registers: u16) ![]u8 {
     var layers: Layers = .init(gpa);
     defer layers.deinit();
     layers.configureSize(.{ .cells = .{ .cols = 40, .rows = 40 }, .cell = .{ .width = 1, .height = 1 } });
@@ -1336,7 +1336,7 @@ test "a picture's part is drawn in the colors of its pixels, whatever shape they
         const color = palette[index.*];
         rgba[i * 4 ..][0..4].* = .{ color.r, color.g, color.b, if (index.* == clear) 0 else 255 };
     }
-    for ([_]morse.GraphicsRect{
+    for ([_]morse.graphics.Rect{
         .{},
         .{ .y = .fromRaw(3) },
         .{ .y = .fromRaw(2), .height = .fromRaw(4) },

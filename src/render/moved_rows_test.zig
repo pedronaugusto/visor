@@ -187,7 +187,7 @@ test "a scroll is written only with the sequences the terminal has" {
         defer f.deinit();
         var t: term.Term = try .init(testing.allocator, f.screen.dimensions());
         defer t.deinit();
-        t.setMethod(.unicode);
+        t.setMeasure(.unicode);
         f.renderer.shown = null;
         f.renderer.own_cursor = null;
         f.renderer.caps.su = case.su;
