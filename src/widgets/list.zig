@@ -217,8 +217,7 @@ pub const List = struct {
         // the row leaves nothing beside it.
         const measure = win.screen().measure;
         const extent = extentWithin(runs, room +| 1, measure);
-        var aside_width: u16 = 0;
-        for (aside) |a| aside_width += visor.widthWithin(a.text, room - aside_width, measure);
+        const aside_width = extentWithin(aside, room, measure);
 
         // Room for the text with the whole aside beside it, and what the
         // text is owed before the aside gives way.
@@ -239,10 +238,14 @@ pub const List = struct {
     /// How far a row's runs reach, uncut, or `most` when they reach further.
     fn extentWithin(runs: []const Segment, most: u16, measure: visor.Measure) u16 {
         var at: u16 = 0;
-        for (runs) |r| {
+        for (runs, 0..) |r, i| {
             const start = if (r.at) |c| @max(c, at) else at;
             if (start >= most) return most;
             at = start + visor.widthWithin(r.text, @min(r.cols orelse most, most - start), measure);
+            // It is cut where the next begins.
+            if (i + 1 < runs.len) if (runs[i + 1].at) |c| {
+                at = @min(at, @max(c, start));
+            };
         }
         return at;
     }
@@ -611,6 +614,23 @@ test "an aside sits at the right edge, and the text is cut to the room it leaves
             \\
         );
     }
+}
+
+test "an aside takes the columns its runs are held to, against the right edge" {
+    var h: Harness = try .init(testing.allocator, 12, 3);
+    defer h.deinit();
+    var state: List.State = .{};
+    try (List{ .items = &.{
+        .{ .text = "name", .aside = &.{.{ .text = "abcdefgh", .cols = 3 }} },
+        .{ .text = "a longer name", .aside = &.{ .{ .text = "1" }, .{ .text = "2", .at = 3 } } },
+        .{ .text = "name", .aside = &.{ .{ .text = "abcdef" }, .{ .text = "x", .at = 2 } } },
+    }, .text_min = 0, .ellipsis = "", .aside_gap = 1 }).draw(h.window(), &state);
+    try h.expectFrame(
+        \\name     abc
+        \\a longe 1  2
+        \\name     abx
+        \\
+    );
 }
 
 test "an item is read as far as the row it is cut to, however long its text and its aside are" {
