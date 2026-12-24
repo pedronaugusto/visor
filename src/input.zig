@@ -628,6 +628,38 @@ test "cancelling the task that reads stops the wait, with nothing written to wak
     try expect.failure(error.Canceled, held.cancel(testing.io));
 }
 
+test "a task cancelled just before it asks after a resize still stops at its next wait" {
+    if (is_windows) return error.SkipZigTest;
+    var p: Piped = try .init();
+    defer p.deinit();
+    try p.tty.watchResize(testing.io);
+    defer p.tty.unwatchResize(testing.io);
+    var parser: [morse.KeyParser.min_buffer]u8 = undefined;
+    var read: [16]u8 = undefined;
+    var in = try inputOver(&p.tty, &parser, &read, 25);
+
+    const Reader = struct {
+        fn run(input: *Input, asked: *const std.atomic.Value(bool)) Input.Error!?morse.Event {
+            // No wait of its own, so the cancellation is still to be told.
+            while (!asked.load(.acquire)) std.atomic.spinLoopHint();
+            _ = input.tty.resized(testing.io);
+            // Bounded, so a cancellation that is lost fails the test and does not hang it.
+            return input.next(testing.io, .{ .duration = .{ .raw = .fromSeconds(5), .clock = .awake } });
+        }
+
+        fn cancel(task: *Io.Future(Input.Error!?morse.Event)) Input.Error!?morse.Event {
+            return task.cancel(testing.io);
+        }
+    };
+    var asked: std.atomic.Value(bool) = .init(false);
+    var reading = try testing.io.concurrent(Reader.run, .{ &in, &asked });
+    var cancelling = try testing.io.concurrent(Reader.cancel, .{&reading});
+    // The request is made by then; one made later stops the same wait.
+    try Io.sleep(testing.io, .fromMilliseconds(50), .awake);
+    asked.store(true, .release);
+    try expect.failure(error.Canceled, cancelling.await(testing.io));
+}
+
 test "modes change while another task reads" {
     if (is_windows) return error.SkipZigTest;
     var p: Piped = try .init();

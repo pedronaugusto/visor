@@ -310,7 +310,8 @@ pub const Tty = struct {
 
     /// Whether the terminal has changed size since this was last asked, for
     /// a program with a loop of its own rather than an `Input`. Never
-    /// blocks; false when nothing is being watched.
+    /// blocks; false when nothing is being watched. A cancelled task is told
+    /// by its next wait, not here.
     pub fn resized(t: *Tty, io: Io) bool {
         return t.takeResize(io);
     }
@@ -327,7 +328,11 @@ pub const Tty = struct {
         var any = false;
         // The listener's error ends the drain: what was taken so far is the answer.
         while (true) {
-            _ = listener.next(io, .{ .duration = .{ .raw = .zero, .clock = .awake } }) catch return any;
+            _ = listener.next(io, .{ .duration = .{ .raw = .zero, .clock = .awake } }) catch |err| {
+                // The task was asked to stop, which the caller's next wait has to be told.
+                if (err == error.Canceled) io.recancel();
+                return any;
+            };
             any = true;
         }
     }
