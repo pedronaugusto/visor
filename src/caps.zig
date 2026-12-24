@@ -55,8 +55,10 @@ pub const Caps = struct {
     /// them alive, and a frame drawn after they change redraws what they
     /// change.
     slot_colors: ?*const morse.Color.Slots = null,
-    /// Whether the terminal needs the semicolon spelling of the underline
-    /// sub-parameters rather than the colon one.
+    /// Whether the terminal misreads SGR parameters with colons in them,
+    /// which only the underline styles past the plain one and the underline's
+    /// own colour are written with: every underline is then a plain one in
+    /// the text's colour. There is no way to ask.
     legacy_sgr: bool = false,
     /// Synchronised output, mode 2026: the terminal holds the screen still
     /// until the frame is finished.

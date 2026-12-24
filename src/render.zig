@@ -2358,7 +2358,7 @@ pub fn shownAsHeld(caps: Caps) bool {
 /// `shownAsHeld` for a colour profile fixed at compile time: a fitted colour
 /// is not shown as it is held.
 pub fn heldAs(comptime fit: Profile, caps: Caps) bool {
-    return fit == .rgb and caps.osc8 and caps.scaled_text;
+    return fit == .rgb and caps.osc8 and caps.scaled_text and !caps.legacy_sgr;
 }
 
 /// What a frame's colours are fitted to: the profile, and the slots only
@@ -2390,7 +2390,8 @@ pub const ColorFit = struct {
 /// the rest of its block is blank, so that is what the cells become. And a
 /// colour is the one the terminal shows, fitted to `Caps.colorProfile`: two
 /// colours it shows the same are the same cell, and the fitted one is what
-/// is written.
+/// is written. So with an underline on a terminal that has only the plain one
+/// (`Caps.legacy_sgr`).
 pub fn visible(c: Cell, caps: Caps) Cell {
     return switch (caps.colorProfile()) {
         inline else => |fit| visibleAs(fit, c, caps),
@@ -2404,6 +2405,10 @@ pub fn visible(c: Cell, caps: Caps) Cell {
 pub fn visibleAs(comptime fit: Profile, c: Cell, caps: Caps) Cell {
     var out = c;
     if (fit != .rgb) out.style = c.style.fit(fit, caps.slot_colors);
+    if (caps.legacy_sgr) {
+        if (out.style.underline != .none) out.style.underline = .single;
+        out.style.underline_color = .default;
+    }
     if (!caps.osc8) out.link = .none;
     if (!caps.scaled_text and c.isScaled()) {
         if (c.isTail()) return .blank(out.style);
@@ -2879,6 +2884,21 @@ test "two colours the terminal shows the same are no difference" {
         try f.screen.write(0, 0, "x", .{ .fg = .rgb(255, 128, 0) }, .none);
         try f.expectBytes("\x1b[38;5;208mx");
         try f.screen.write(0, 0, "x", .{ .fg = .rgb(255, 135, 0) }, .none);
+        try f.expectBytes("");
+    }
+}
+
+test "a terminal that misreads colons is given plain underlines alone" {
+    // With every other cell compared as memory, and without.
+    for ([_]bool{ false, true }) |scaled_text| {
+        var f: Fixture = try .init(testing.allocator, 4, 1);
+        defer f.deinit();
+        f.renderer.caps.legacy_sgr = true;
+        f.renderer.caps.scaled_text = scaled_text;
+        try f.screen.write(0, 0, "x", .{ .underline = .curly, .underline_color = .rgb(1, 2, 3) }, .none);
+        try f.expectBytes("\x1b[4mx");
+        // Another style and colour look the same there.
+        try f.screen.write(0, 0, "x", .{ .underline = .dashed, .underline_color = .ansi(.red) }, .none);
         try f.expectBytes("");
     }
 }
