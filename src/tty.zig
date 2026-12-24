@@ -82,12 +82,15 @@ pub const internal = struct {
 var open_ttys: ?*Tty = null;
 
 /// What the terminal was before this program touched it: the mode of each
-/// handle, which on Windows is two.
+/// handle, which on Windows is two for one `open` opened and one for one
+/// adopted.
 const Saved = if (is_windows) struct {
     input: system.Handle,
     output: system.Handle,
     input_mode: terminal.Saved,
-    output_mode: terminal.Saved,
+    /// Null where the output is the input's own handle, whose mode as it was
+    /// found is `input_mode` alone.
+    output_mode: ?terminal.Saved,
 } else struct {
     handle: std.posix.fd_t,
     mode: terminal.Saved,
@@ -182,7 +185,8 @@ pub const Tty = struct {
         if (t.saved != null) return;
         if (is_windows) {
             const input_mode = terminal.rawMode(io, t.inputFile().handle) catch |err| return modeError(err);
-            const output_mode = terminal.rawMode(io, t.outputFile().handle) catch |err| {
+            const one = t.inputFile().handle == t.outputFile().handle;
+            const output_mode: ?terminal.Saved = if (one) null else terminal.rawMode(io, t.outputFile().handle) catch |err| {
                 // The output's failure is the one reported, unless the input stays raw.
                 terminal.restore(io, t.inputFile().handle, input_mode) catch return error.InputLeftRaw;
                 return modeError(err);
@@ -432,7 +436,7 @@ fn restoreSaved(was: Saved, renderer: ?*Renderer) Tty.Restored {
     }
     if (is_windows) {
         const input = succeeded(terminal.restore(system_io, was.input, was.input_mode));
-        const output = succeeded(terminal.restore(system_io, was.output, was.output_mode));
+        const output = if (was.output_mode) |mode| succeeded(terminal.restore(system_io, was.output, mode)) else true;
         done.mode = input and output;
     }
     return done;
@@ -607,6 +611,48 @@ test "this program's terminal opens as a value that moves until its first use, a
         _ = t.inputFile();
         t.close(testing.io);
     } else |_| {}
+}
+
+test "an adopted console handle gets back the mode it was found in" {
+    if (!is_windows) return error.SkipZigTest;
+    const io = testing.io;
+    var own = Tty.open(io) catch |err| switch (err) {
+        // A process with no console has none to adopt.
+        error.NotATerminal => return error.SkipZigTest,
+        else => return err,
+    };
+    defer own.close(io);
+    for ([_]Io.File{ own.inputFile(), own.outputFile() }) |file| {
+        const found = try consoleMode(io, file.handle);
+        // The handles stay `own`'s to close.
+        var t: Tty = .adopt(file);
+        try t.raw(io);
+        // A console that already takes escape sequences writes them as raw
+        // mode does, so only reading is sure to have changed.
+        if (file.handle == own.inputFile().handle) try testing.expect(try consoleMode(io, file.handle) != found);
+        try testing.expect(t.restore().mode);
+        try expect.equal(found, try consoleMode(io, file.handle));
+
+        // The panic's way back too.
+        try t.raw(io);
+        restoreGlobal();
+        try expect.equal(found, try consoleMode(io, file.handle));
+    }
+    // And both handles of one `open` opened.
+    const input = try consoleMode(io, own.inputFile().handle);
+    const output = try consoleMode(io, own.outputFile().handle);
+    try own.raw(io);
+    try testing.expect(own.restore().mode);
+    try expect.equal(input, try consoleMode(io, own.inputFile().handle));
+    try expect.equal(output, try consoleMode(io, own.outputFile().handle));
+}
+
+/// The mode a console handle is in, read through conduit: its raw mode hands
+/// back what it found, and `restore` puts that back at once.
+fn consoleMode(io: Io, handle: terminal.Handle) !std.os.windows.DWORD {
+    const found = try terminal.rawMode(io, handle);
+    try terminal.restore(io, handle, found);
+    return found.mode;
 }
 
 test "the size carries the text area in pixels where the terminal set it" {
