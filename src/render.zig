@@ -544,6 +544,12 @@ pub const Renderer = struct {
         const printing: ?*Screen = if (above) |lines| (if (lines.dimensions().rows != 0) lines else null) else null;
         if (layers) |l| {
             l.size.cells = s.dimensions();
+            l.from_origin = r.region != null;
+            if (l.pen_moved) {
+                r.own_cursor = null;
+                r.style = .{};
+                l.pen_moved = false;
+            }
             l.sixel_cursor_right = r.own_written.sixel_cursor_right;
             const protocol_changed = l.protocol != null and l.protocol != caps.pictures();
             const inline_pictures = caps.pictures() == .sixel or caps.pictures() == .iterm or protocol_changed;
@@ -607,7 +613,11 @@ pub const Renderer = struct {
         // After the text pass, never inside it: the rule this package exists
         // to keep is that redrawing a cell cannot disturb a picture.
         if (layers) |l| stats.placements = @intCast(try l.emit(out, caps));
-        if (stats.placements != 0) r.own_cursor = null;
+        if (stats.placements != 0) {
+            // Inline, a picture is reached over the saved origin, which
+            // resets the style; from there both are known again.
+            if (r.region != null) try r.home(out) else r.own_cursor = null;
+        }
         try r.finishCursor(out, s);
 
         try frame.finish();

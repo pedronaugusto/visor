@@ -90,6 +90,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Window.print` under `.none` drops the rest of a line that does not fit and goes on at the next newline, as `wrap` does, where it dropped every line after it. The segments that continue a line cut short are part of what is dropped.
 - `Window.print` and `printSegment` under `.word` keep the spaces that begin a line, as `wrap` and `Paragraph` do, where they dropped a line's indentation.
 - `BarChart` draws a value and a label inside their bar: a decimal that does not fit whole is left out, and a label or a `Bar.text` is cut at the bar's width, where neighbouring numbers and names ran together. A lying bar's label and text take its own row alone.
+- Pictures on an inline screen are placed on the screen's own rows. They were placed at absolute rows of the terminal, over what the shell had written before, in every picture protocol; `Layers.clear` blanked cells there too. After `Layers.clear` the next frame's text lands in its place and its style.
 
 ## [0.6.1] - 2026-12-20
 

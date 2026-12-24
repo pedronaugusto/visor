@@ -1221,8 +1221,8 @@ test "inline pictures golden bytes use morse's single writers with clipped cells
 
 test "clearing inline pictures blanks their cells, erased where the terminal has ECH" {
     for ([_]struct { ech: bool, bytes: []const u8 }{
-        .{ .ech = true, .bytes = "\x1b[1;2H\x1b[2X\x1b[2;2H\x1b[2X" },
-        .{ .ech = false, .bytes = "\x1b[1;2H  \x1b[2;2H  " },
+        .{ .ech = true, .bytes = "\x1b[0m\x1b[1;2H\x1b[2X\x1b[2;2H\x1b[2X" },
+        .{ .ech = false, .bytes = "\x1b[0m\x1b[1;2H  \x1b[2;2H  " },
     }) |case| {
         var f = try inlineFixture(.sixel);
         defer f.deinit();
@@ -1297,6 +1297,85 @@ test "sixel pictures are kept as their own pixels and one more of the largest, a
     const before = counting.allocations + counting.resizes + counting.remaps;
     try expect.equal(@as(usize, 2), try layers.emit(&sink.writer, .{ .picture_protocol = .sixel }));
     try expect.equal(before, counting.allocations + counting.resizes + counting.remaps);
+}
+
+/// Where `t`'s cursor is when the picture that starts with `marker` reaches
+/// it, once all of `frame` is fed.
+fn placedAt(t: *term.Term, frame: []const u8, marker: []const u8) !geom.Point {
+    const at = std.mem.find(u8, frame, marker) orelse return error.TestUnexpectedResult;
+    try t.feed(frame[0..at]);
+    const found = t.position();
+    try t.feed(frame[at..]);
+    return found;
+}
+
+test "a picture on an inline screen is placed on the screen's own rows, wherever the terminal has them" {
+    inline for (.{ Caps.Pictures.kitty, Caps.Pictures.sixel, Caps.Pictures.iterm }) |protocol| {
+        const gpa = testing.allocator;
+        const size: geom.Size = .{ .cols = 20, .rows = 3 };
+        const caps: Caps = .{ .width_method = .unicode, .picture_protocol = protocol, .ech = true };
+        const marker = switch (protocol) {
+            .kitty => "\x1b_G",
+            .sixel => "\x1bP",
+            .iterm => "\x1b]1337;",
+            .cells => comptime unreachable,
+        };
+        var screen: Screen = try .init(gpa, size);
+        defer screen.deinit();
+        screen.measure = .unicode;
+        var layers: Layers = .init(gpa);
+        defer layers.deinit();
+        layers.configureSize(.{ .cells = size, .cell = .{ .width = 1, .height = 1 } });
+        var renderer: Renderer = try .init(gpa, size, caps);
+        defer renderer.deinit();
+        var out: std.Io.Writer.Allocating = .init(gpa);
+        defer out.deinit();
+        var t: term.Term = try .init(gpa, .{ .cols = 20, .rows = 24 });
+        defer t.deinit();
+        t.setMeasure(.unicode);
+
+        // A shell's earlier output, and the prompt on the sixteenth row.
+        try t.feed("\x1b[1;1Hearlier output\x1b[2;1Hand more\x1b[16;1H");
+        if (protocol == .sixel) {
+            try layers.storeSixel(.fromRaw(7), .{ .width = 2, .height = 2, .pixels = .{ .indexed = &inline_pixels }, .palette = &inline_palette });
+        } else if (protocol == .iterm) {
+            try layers.storeIterm(.fromRaw(7), "PNG", 0);
+        }
+        try renderer.enter(&out.writer, .@"inline", .{});
+        try t.feed(out.written());
+
+        const picture: Layer = .{ .image = .fromRaw(7), .rect = .{ .col = 2, .row = 1, .cols = 2, .rows = 1 } };
+        try screen.write(0, 0, "a", .{ .bold = true }, .none);
+        try layers.declare(picture);
+        out.clearRetainingCapacity();
+        try expect.equal(@as(u32, 1), (try renderer.draw(&out.writer, &screen, &layers)).placements);
+        try expect.equal(geom.Point{ .col = 2, .row = 16 }, try placedAt(&t, out.written(), marker));
+
+        // Two rows printed above move the screen and its picture down two.
+        var lines: Screen = try .init(gpa, .{ .cols = 20, .rows = 2 });
+        defer lines.deinit();
+        lines.measure = .unicode;
+        for (0.., "printed") |col, *letter| try lines.write(@intCast(col), 0, letter[0..1], .{}, .none);
+        try layers.declare(picture);
+        out.clearRetainingCapacity();
+        _ = try renderer.printAbove(&out.writer, &lines, &screen, &layers);
+        try expect.equal(geom.Point{ .col = 2, .row = 18 }, try placedAt(&t, out.written(), marker));
+
+        // Taken off, and the next text still lands in its place and its style.
+        out.clearRetainingCapacity();
+        try layers.clear(&out.writer, renderer.capabilities());
+        try screen.write(1, 0, "b", .{ .bold = true }, .none);
+        _ = try renderer.draw(&out.writer, &screen, &layers);
+        try t.feed(out.written());
+        const shown = t.screen();
+        try testing.expectEqualStrings("e", try shown.textOf(&shown.readCell(0, 0).?));
+        try testing.expectEqualStrings("d", try shown.textOf(&shown.readCell(2, 1).?));
+        for ([_][]const u8{ "a", "b" }, 0..) |letter, col| {
+            const cell = shown.readCell(@intCast(col), 17).?;
+            try testing.expectEqualStrings(letter, try shown.textOf(&cell));
+            try testing.expect(cell.style.bold);
+        }
+    }
 }
 
 /// What `emit` writes for `picture` placed over cells enough for all of it,

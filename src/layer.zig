@@ -544,6 +544,12 @@ pub const Layers = struct {
     sixel_cursor_right: bool = false,
     /// Private: the picture protocol the last frame was emitted under.
     protocol: ?Caps.Pictures = null,
+    /// Private: whether the grid's first row is the terminal's saved cursor
+    /// and not its first row, which is where an inline screen stands.
+    from_origin: bool = false,
+    /// Private: whether `clear` moved the cursor and reset the style since
+    /// the last frame, which the renderer then reckons with.
+    pen_moved: bool = false,
 
     /// Geometry for inline pictures, including the probe's cell size.
     /// Renderer supplies the grid bounds; unknown pixel sizes suppress sixels.
@@ -1133,6 +1139,7 @@ pub const Layers = struct {
                 const before = l.shown.items[before_i];
                 if (before.eql(now) and zOf(now, i) == zOf(before, before_i)) continue;
             };
+            try l.moveTo(w, now.rect.col, now.rect.row);
             try writePlace(w, now, zOf(now, i));
             written += 1;
         }
@@ -1186,14 +1193,16 @@ pub const Layers = struct {
         if (caps.pictures() == .kitty) {
             for (l.shown.items) |was| try writeDelete(w, was);
         } else {
+            l.pen_moved = true;
+            try morse.resetStyle(w);
             for (l.shown.items) |was| {
                 if (was.rect.col >= l.size.cells.cols) continue;
                 const cols = @min(was.rect.cols, l.size.cells.cols - was.rect.col);
                 if (cols == 0) continue;
-                var row: u32 = was.rect.row;
+                var row = was.rect.row;
                 const bottom = @min(@as(u32, was.rect.row) + was.rect.rows, l.size.cells.rows);
                 while (row < bottom) : (row += 1) {
-                    try morse.cursorTo(w, .{ .row = row + 1, .col = @as(u32, was.rect.col) + 1 });
+                    try l.moveTo(w, was.rect.col, row);
                     if (caps.ech) try morse.eraseChars(w, cols) else try w.splatByteAll(' ', cols);
                 }
             }
@@ -1234,13 +1243,13 @@ pub const Layers = struct {
                     const height = @min(@min(original.height - y, if (layer.source.height.eql(.fromRaw(0))) original.height else layer.source.height.raw()), @min(max_height, if (caps.sixel_max_height == 0) max_height else caps.sixel_max_height));
                     if (width == 0 or height == 0) continue;
                     const image_data = sixelPart(original, .{ .x = x, .y = y, .width = width, .height = height }, caps.sixel_registers, l.cropped.allocatedSlice());
-                    try morse.cursorTo(w, .{ .row = @as(u32, layer.rect.row) + 1, .col = @as(u32, layer.rect.col) + 1 });
+                    try l.moveTo(w, layer.rect.col, layer.rect.row);
                     try morse.sixel(w, image_data);
                 } else {
                     // iTerm2 has no source rectangle: its caller supplies a
                     // cropped file. Nonzero source/offsets are not representable.
                     if (!std.meta.eql(layer.source, morse.graphics.Rect{}) or !layer.x_offset.eql(.fromRaw(0)) or !layer.y_offset.eql(.fromRaw(0))) continue;
-                    try morse.cursorTo(w, .{ .row = @as(u32, layer.rect.row) + 1, .col = @as(u32, layer.rect.col) + 1 });
+                    try l.moveTo(w, layer.rect.col, layer.rect.row);
                     const file: morse.ItermFile = .{ .width = .{ .cells = cols }, .height = .{ .cells = rows }, .preserve_aspect_ratio = false, .do_not_move_cursor = true };
                     if (held.part_bytes == 0) try morse.itermImage(w, file, held.data) else try morse.itermImageMultipart(w, file, held.data, held.part_bytes);
                 }
@@ -1254,9 +1263,18 @@ pub const Layers = struct {
     // The commands.
     //=====================================================================
 
-    /// One placement, drawn from the cell it is put at.
+    /// Puts the cursor on a cell of the grid. An inline screen's rows have no
+    /// number the program knows, so there the way goes over the saved origin,
+    /// which also resets the style.
+    fn moveTo(l: *const Layers, w: *Writer, col: u16, row: u16) Writer.Error!void {
+        if (!l.from_origin) return morse.cursorTo(w, .{ .row = @as(u32, row) + 1, .col = @as(u32, col) + 1 });
+        try morse.cursorRestore(w);
+        if (row != 0) try morse.cursorDown(w, row);
+        if (col != 0) try morse.cursorRight(w, col);
+    }
+
+    /// One placement, drawn from the cell the cursor is on.
     fn writePlace(w: *Writer, layer: Layer, z: i32) Writer.Error!void {
-        try morse.cursorTo(w, .{ .row = @as(u32, layer.rect.row) + 1, .col = @as(u32, layer.rect.col) + 1 });
         try morse.graphics.place(w, .{
             .image = .{ .id = layer.image },
             .quiet = .silent,
