@@ -1085,12 +1085,15 @@ pub const Layers = struct {
     }
 
     /// Drops the record of an image's placements, which the terminal has
-    /// taken down itself.
+    /// taken down itself. A placement above one of them keeps the z it was
+    /// given, which its place in the shorter list no longer says, so the
+    /// next frame places it again.
     fn forgetShown(l: *Layers, id: ImageId) void {
         var i: usize = 0;
         while (i < l.shown.items.len) {
             if (l.shown.items[i].image == id) {
                 _ = l.shown.orderedRemove(i);
+                if (i < l.shown.items.len) l.replace_all = true;
             } else i += 1;
         }
     }

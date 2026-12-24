@@ -456,6 +456,44 @@ test "inserting a layer re-places unchanged layers at their new z positions" {
     try expect.equal(@as(u32, 3), stats.placements);
 }
 
+/// The z of the last placement of `id` in `bytes`.
+fn lastZ(bytes: []const u8, id: u32) !?i32 {
+    var buf: [16]u8 = undefined;
+    const named = try std.fmt.bufPrint(&buf, "i={d},", .{id});
+    var z: ?i32 = null;
+    var commands = std.mem.splitSequence(u8, bytes, "\x1b_G");
+    while (commands.next()) |command| {
+        if (std.mem.find(u8, command, "a=p") == null or std.mem.find(u8, command, named) == null) continue;
+        const start = (std.mem.find(u8, command, "z=") orelse continue) + 2;
+        const end = std.mem.findNonePos(u8, command, start, "-0123456789") orelse command.len;
+        z = try std.fmt.parseInt(i32, command[start..end], 10);
+    }
+    return z;
+}
+
+test "a picture above deleted ones stays under a new one above it" {
+    var f: Fixture = try .init(testing.allocator, 20, 6);
+    defer f.deinit();
+    var sent: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer sent.deinit();
+    var layers: [4]Layer = undefined;
+    for (&layers, 1..) |*layer, id| layer.* = .{ .image = .fromRaw(@intCast(id)), .rect = .{ .cols = 4, .rows = 2 }, .order = .{ .z = @intCast(id) } };
+    for (layers[0..3]) |layer| try f.layers.declare(layer);
+    _ = try f.draw();
+    try sent.writer.writeAll(f.written());
+
+    try f.layers.deleteImage(&sent.writer, .fromRaw(1));
+    try f.layers.deleteImage(&sent.writer, .fromRaw(2));
+    for (layers[2..]) |layer| try f.layers.declare(layer);
+    _ = try f.draw();
+    try sent.writer.writeAll(f.written());
+    try testing.expect((try lastZ(sent.written(), 3)).? < (try lastZ(sent.written(), 4)).?);
+
+    // Nothing left to say.
+    for (layers[2..]) |layer| try f.layers.declare(layer);
+    try expect.equal(@as(usize, 0), (try f.draw()).bytes);
+}
+
 test "a layer over the text gets a z at or above zero" {
     var f: Fixture = try .init(testing.allocator, 20, 6);
     defer f.deinit();
