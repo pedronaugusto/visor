@@ -12,6 +12,7 @@ const cell = @import("../cell.zig");
 const caps = @import("../caps.zig");
 const geom = @import("../geom.zig");
 const layer = @import("../layer.zig");
+const pool = @import("../pool.zig");
 const render = @import("../render.zig");
 const screen = @import("../screen.zig");
 const term = @import("../term.zig");
@@ -48,6 +49,9 @@ pub const widthWithin = text.widthWithin;
 pub const graphemeWidth = text.graphemeWidth;
 pub const wrap = text.wrap;
 pub const fit = text.fit;
+
+/// Where a slice borrowed from a buffer lies in it, kept while it grows.
+pub const aliasOffset = pool.aliasOffset;
 
 /// Which glyph is drawn for a widget's default, `text.fallback`: the default
 /// where it fits its place, and ASCII where ambiguous characters are wide.

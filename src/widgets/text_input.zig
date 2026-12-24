@@ -25,7 +25,6 @@
 const builtin = @import("builtin");
 const std = @import("std");
 const visor = @import("base.zig");
-const aliasOffset = @import("../pool.zig").aliasOffset;
 
 const Style = visor.Style;
 
@@ -571,7 +570,7 @@ pub const TextInput = struct {
         /// after the text was sent, say. Nothing changes when the allocation
         /// fails.
         pub fn reset(b: *Buffer, bytes: []const u8) std.mem.Allocator.Error!void {
-            if (aliasOffset(b.own_text.items, bytes)) |own| {
+            if (visor.aliasOffset(b.own_text.items, bytes)) |own| {
                 @memmove(b.own_text.items[0..bytes.len], b.own_text.items[own..][0..bytes.len]);
                 b.own_text.shrinkRetainingCapacity(bytes.len);
             } else {
@@ -676,7 +675,7 @@ pub const TextInput = struct {
         /// `text[from..to]` replaced by `bytes`, which may be part of the
         /// text, recorded first. Nothing changes when an allocation fails.
         fn replace(b: *Buffer, from: usize, to: usize, bytes: []const u8, kind: Kind) std.mem.Allocator.Error!void {
-            const own = aliasOffset(b.own_text.items, bytes);
+            const own = visor.aliasOffset(b.own_text.items, bytes);
             try b.own_text.ensureUnusedCapacity(b.gpa, bytes.len -| (to - from));
             const put = if (own) |offset| b.own_text.items[offset..][0..bytes.len] else bytes;
             try b.record(from, b.own_text.items[from..to], put, kind);
