@@ -62,13 +62,9 @@ pub const Gauge = struct {
 
         if (g.label) |text| {
             const taken = @min(win.width(text), cols);
-            _ = try win.printSegment(
+            _ = try win.child(.{ .row = win.rows() / 2, .rows = 1 }).printSegment(
                 .{ .text = text, .style = g.label_style orelse g.filled_style },
-                .{
-                    .col = layout.offset(cols, taken, .center),
-                    .row = win.rows() / 2,
-                    .wrap = .none,
-                },
+                .{ .col = layout.offset(cols, taken, .center), .wrap = .none },
             );
         }
     }
@@ -101,11 +97,11 @@ pub const LineGauge = struct {
         if (win.rect().isEmpty()) return;
         var col: u16 = 0;
         if (g.label) |text| {
-            const at = try win.printSegment(
+            _ = try win.child(.{ .rows = 1 }).printSegment(
                 .{ .text = text, .style = g.label_style },
                 .{ .wrap = .none },
             );
-            col = @min(at.col +| 1, win.cols());
+            col = @min(win.width(text) +| 1, win.cols());
         }
         const room = win.cols() -| col;
         const clamped = @min(@max(g.ratio, 0), 1);

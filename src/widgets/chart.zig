@@ -108,16 +108,11 @@ pub const Chart = struct {
         const title: u16 = if (c.x.title) |t| @min(win.width(t), room) else 0;
         const kept: u16 = if (title == 0) 0 else @min(title + 1, room);
         try visor.writeOver(win, .{ .col = axis_col + 1, .row = axis_row, .cols = room - kept, .rows = 1 }, along, c.x.style);
-        if (c.x.title) |t| _ = try win.printSegment(
-            .{ .text = t, .style = c.x.label_style },
-            .{ .col = win.cols() - title, .row = axis_row, .wrap = .none },
-        );
+        if (c.x.title) |t| try drawLabel(win, win.cols() - title, axis_row, title, t, c.x.label_style);
         // The y title stands over its line, moved left as far as it needs.
         if (top != 0) if (c.y.title) |t| {
-            _ = try win.printSegment(
-                .{ .text = t, .style = c.y.label_style },
-                .{ .col = @min(axis_col, win.cols() -| win.width(t)), .row = 0, .wrap = .none },
-            );
+            const taken = @min(win.width(t), win.cols());
+            try drawLabel(win, @min(axis_col, win.cols() - taken), 0, taken, t, c.y.label_style);
         };
 
         try c.drawYLabels(win, gutter, top, axis_row - top);
@@ -227,10 +222,7 @@ pub const Chart = struct {
         var row: u16 = 0;
         for (c.datasets) |d| {
             if (d.name.len == 0) continue;
-            _ = try box.printSegment(
-                .{ .text = d.name, .style = d.style },
-                .{ .row = row, .wrap = .none },
-            );
+            try drawLabel(box, 0, row, widest, d.name, d.style);
             row += 1;
         }
     }

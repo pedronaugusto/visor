@@ -50,7 +50,8 @@ pub const Keys = struct {
     /// Draws the strip on the window's first row. The columns between the
     /// keys are left as they are, so a strip drawn over a background keeps
     /// it.
-    pub fn draw(k: Keys, win: visor.Window) visor.DrawError!void {
+    pub fn draw(k: Keys, whole: visor.Window) visor.DrawError!void {
+        const win = whole.child(.{ .rows = 1 });
         if (win.rect().isEmpty()) return;
         const measure = win.screen().measure;
         const w = k.width(measure);
@@ -72,6 +73,25 @@ pub const Keys = struct {
 const testing = std.testing;
 const expect = @import("shakedown").expect;
 const Harness = @import("../testing/widget_harness.zig").Harness;
+
+test "a widget of one row draws on that row whatever its text holds" {
+    const Gauge = @import("gauge.zig").Gauge;
+    const LineGauge = @import("gauge.zig").LineGauge;
+    const Chart = @import("chart.zig").Chart;
+    var h: Harness = try .init(testing.allocator, 12, 3);
+    defer h.deinit();
+    const win = h.window();
+    try win.write(0, 1, "x", .{}, .none);
+    try (Keys{ .keys = &.{.{ .key = "q\nz", .label = "quit\nz" }}, .where = .left, .margin = 0 }).draw(win);
+    try (LineGauge{ .ratio = 1, .label = "a\nb" }).draw(win);
+    // The label is over the top row of these two.
+    try (Gauge{ .ratio = 0, .label = "a\nb", .style = .{ .bold = true } }).draw(win.child(.{ .rows = 1 }));
+    try h.expectFrame("     a\nx\n\n");
+
+    // The plot is the rows between the title and the axis.
+    try (Chart{ .datasets = &.{}, .y = .{ .title = "MB\nz" } }).draw(win);
+    try h.expectFrame("MB   a\n│\n└───────────\n");
+}
 
 test "the strip sits against the right edge, a margin in, gaps undrawn" {
     var h: Harness = try .init(testing.allocator, 24, 1);
