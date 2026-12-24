@@ -15,8 +15,6 @@ const corpus = @import("shakedown").corpus;
 const visor = @import("base.zig");
 
 const canvas_mod = @import("canvas.zig");
-const layout = @import("layout.zig");
-const Align = layout.Align;
 const Canvas = canvas_mod.Canvas;
 const Marker = canvas_mod.Marker;
 const Style = visor.Style;
@@ -28,7 +26,8 @@ pub const Axis = struct {
     bounds: [2]f64 = .{ 0, 1 },
     /// The marks along it, from the lowest value to the highest. The first
     /// sits at the low end and the last at the high end, and any in between
-    /// are spread evenly.
+    /// are spread evenly. One there is no room for beside those is left out,
+    /// the first drawn before the last and the last before the others.
     labels: []const []const u8 = &.{},
     /// A name for the side, drawn at its high end: the x axis's where its
     /// line ends, the y axis's on a row above the plot, left out when that
@@ -142,15 +141,33 @@ pub const Chart = struct {
     /// The y labels, right-aligned in the gutter beside the plot's `rows`
     /// rows from `top`, the first at the bottom.
     fn drawYLabels(c: Chart, win: visor.Window, gutter: u16, top: u16, rows: u16) visor.DrawError!void {
-        if (gutter == 0) return;
-        for (c.y.labels, 0..) |text, i| {
-            const row = top + rowFor(i, c.y.labels.len, rows);
-            const taken = @min(win.width(text), gutter);
-            _ = try win.printSegment(
-                .{ .text = text, .style = c.y.label_style },
-                .{ .col = gutter - taken, .row = row, .wrap = .none },
-            );
+        const n = c.y.labels.len;
+        if (gutter == 0 or n == 0) return;
+        const low = rowFor(0, n, rows);
+        const high = rowFor(n - 1, n, rows);
+        try c.drawYLabel(win, gutter, top + low, c.y.labels[0]);
+        if (high == low) return;
+        try c.drawYLabel(win, gutter, top + high, c.y.labels[n - 1]);
+        // Upwards from the first: a row is one label's.
+        var last = low;
+        for (c.y.labels[1 .. n - 1], 1..) |text, i| {
+            const row = rowFor(i, n, rows);
+            if (row == last) continue;
+            if (row == high) break;
+            try c.drawYLabel(win, gutter, top + row, text);
+            last = row;
         }
+    }
+
+    fn drawYLabel(c: Chart, win: visor.Window, gutter: u16, row: u16, text: []const u8) visor.DrawError!void {
+        const taken = @min(win.width(text), gutter);
+        try drawLabel(win, gutter - taken, row, taken, text, c.y.label_style);
+    }
+
+    /// One label in `cols` columns of one row.
+    fn drawLabel(win: visor.Window, col: u16, row: u16, cols: u16, text: []const u8, style: Style) visor.DrawError!void {
+        if (cols == 0) return;
+        _ = try win.child(.{ .col = col, .row = row, .cols = cols, .rows = 1 }).printSegment(.{ .text = text, .style = style }, .{ .wrap = .none });
     }
 
     /// The x labels on the row under the axis, the first at the left.
@@ -164,24 +181,28 @@ pub const Chart = struct {
         if (rows == 0 or row >= win.rows()) return;
         const room = win.cols() -| from;
         if (room == 0) return;
-        for (c.x.labels, 0..) |text, i| {
-            const taken = @min(win.width(text), room);
-            const where: Align = if (i == 0)
-                .left
-            else if (i + 1 == c.x.labels.len)
-                .right
-            else
-                .center;
-            const span = room -| 1;
-            const at: u16 = switch (where) {
-                .left => 0,
-                .right => room -| taken,
-                .center => @intCast(@as(u32, span) * i / (c.x.labels.len - 1) -| taken / 2),
-            };
-            _ = try win.printSegment(
-                .{ .text = text, .style = c.x.label_style },
-                .{ .col = from + at, .row = row, .wrap = .none },
-            );
+        const labels = c.x.labels;
+        if (labels.len == 0) return;
+        const style = c.x.label_style;
+        // The columns a label may take, a clear one kept beside each drawn.
+        var free: u32 = 0;
+        var end: u32 = room;
+        const first = @min(win.width(labels[0]), room);
+        try drawLabel(win, from, row, first, labels[0], style);
+        if (first != 0) free = @as(u32, first) + 1;
+        if (labels.len == 1) return;
+        const last = @min(win.width(labels[labels.len - 1]), room);
+        const last_at = room - last;
+        if (last != 0 and last_at >= free) {
+            try drawLabel(win, from + last_at, row, last, labels[labels.len - 1], style);
+            end = last_at -| 1;
+        }
+        for (labels[1 .. labels.len - 1], 1..) |text, i| {
+            const taken = win.width(text);
+            const at = @as(u64, room - 1) * i / (labels.len - 1) -| taken / 2;
+            if (taken == 0 or at < free or at + taken > end) continue;
+            try drawLabel(win, from + @as(u16, @intCast(at)), row, taken, text, style);
+            free = @intCast(at + taken + 1);
         }
     }
 
@@ -244,6 +265,29 @@ test "a chart draws its axes and its labels around the plot" {
         \\  0       10
         \\
     );
+}
+
+test "a chart too small for its labels draws those that stand clear" {
+    const Case = struct { cols: u16, rows: u16, frame: []const u8 };
+    for ([_]Case{
+        .{ .cols = 10, .rows = 4, .frame = " 25│\n-25│\n   └──────\n    0 1000\n" },
+        .{ .cols = 8, .rows = 3, .frame = "-25│\n   └────\n    0\n" },
+        .{ .cols = 16, .rows = 5, .frame = " 25│\n  0│\n-25│\n   └────────────\n    0   500 1000\n" },
+    }) |case| {
+        var h: Harness = try .init(testing.allocator, case.cols, case.rows);
+        defer h.deinit();
+        try (Chart{
+            .datasets = &.{},
+            .x = .{ .labels = &.{ "0", "500", "1000" } },
+            .y = .{ .labels = &.{ "-25", "0", "25" } },
+        }).draw(h.window());
+        try h.expectFrame(case.frame);
+    }
+    // More labels than rows: each row has one, the ends theirs.
+    var h: Harness = try .init(testing.allocator, 6, 4);
+    defer h.deinit();
+    try (Chart{ .datasets = &.{}, .y = .{ .labels = &.{ "a", "b", "c", "d", "e", "f", "g" } } }).draw(h.window());
+    try h.expectFrame("g│\nd│\na│\n └────\n");
 }
 
 test "a chart names each axis at its high end, clear of the labels and the plot" {
