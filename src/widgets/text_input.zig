@@ -8,10 +8,11 @@
 //!
 //! A row is a byte range of the text. Rows break at a newline, and before a
 //! word that would cross the width; a word wider than the row is cut between
-//! clusters. Every byte belongs to exactly one row — the spaces a break
-//! falls after and the newline a row ends on included — so a cursor anywhere
-//! in the text has a row and a column. That is why this is not `visor.wrap`,
-//! which swallows the spaces at a break.
+//! clusters. Spaces after a word that reached the edge stay in its row, past
+//! the width, and are not drawn. Every byte belongs to exactly one row — the
+//! spaces a break falls after and the newline a row ends on included — so a
+//! cursor anywhere in the text has a row and a column. That is why this is not
+//! `visor.wrap`, which swallows the spaces at a break.
 //!
 //! `Buffer` owns text being edited: insertion, deletion by the same motions
 //! the cursor moves by, a selection, and edits to undo and redo, every one of
@@ -65,7 +66,8 @@ pub const TextInput = struct {
     pub const Place = struct {
         /// Which row.
         row: usize,
-        /// Which column of it, in cells.
+        /// Which column of it, in cells. The width or more at the edge and
+        /// among the spaces past it.
         col: usize,
     };
 
@@ -107,14 +109,17 @@ pub const TextInput = struct {
                     return .{ .from = start, .to = i, .hard = true };
                 }
                 const w = visor.graphemeWidth(g, r.measure);
-                // A cluster wider than the whole row still takes a row: the
-                // alternative is a row that never ends.
-                if (used != 0 and used + w > r.cols) {
+                const space = g.len == 1 and g[0] == ' ';
+                // A space never crosses the width, it is where the row may
+                // break: the word before it reached the edge. A cluster wider
+                // than the whole row still takes a row: the alternative is a
+                // row that never ends.
+                if (!space and used != 0 and used + w > r.cols) {
                     const brk = if (last_space) |sp| sp + 1 else i;
                     r.own_at = brk;
                     return .{ .from = start, .to = brk };
                 }
-                if (g.len == 1 and g[0] == ' ') last_space = i;
+                if (space) last_space = i;
                 used += w;
             }
             r.done = true;
@@ -822,6 +827,25 @@ test "rows break at newlines and before a word that would cross the width" {
     try testing.expectEqualStrings("fghij", "abcdefghijkl"[cut[1].from..cut[1].to]);
 }
 
+test "a word that ends at the edge stays in its row, with the spaces after it" {
+    for ([_][]const u8{ "hello world ", "hello world", "hello  world", "hello \nworld", "a hello b" }, [_]u16{ 11, 5, 5, 5, 7 }, [_][]const []const u8{
+        &.{"hello world "}, &.{ "hello ", "world" }, &.{ "hello  ", "world" }, &.{ "hello ", "world" }, &.{ "a hello ", "b" },
+    }) |text, cols, want| {
+        const all = try allRows(text, cols);
+        defer testing.allocator.free(all);
+        try expect.equal(want.len, all.len);
+        for (want, all) |row, r| try testing.expectEqualStrings(row, text[r.from..r.to]);
+    }
+    // The cursor after the space is past the width, and is drawn at the edge.
+    try expect.equal(TextInput.Place{ .row = 0, .col = 6 }, TextInput.place("hello ", 5, .unicode, 6));
+    var h: Harness = try .init(testing.allocator, 5, 2);
+    defer h.deinit();
+    var state: TextInput.State = .{};
+    try (TextInput{ .text = "hello ", .cursor = 6 }).draw(h.window(), &state);
+    try expect.equal(@as(u16, 4), h.screen.cursor.col);
+    try expect.equal(@as(u16, 0), h.screen.cursor.row);
+}
+
 test "a wide cluster is two columns, and never splits or stalls a row" {
     const text = "ab\u{4e2d}\u{6587}cd";
     const two = try allRows(text, 3);
@@ -985,11 +1009,12 @@ fn layoutHolds(gpa: std.mem.Allocator, src: *Source, tally: ?*Tally) !void {
     while (it.next()) |r| : (count += 1) {
         try expect.equal(owned, r.from);
         try testing.expect(r.from <= r.to);
-        // No row is wider than the width unless one cluster alone is: a row
-        // over the width holds one cluster that takes columns, and any that
-        // take none beside it.
-        if (visor.width(t[r.from..r.to], measure) > cols) {
-            var g: visor.Graphemes = .init(t[r.from..r.to]);
+        // No row is wider than the width, but for the spaces it ends on,
+        // unless one cluster alone is: a row over the width holds one cluster
+        // that takes columns, and any that take none beside it.
+        const words = std.mem.trimEnd(u8, t[r.from..r.to], " ");
+        if (visor.width(words, measure) > cols) {
+            var g: visor.Graphemes = .init(words);
             var wide: usize = 0;
             while (g.next()) |cluster| {
                 if (visor.graphemeWidth(cluster, measure) != 0) wide += 1;
@@ -998,6 +1023,11 @@ fn layoutHolds(gpa: std.mem.Allocator, src: *Source, tally: ?*Tally) !void {
         }
         owned = it.own_at;
         if (!r.hard) try expect.equal(r.to, it.own_at);
+        // The spaces at a break are in the row it ends, not in the next.
+        if (!r.hard and !it.done) {
+            var g: visor.Graphemes = .init(t[r.to..]);
+            try testing.expect(!std.mem.eql(u8, " ", g.next().?));
+        }
     }
     try testing.expect(it.done);
     try expect.equal(t.len, owned);
