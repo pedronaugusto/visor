@@ -384,6 +384,55 @@ test "a leave whose write fails still restores the screen and the mode" {
     try expectMode(before, &pair);
 }
 
+test "modes turned off and not yet sent are undone by a panic and by a leave that fails" {
+    if (is_windows) return error.SkipZigTest;
+    const off = [_][]const u8{ "\x1b[?1000l", "\x1b[?1006l", "\x1b[?1004l", "\x1b[?2004l", "\x1b[<u" };
+    for ([_]bool{ true, false }) |panics| for ([_]@import("render.zig").Mode{ .alt, .@"inline" }) |mode| {
+        var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
+        defer pair.close(testing.io);
+        const terminal = try Terminal.open(testing.allocator, testing.io, .{
+            .file = try nearEnd(&pair),
+            .probe = null,
+            .mode = mode,
+            .caps = .{ .kitty_keyboard = true },
+            .modes = .{
+                .keyboard = .{ .disambiguate_escape_codes = true },
+                .mouse = .{ .motion = .press },
+                .focus = true,
+                .paste = true,
+            },
+        });
+        defer terminal.close(testing.io);
+        try terminal.writer().writeAll("<open>");
+        try terminal.flush(testing.io);
+        var seen: [4096]u8 = undefined;
+        _ = try sent(&pair, &seen, "<open>");
+
+        try terminal.setModes(.{});
+        if (panics) {
+            tty_mod.restoreGlobal();
+        } else {
+            try expect.failure(error.InputOutput, terminal.leave(Writes.planned(.fail)));
+        }
+        const undone = try sent(&pair, &seen, if (mode == .alt) "\x1b[?1049l" else "\n\r");
+        for (off) |sequence| try expect.equal(@as(usize, 1), std.mem.count(u8, undone, sequence));
+        // A mode is undone once: what is sent is owed no more.
+        try drain(&pair);
+    };
+
+    var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
+    defer pair.close(testing.io);
+    const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = null, .modes = .{ .focus = true } });
+    defer terminal.close(testing.io);
+    try terminal.setModes(.{});
+    try terminal.writer().writeAll("<off>");
+    try terminal.flush(testing.io);
+    var seen: [4096]u8 = undefined;
+    try testing.expect(std.mem.endsWith(u8, try sent(&pair, &seen, "<off>"), "\x1b[?1004l<off>"));
+    tty_mod.restoreGlobal();
+    try testing.expect(std.mem.find(u8, try sent(&pair, &seen, "\x1b[?1049l"), "\x1b[?1004l") == null);
+}
+
 test "an event that found no memory comes again" {
     if (is_windows) return error.SkipZigTest;
     var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});

@@ -146,6 +146,14 @@ pub const ModeCleanup = struct {
         return held;
     }
 
+    /// Everything `other` holds, held here too.
+    fn add(held: *ModeCleanup, other: ModeCleanup) void {
+        inline for (@typeInfo(ModeCleanup).@"struct".field_names) |name| {
+            const field = &@field(held, name);
+            if (@TypeOf(field.*) == bool) field.* = field.* or @field(other, name) else field.setUnion(@field(other, name));
+        }
+    }
+
     fn set(w: *Writer, held: *bool, number: u16, on: bool) Writer.Error!void {
         if (on) held.* = true;
         try morse.setMode(w, number, on);
@@ -313,6 +321,10 @@ pub const Renderer = struct {
     own_entered: ?Entered = null,
     /// Private: the modes a command may have turned on, which the way out turns off.
     cleanup: ModeCleanup = .{},
+    /// Private: what `cleanup` held before commands that may still wait in
+    /// the caller's memory, for the way back of a terminal that never gets
+    /// them (`internal.hold`).
+    unsent: ModeCleanup = .{},
     /// Private: the mode commands the writer accepted.
     own_written: ModeWrites = .{},
     /// Private: whether a complete frame has been written through this renderer.
@@ -673,6 +685,7 @@ pub const Renderer = struct {
         errdefer r.repaint();
         const caps = r.caps;
         r.cleanup = .init(caps, modes);
+        r.unsent = .{};
         r.own_written = .{};
         r.own_entered = .{
             .mode = mode,
@@ -2286,6 +2299,27 @@ pub const internal = struct {
         }
         try r.leave(out);
         try out.flush();
+    }
+
+    /// Before modes are changed through a writer that only collects: what the
+    /// way out undoes now, it undoes until `sent` says the terminal has the
+    /// change. A mode turned off in memory is on in the terminal until then.
+    pub fn hold(r: *Renderer) void {
+        r.unsent.add(r.cleanup);
+    }
+
+    /// The terminal has everything the renderer wrote.
+    pub fn sent(r: *Renderer) void {
+        r.unsent = .{};
+    }
+
+    /// `Renderer.leave` past what was collected and never sent: it undoes
+    /// what the terminal may have on, whether or not the command that turned
+    /// it off was written since `hold`.
+    pub fn leaveUnsent(r: *Renderer, out: *Writer) Renderer.Error!void {
+        r.cleanup.add(r.unsent);
+        r.unsent = .{};
+        return r.leave(out);
     }
 
     pub fn resizePrepared(r: *Renderer, prepared: *Renderer) void {

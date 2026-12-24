@@ -421,7 +421,7 @@ fn restoreSaved(was: Saved, renderer: ?*Renderer) Tty.Restored {
         var buffer: [512]u8 = undefined;
         var out: Writer = .fixed(&buffer);
         // A full buffer still holds the sequences that fit, which are written.
-        const whole = succeeded(r.leave(&out));
+        const whole = succeeded(render.internal.leaveUnsent(r, &out));
         const wrote = writeRaw(if (is_windows) was.output else was.handle, out.buffered());
         done.screen = whole and wrote.all and wrote.flags_back;
     }

@@ -349,6 +349,7 @@ pub const Terminal = struct {
     pub fn handle(t: *Terminal, io: Io, event: morse.Event) Allocator.Error!bool {
         const waiting = t.own_out.writer.end;
         const known = t.own_session.capabilities();
+        render.internal.hold(t.own_session.renderer());
         // Reports in pixels need the cell's size as well as the capability.
         if (event == .reply and event.reply == .window_size) t.fit_due = true;
         const due = t.own_session.handle(&t.own_out.writer, event, now(io)) catch |err| return outOfMemory(err);
@@ -360,6 +361,7 @@ pub const Terminal = struct {
     /// Fits the modes the program asked for to the terminal as it is known.
     fn fit(t: *Terminal) Allocator.Error!void {
         t.fit_due = true;
+        render.internal.hold(t.own_session.renderer());
         t.own_session.setModes(&t.own_out.writer, &t.own_input, t.asked) catch |err| return outOfMemory(err);
         t.fit_due = false;
     }
@@ -400,7 +402,8 @@ pub const Terminal = struct {
     /// Changes the input modes asked for. What the terminal lacks is left
     /// out, and asked for once it turns out to have it. Only what differs is
     /// written, with the next frame, so a program may call this for every
-    /// frame.
+    /// frame. A program that ends before it is sent still leaves the terminal
+    /// with every mode off.
     pub fn setModes(t: *Terminal, modes: render.Modes) Allocator.Error!void {
         t.asked = modes;
         try t.fit();
@@ -410,6 +413,7 @@ pub const Terminal = struct {
     /// change one field. The modes are fitted to it. Returns whether it
     /// changed anything, and so whether a frame is due.
     pub fn setCaps(t: *Terminal, caps: Caps) Allocator.Error!bool {
+        render.internal.hold(t.own_session.renderer());
         const changed = t.own_session.setCaps(&t.own_out.writer, caps) catch |err| return outOfMemory(err);
         if (changed or t.fit_due) try t.fit();
         return changed;
@@ -440,6 +444,7 @@ pub const Terminal = struct {
             w.end = rest;
         }
         while (sent < w.end) sent += try tty_mod.internal.writeSome(&t.own_tty, io, w.buffer[sent..w.end]);
+        render.internal.sent(t.own_session.renderer());
         if (w.buffer.len > kept_output) {
             t.own_out.deinit();
             t.own_out = .init(t.gpa);
