@@ -422,6 +422,33 @@ test "a table too wide for the window shares the room out and wraps its cells" {
     try expect.equal(@as(usize, 7), md(&doc).rowCount(18, .unicode));
 }
 
+test "a table in a list item has the room beside the item's text, and its marker where it comes first" {
+    const Case = struct { source: []const u8, cols: u16, rows: u16, frame: []const u8 };
+    for ([_]Case{
+        .{
+            .source = "1. x\n\n   | aaaa | bbbb |\n   |---|---|\n   | cccc | dddd |",
+            .cols = 12,
+            .rows = 7,
+            .frame = "1. x\n\n   aaa │ bbb\n   a   │ b\n   ────┼────\n   ccc │ ddd\n   c   │ d\n",
+        },
+        .{
+            .source = "- | aaaa | b |\n  |---|---|\n  | c | d |",
+            .cols = 9,
+            .rows = 4,
+            .frame = "- aaa │ b\n  a   │\n  ────┼──\n  c   │ d\n",
+        },
+        .{ .source = "- ***", .cols = 6, .rows = 1, .frame = "- ────\n" },
+    }) |case| {
+        var doc = try Document.init(t.allocator, case.source);
+        defer doc.deinit();
+        var h = try Harness.init(t.allocator, case.cols, case.rows);
+        defer h.deinit();
+        try md(&doc).draw(h.window());
+        try h.expectFrame(case.frame);
+        try expect.equal(@as(usize, case.rows), md(&doc).rowCount(case.cols, .unicode));
+    }
+}
+
 test "drawing a wrapped cell wraps each of its lines a fixed number of times, however many there are" {
     inline for (.{ 10, 100 }) |words| {
         var doc = try Document.init(t.allocator, "| a | b |\n| - | - |\n| " ++ shakedown.corpus.repeat("lengthy ", words) ++ "| x |");

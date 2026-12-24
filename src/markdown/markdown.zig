@@ -82,34 +82,33 @@ pub const Markdown = struct {
                 .rule => m.theme.rule,
                 else => m.theme.prose,
             };
+            if (row.first and block.marker.len > 0) _ = try win.printSegment(.{ .text = block.marker, .style = m.theme.list }, .{ .col = prefix, .row = y, .wrap = .none });
+            if (block.task) |done| if (row.first) {
+                _ = try win.printSegment(.{
+                    .text = if (done) "[x]" else "[ ]",
+                    .style = if (done) m.theme.task_done else m.theme.task,
+                }, .{ .col = @intCast(@min(prefix + block.marker.len, win.cols())), .row = y, .wrap = .none });
+            };
+            const x: u16 = @intCast(@min(contentColumn(block), win.cols()));
             if (block.kind == .rule) {
-                try (Rule{ .style = style }).draw(win.child(.{ .col = prefix, .row = y, .rows = 1 }));
+                try (Rule{ .style = style }).draw(win.child(.{ .col = x, .row = y, .rows = 1 }));
                 continue;
             }
             if (row.table) |line| {
-                try m.drawTableLine(win, y, prefix, row, line, rows.columns(), lines, &reading);
+                try m.drawTableLine(win, y, x, row, line, rows.columns(), lines, &reading);
                 continue;
-            }
-            if (row.first and block.marker.len > 0) _ = try win.printSegment(.{ .text = block.marker, .style = m.theme.list }, .{ .col = prefix, .row = y, .wrap = .none });
-            var x: u32 = @min(@as(u32, prefix) + block.marker.len, win.cols());
-            if (block.task) |done| {
-                if (row.first) _ = try win.printSegment(.{
-                    .text = if (done) "[x]" else "[ ]",
-                    .style = if (done) m.theme.task_done else m.theme.task,
-                }, .{ .col = @intCast(x), .row = y, .wrap = .none });
-                x = @min(x + task_width, win.cols());
             }
             _ = try m.drawText(win, x, y, win.cols(), row.text, row.start, row.spans, style, block.kind == .code);
         }
     }
 
-    /// One row of a table: its cells' lines side by side, or the rule under
-    /// the header. `reading` is where the row before it left each column's
-    /// cell, for a row that is not its table row's first line.
-    fn drawTableLine(m: Markdown, win: visor.Window, y: u16, prefix: u16, row: VisualRow, line: VisualTableLine, widths: []const u16, lines: Lines, reading: *[table_columns]cells.Lines) visor.DrawError!void {
+    /// One row of a table, from column `from`: its cells' lines side by side,
+    /// or the rule under the header. `reading` is where the row before it left
+    /// each column's cell, for a row that is not its table row's first line.
+    fn drawTableLine(m: Markdown, win: visor.Window, y: u16, from: u16, row: VisualRow, line: VisualTableLine, widths: []const u16, lines: Lines, reading: *[table_columns]cells.Lines) visor.DrawError!void {
         const table = row.block.table.?;
         const doc = m.document;
-        var x: u32 = prefix;
+        var x: u32 = from;
         for (widths, 0..) |w, c| {
             if (x >= win.cols()) return;
             const last = c + 1 == widths.len;
@@ -231,6 +230,12 @@ const Lines = struct {
 
 /// Columns a task's mark and the space after it take.
 const task_width = 4;
+
+/// The column a block's own content begins at: past the bars of the quotes
+/// around it, the items it is in, its marker and its task's mark.
+fn contentColumn(b: reader.Block) u64 {
+    return @as(u64, b.depth) * 2 + b.indent + b.marker.len + @as(u64, if (b.task != null) task_width else 0);
+}
 
 /// Which line of which row of a table a visual row is.
 const VisualTableLine = struct {
@@ -414,8 +419,8 @@ pub const RowIterator = struct {
             if (it.table) |t| if (t.block != it.block) {
                 it.table = null;
             };
-            if (b.kind == .table) return it.tableRow(b, @as(u64, b.depth) * 2);
-            const prefix = @as(u64, b.depth) * 2 + b.indent + b.marker.len + @as(u64, if (b.task != null) task_width else 0);
+            const prefix = contentColumn(b);
+            if (b.kind == .table) return it.tableRow(b, prefix);
             if ((b.kind != .prose and b.kind != .heading) or prefix >= it.cols) {
                 const r = it.row(b, b.start, b.end, true);
                 it.block += 1;
