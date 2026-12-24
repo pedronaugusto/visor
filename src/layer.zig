@@ -544,6 +544,9 @@ pub const Layers = struct {
     sixel_cursor_right: bool = false,
     /// Private: the picture protocol the last frame was emitted under.
     protocol: ?Caps.Pictures = null,
+    /// Private: the grid the renderer draws, outside which no picture is
+    /// placed; null for a caller of `emit` that never named one.
+    grid: ?geom.Size = null,
     /// Private: whether the grid's first row is the terminal's saved cursor
     /// and not its first row, which is where an inline screen stands.
     from_origin: bool = false,
@@ -1136,7 +1139,11 @@ pub const Layers = struct {
 
         // Here: a placement command, which replaces whatever was at the same
         // image and placement id without flicker.
-        for (l.declared.items, 0..) |now, i| {
+        var i: usize = 0;
+        for (l.declared.items) |now| {
+            if (!l.onGrid(now)) continue;
+            // Its place in `shown` once the frame is committed.
+            defer i += 1;
             if (l.image(now.image)) |rec| if (rec.protocol != .kitty) continue;
             if (!l.replace_all) if (findSameIndex(l.shown.items, now)) |before_i| {
                 const before = l.shown.items[before_i];
@@ -1149,7 +1156,7 @@ pub const Layers = struct {
         // Gone: name the one placement rather than everything on screen, and
         // keep the image's pixels, because the program may show it again.
         for (l.shown.items) |was| {
-            if (findSameIndex(l.declared.items, was) != null) continue;
+            if (findSameIndex(l.declared.items, was)) |now| if (l.onGrid(l.declared.items[now])) continue;
             try writeDelete(w, was);
             written += 1;
         }
@@ -1179,6 +1186,15 @@ pub const Layers = struct {
             }
             try l.deleteImage(w, id);
             freed += 1;
+        }
+        // A picture outside the grid was not placed, so it is not shown.
+        if (caps.pictures() == .kitty) {
+            var kept: usize = 0;
+            for (l.declared.items) |layer| if (l.onGrid(layer)) {
+                l.declared.items[kept] = layer;
+                kept += 1;
+            };
+            l.declared.shrinkRetainingCapacity(kept);
         }
         l.replace_all = false;
         l.inline_dirty = false;
@@ -1215,7 +1231,8 @@ pub const Layers = struct {
         l.declared.clearRetainingCapacity();
     }
 
-    /// How many layers the terminal is showing.
+    /// How many layers the terminal is showing. On a kitty terminal one that
+    /// begins outside the grid is not among them.
     pub fn count(l: *const Layers) usize {
         return l.shown.items.len;
     }
@@ -1264,6 +1281,13 @@ pub const Layers = struct {
     //=====================================================================
     // The commands.
     //=====================================================================
+
+    /// Whether a layer begins on the grid. One that does not has no cell to
+    /// be placed at: the terminal would put it at the nearest edge.
+    fn onGrid(l: *const Layers, layer: Layer) bool {
+        const grid = l.grid orelse return true;
+        return layer.rect.col < grid.cols and layer.rect.row < grid.rows;
+    }
 
     /// Puts the cursor on a cell of the grid. An inline screen's rows have no
     /// number the program knows, so there the way goes over the saved origin,

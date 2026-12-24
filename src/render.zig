@@ -544,6 +544,7 @@ pub const Renderer = struct {
         const printing: ?*Screen = if (above) |lines| (if (lines.dimensions().rows != 0) lines else null) else null;
         if (layers) |l| {
             l.size.cells = s.dimensions();
+            l.grid = s.dimensions();
             l.from_origin = r.region != null;
             if (l.pen_moved) {
                 r.own_cursor = null;

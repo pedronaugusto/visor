@@ -93,6 +93,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Pictures on an inline screen are placed on the screen's own rows. They were placed at absolute rows of the terminal, over what the shell had written before, in every picture protocol; `Layers.clear` blanked cells there too. After `Layers.clear` the next frame's text lands in its place and its style.
 - A picture keeps its place above the others after `Layers.deleteImage` takes one from under it. A new picture declared above it could be drawn below it.
 - Sixel and iTerm2 pictures declared in another order are drawn again in it. A frame that only swapped two overlapping pictures wrote nothing.
+- A kitty picture that begins outside the grid is not placed, as with sixel and iTerm2 pictures, and one that was on the grid is taken down when it leaves it. The terminal drew such a picture at its nearest edge.
 
 ## [0.6.1] - 2026-12-20
 

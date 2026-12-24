@@ -129,6 +129,37 @@ test "a layer that moved is replaced rather than deleted and placed again" {
     try testing.expect(std.mem.find(u8, f.written(), "a=p") != null);
 }
 
+test "a layer that begins outside the grid is not placed, and one that went there is deleted" {
+    var f: Fixture = try .init(testing.allocator, 20, 6);
+    defer f.deinit();
+    const above: Layer = .{ .image = .fromRaw(2), .rect = .{ .cols = 2, .rows = 1 }, .order = .{ .z = 1 } };
+    var layer: Layer = .{ .image = .fromRaw(1), .rect = .{ .col = 0, .row = 9, .cols = 4, .rows = 2 } };
+
+    // Past the last row, and past the last column.
+    for ([_]Rect{ .{ .row = 9, .cols = 4, .rows = 2 }, .{ .row = 6, .cols = 4, .rows = 2 }, .{ .col = 20, .cols = 4, .rows = 2 } }) |rect| {
+        layer.rect = rect;
+        try f.layers.declare(layer);
+        try expect.equal(@as(u32, 0), (try f.draw()).placements);
+        try expect.equal(@as(usize, 0), f.layers.count());
+    }
+
+    // On the grid, away from it, and nothing more to say while it stays.
+    layer.rect = .{ .row = 2, .cols = 4, .rows = 2 };
+    try f.layers.declare(layer);
+    try f.layers.declare(above);
+    try expect.equal(@as(u32, 2), (try f.draw()).placements);
+    layer.rect.row = 6;
+    try f.layers.declare(layer);
+    try f.layers.declare(above);
+    _ = try f.draw();
+    try testing.expect(std.mem.find(u8, f.written(), "a=d,q=2,d=i,i=1,p=1") != null);
+    try testing.expect(std.mem.find(u8, f.written(), "a=p,q=2,i=1,") == null);
+    try expect.equal(@as(usize, 1), f.layers.count());
+    try f.layers.declare(layer);
+    try f.layers.declare(above);
+    try expect.equal(@as(usize, 0), (try f.draw()).bytes);
+}
+
 test "a layer that left is deleted by name and its bytes are kept" {
     var f: Fixture = try .init(testing.allocator, 20, 6);
     defer f.deinit();
