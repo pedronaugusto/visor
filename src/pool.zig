@@ -381,7 +381,7 @@ fn appendEnd(current: usize, added: usize) Allocator.Error!aegis.units.Bytes(u32
 /// reallocation. Empty slices need no preservation.
 // Addresses are compared to preserve a borrowed slice across
 // growth; the result is only a local offset, never a public identity or pointer.
-fn aliasOffset(storage: []const u8, bytes: []const u8) ?usize {
+pub fn aliasOffset(storage: []const u8, bytes: []const u8) ?usize {
     if (bytes.len == 0 or storage.len == 0) return null;
     const base = @intFromPtr(storage.ptr); // safe: compared as numbers, never dereferenced
     const at = @intFromPtr(bytes.ptr); // safe: compared as numbers, never dereferenced

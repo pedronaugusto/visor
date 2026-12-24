@@ -24,6 +24,7 @@
 const builtin = @import("builtin");
 const std = @import("std");
 const visor = @import("base.zig");
+const aliasOffset = @import("../pool.zig").aliasOffset;
 
 const Style = visor.Style;
 
@@ -424,7 +425,8 @@ pub const TextInput = struct {
             b.* = undefined;
         }
 
-        /// The text, borrowed until the next edit.
+        /// The text, borrowed until the next edit, which may be given it: a
+        /// part of the text can be inserted, or can replace the whole.
         pub fn text(b: *const Buffer) []const u8 {
             return b.own_text.items;
         }
@@ -564,9 +566,14 @@ pub const TextInput = struct {
         /// after the text was sent, say. Nothing changes when the allocation
         /// fails.
         pub fn reset(b: *Buffer, bytes: []const u8) std.mem.Allocator.Error!void {
-            try b.own_text.ensureTotalCapacity(b.gpa, bytes.len);
-            b.own_text.clearRetainingCapacity();
-            b.own_text.appendSliceAssumeCapacity(bytes);
+            if (aliasOffset(b.own_text.items, bytes)) |own| {
+                @memmove(b.own_text.items[0..bytes.len], b.own_text.items[own..][0..bytes.len]);
+                b.own_text.shrinkRetainingCapacity(bytes.len);
+            } else {
+                try b.own_text.ensureTotalCapacity(b.gpa, bytes.len);
+                b.own_text.clearRetainingCapacity();
+                b.own_text.appendSliceAssumeCapacity(bytes);
+            }
             b.own_cursor = bytes.len;
             b.anchor = null;
             b.goal = null;
@@ -661,12 +668,17 @@ pub const TextInput = struct {
             b.goal = null;
         }
 
-        /// `text[from..to]` replaced by `bytes`, recorded first. Nothing
-        /// changes when an allocation fails.
+        /// `text[from..to]` replaced by `bytes`, which may be part of the
+        /// text, recorded first. Nothing changes when an allocation fails.
         fn replace(b: *Buffer, from: usize, to: usize, bytes: []const u8, kind: Kind) std.mem.Allocator.Error!void {
+            const own = aliasOffset(b.own_text.items, bytes);
             try b.own_text.ensureUnusedCapacity(b.gpa, bytes.len -| (to - from));
-            try b.record(from, b.own_text.items[from..to], bytes, kind);
-            b.own_text.replaceRangeAssumeCapacity(from, to - from, bytes);
+            const put = if (own) |offset| b.own_text.items[offset..][0..bytes.len] else bytes;
+            try b.record(from, b.own_text.items[from..to], put, kind);
+            // From the history, which ends with them: there the text moving
+            // does not move them.
+            b.own_text.replaceRangeAssumeCapacity(from, to - from, b.bytes.items[b.bytes.items.len - bytes.len ..]);
+            b.trim();
             b.own_cursor = from + bytes.len;
             b.anchor = null;
             b.goal = null;
@@ -674,6 +686,8 @@ pub const TextInput = struct {
             b.assertState();
         }
 
+        /// Keeps an edit in the history, its inserted bytes last in `bytes`,
+        /// before `trim` drops what is over the limit.
         fn record(b: *Buffer, at_: usize, removed: []const u8, inserted: []const u8, kind: Kind) std.mem.Allocator.Error!void {
             const gpa = b.gpa;
             // The edits that were undone go when a new one is made.
@@ -721,8 +735,6 @@ pub const TextInput = struct {
                 });
                 b.done += 1;
             }
-            b.trim();
-            aegis.assert.invariant(b.bytes.items.len <= b.history_limit, "b.bytes.items.len <= b.history_limit");
         }
 
         /// Whether an edit joins the last one: typing that goes on where the
@@ -761,6 +773,7 @@ pub const TextInput = struct {
             b.done -= drop;
             // The last edit is gone when it alone was too large.
             if (b.done == 0) b.open = false;
+            aegis.assert.invariant(b.bytes.items.len <= b.history_limit, "b.bytes.items.len <= b.history_limit");
         }
     };
 };
@@ -1351,6 +1364,36 @@ test "an edit that cannot allocate changes nothing" {
             try b.replaceAll("x");
         }
     }.run, .{});
+}
+
+test "a buffer takes a part of its own text" {
+    var no_resize: NoResize = .init(testing.allocator);
+    const long = "the quick brown fox jumps over the lazy dog, and the dog sleeps on beside the quick brown fox";
+    // With the edit kept, and with one too large to keep.
+    for ([_]usize{ 1 << 20, 16 }) |limit| {
+        var b: Edited = try .initText(no_resize.allocator(), long);
+        defer b.deinit();
+        b.history_limit = limit;
+        try b.insert(b.text());
+        try testing.expectEqualStrings(long ++ long, b.text());
+        try expect.equal(limit > 16, try b.undo());
+        b.moveTo(4, false);
+        if (limit > 16) {
+            try b.insert(b.text()[0..9]);
+            try testing.expectEqualStrings("the the quick" ++ long[4..], b.text());
+            try testing.expect(try b.undo());
+            try testing.expectEqualStrings(long, b.text());
+        }
+        const whole = try testing.allocator.dupe(u8, b.text());
+        defer testing.allocator.free(whole);
+        try b.replaceAll(b.text()[1..]);
+        try testing.expectEqualStrings(whole[1..], b.text());
+        try b.replaceAll(b.text()[0 .. b.text().len - 1]);
+        try testing.expectEqualStrings(whole[1 .. whole.len - 1], b.text());
+        try b.reset(b.text()[3..]);
+        try testing.expectEqualStrings(whole[4 .. whole.len - 1], b.text());
+        try testing.expect(!b.canUndo());
+    }
 }
 
 test "a failed edit leaves the text, the cursor and the history as they were" {
