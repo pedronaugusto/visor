@@ -69,8 +69,10 @@ pub const Tabs = struct {
         return @intCast(@min(end, std.math.maxInt(u16)));
     }
 
-    /// Draws the titles on the window's first row.
-    pub fn draw(t: Tabs, win: visor.Window) visor.DrawError!void {
+    /// Draws the titles on the window's first row, and on no other: a title
+    /// ends at a newline in it.
+    pub fn draw(t: Tabs, whole: visor.Window) visor.DrawError!void {
+        const win = whole.child(.{ .rows = 1 });
         if (win.rect().isEmpty()) return;
         var spans = t.spanIterator(win.screen().measure);
         while (spans.next()) |span| {
@@ -178,6 +180,16 @@ test "titles are measured the way the screen measures" {
 }
 
 const sign = "\u{26a0}\u{fe0f}";
+
+test "a title with a newline leaves the row under the tabs alone" {
+    var h: Harness = try .init(testing.allocator, 8, 2);
+    defer h.deinit();
+    try h.window().write(0, 1, "x", .{}, .none);
+    try (Tabs{ .titles = &.{ "a\nb", "c" }, .divider = "|\n-", .padding = 0 }).draw(h.window());
+    try testing.expectEqualStrings("a", h.screen.textAt(0, 0));
+    try testing.expectEqualStrings("x", h.screen.textAt(0, 1));
+    for (1..8) |col| try testing.expectEqualStrings(" ", h.screen.textAt(@intCast(col), 1));
+}
 
 test "a divider with no style is a gap left as it was" {
     var h: Harness = try .init(testing.allocator, 8, 1);
