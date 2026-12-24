@@ -117,6 +117,10 @@ pub const Terminal = struct {
         /// succeeds; it stays the caller's when `open` fails. Null opens the
         /// program's controlling terminal.
         file: ?Io.File = null,
+        /// The most cells a size may have to be taken; the terminal stays at
+        /// its last size when it reports more. `Session.setMaxCells` says
+        /// what they cost.
+        max_cells: usize = Session.max_cells,
 
         /// The startup probe. Negative spans are zero.
         pub const Probe = struct {
@@ -162,8 +166,9 @@ pub const Terminal = struct {
     /// first, in the order they came. An answer that comes later is folded in
     /// by `next` or `handle`, whenever it comes.
     ///
-    /// A size of zero, or one the system will not tell, starts the grid at 80
-    /// columns by 24 rows until the terminal says otherwise.
+    /// A size of zero, one of more cells than `Options.max_cells`, or one the
+    /// system will not tell, starts the grid at 80 columns by 24 rows until the
+    /// terminal says otherwise.
     ///
     /// A failure undoes what was done: the terminal is in the mode it was
     /// found in, off the screen, with nothing left allocated.
@@ -178,8 +183,9 @@ pub const Terminal = struct {
 
         t.own_tty = if (options.file) |file| .adopt(file) else try .open(io);
         errdefer tty_mod.internal.giveBack(&t.own_tty, io);
-        t.own_session = try .init(gpa, startSize(t.own_tty.size(io)), asking.questions);
+        t.own_session = try .init(gpa, startSize(t.own_tty.size(io), options.max_cells), asking.questions);
         errdefer t.own_session.deinit();
+        t.own_session.setMaxCells(options.max_cells);
         // Undone before the session goes: the way back uses its renderer.
         errdefer _ = t.own_tty.restore();
 
@@ -212,11 +218,11 @@ pub const Terminal = struct {
     }
 
     /// The size `open` starts the grid at.
-    fn startSize(told: Tty.SizeError!Winsize) Winsize {
+    fn startSize(told: Tty.SizeError!Winsize, max_cells: usize) Winsize {
         // One it will not tell is corrected by the probe's answer; a file that
         // is no terminal is refused by raw mode, next.
         const ws = told catch return unknown_size;
-        return if (ws.cells.cols == 0 or ws.cells.rows == 0) unknown_size else ws;
+        return if (ws.cells.isEmpty() or ws.cells.area() > max_cells) unknown_size else ws;
     }
 
     /// Takes the screen with what the program knows of the terminal.

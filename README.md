@@ -424,6 +424,12 @@ after an answer turns on what the terminal turned out to have. `input` is null
 for a program with no `Tty`, serving a screen over a connection, which gives its
 own `morse.KeyParser` the unit: `parser.mouse_pixels = session.mousePixels()`.
 
+**A reported size is taken up to a number of cells.** What a terminal says its
+size is decides what is allocated, 64 bytes a cell over the two grids, so a
+size of more than `Session.max_cells`, 1048576, is left out and the grids stay
+as they are. `Session.setMaxCells` and `Terminal.Options.max_cells` set another
+number, lower for a screen served to many connections.
+
 `ProbeWait.init(now, timeout, quiet).remaining(probe, now)` gives the next
 read's budget as a `std.Io.Duration`, or null when done; `now` is a
 `std.Io.Timestamp` and the spans are `std.Io.Duration`s. It owns no clock or read: an early
@@ -775,7 +781,7 @@ its own.
 | What the terminal can do | `Caps`, `Caps.measure`, `Caps.Pictures`, `Caps.pictures`, `Caps.termProgram`, `Caps.Probe` — `init`, `questions`, `capabilities`, `hasAnswered`, `lastAnswer`, `write`, `feed`, `complete`, `settled`. |
 | Pictures | `Image`, `Image.State`, `Image.state`, `Layer`, `Layer.Order`, `Layers` — `init`, `deinit`, `images`, `declarations`, `placements`, `hasFrameWork`, `answerPolicy`, `fallbackCount`, `configureSharedMemory`, `configureSize`, `storeSixel`, `storeIterm`, `inlineChanged`, `transmit`, `prepare`, `transmitPrepared`, `discardPrepared`, `ready`, `ack`, `deleteImage`, `deleteAll`, `retire`, `declare`, `undeclare`, `image`, `clear`, `repaint`, `count`, `emit`, `commitFrame` — `Transmit`, `Replacement` — `send`, `prepare`, `sendPrepared`, `Sent`, `settle`, `declare`, `canSend`, `current`, `pending`, `takeDirty`, `retire` — `ImageIds`. |
 | This program's terminal | `Terminal`: `open`, `close`, `leave`, `next`, `read`, `handle`, `begin`, `present`, `printAbove`, `setModes`, `setCaps`, `setRows`, `writer`, `flush`, `capabilities`, `windowSize`, `layers`, `session`, `probe_id`. `Terminal.Options`, `Terminal.Options.Probe`, `Terminal.WriteError`, `ReadError`, `OpenError`, `FrameError`, `PrintError`, `LeaveError`. |
-| Its parts | `Tty` — `open`, `adopt`, `close`, `raw`, `restore`, `size`, `writer`, `read`, `inputFile`, `watchResize`, `unwatchResize`, `resized`, `resizeWake`, `drainResize`. `restoreGlobal`, `Panic`. `Input` — `init`, `next`, `Input.Options`. `Winsize` — `cellSize`, `locate`, `update`, `resized` — `Pixels`, `CellSize`, `MouseLocation`. `Session` — `init`, `deinit`, `screen`, `renderer`, `layers`, `windowSize`, `capabilities`, `probe`, `setCaps`, `enter`, `setModes`, `mousePixels`, `setRows`, `leave`, `handle`, `resize`, `draw` — `ProbeWait`. |
+| Its parts | `Tty` — `open`, `adopt`, `close`, `raw`, `restore`, `size`, `writer`, `read`, `inputFile`, `watchResize`, `unwatchResize`, `resized`, `resizeWake`, `drainResize`. `restoreGlobal`, `Panic`. `Input` — `init`, `next`, `Input.Options`. `Winsize` — `cellSize`, `locate`, `update`, `resized` — `Pixels`, `CellSize`, `MouseLocation`. `Session` — `init`, `deinit`, `screen`, `renderer`, `layers`, `windowSize`, `capabilities`, `probe`, `setCaps`, `enter`, `setModes`, `mousePixels`, `setRows`, `leave`, `handle`, `setMaxCells`, `resize`, `draw`, and `max_cells` — `ProbeWait`. |
 | Testing your own screens | `Term` — `init`, `deinit`, `setMeasure`, `feed`, `screen`, `position`, `savedCursor`, `graphics`, `resize`, `dump`, `dumpStyles`, `DumpStylesError`. `expectScreensEqual`, `dumpScreen` and `DumpOptions`, `dumpScreenStyles`, `firstDifference`. |
 | Everything under it | `visor.morse` and `visor.reactor`, whole. |
 

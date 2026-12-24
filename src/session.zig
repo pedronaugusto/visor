@@ -91,6 +91,12 @@ pub const Session = struct {
     own_rows: ?u16 = null,
     /// Private: an in-band report also confirms a size already seen by a signal.
     resize_report: bool = false,
+    /// Private: the most cells a reported size may have.
+    own_max_cells: usize = max_cells,
+
+    /// The most cells a terminal may report until `setMaxCells` says
+    /// otherwise: 1048576, some forty times a large window's.
+    pub const max_cells: usize = 1 << 20;
 
     /// The grid borrowed for painting. Its storage lives until resize or deinit.
     /// Resize this session through `resize` and `setRows`, so both grids
@@ -240,6 +246,26 @@ pub const Session = struct {
         s.own_rows = rows;
     }
 
+    /// The most cells a size reported from now on may have. The session keeps
+    /// two grids of 32 bytes a cell, so what the other end of a connection can
+    /// make it allocate is 64 bytes times this. A larger size is taken as not
+    /// reported: the grids stay as they are. The size `init` is given is the
+    /// caller's and is not held to it.
+    pub fn setMaxCells(s: *Session, cells: usize) void {
+        s.own_max_cells = cells;
+    }
+
+    /// Notes a size the terminal reported for the next `resize`. False when
+    /// it has more cells than the session takes.
+    fn takeSize(s: *Session, event: morse.Event) bool {
+        var next = s.own_pending orelse s.ws;
+        _ = next.update(event);
+        if (next.cells.area() > s.own_max_cells) return false;
+        s.own_pending = next;
+        s.resize_report = true;
+        return true;
+    }
+
     /// The size both grids take on a terminal `terminal` cells big.
     fn gridSize(s: *const Session, terminal: geom.Size) geom.Size {
         const asked = s.own_rows orelse return terminal;
@@ -254,7 +280,8 @@ pub const Session = struct {
     }
 
     /// Folds terminal housekeeping in, returning whether another frame is
-    /// due. Size reports are coalesced until `resize`; caps and graphics
+    /// due. Size reports are coalesced until `resize`, those of more cells
+    /// than `setMaxCells` allows left out; caps and graphics
     /// replies are applied now. Keys, text and application policy stay with
     /// the caller. `now` comes from the caller's clock for the probe.
     /// A probe answer changes only the capabilities it changed in the probe:
@@ -272,21 +299,11 @@ pub const Session = struct {
         // resize or acknowledgement when capability output needs a retry.
         var redraw = false;
         switch (event) {
-            .resize => {
-                var next = s.own_pending orelse s.ws;
-                _ = next.update(event);
-                s.own_pending = next;
-                s.resize_report = true;
-                redraw = true;
-            },
+            .resize => redraw = s.takeSize(event),
             .reply => |reply| switch (reply) {
                 .window_size => |report| {
                     if (report.what == .text_area_cells) {
-                        var next = s.own_pending orelse s.ws;
-                        _ = next.update(event);
-                        s.own_pending = next;
-                        s.resize_report = true;
-                        redraw = true;
+                        redraw = s.takeSize(event);
                     } else if (s.own_pending) |*next| redraw = next.update(event) or redraw else redraw = s.ws.update(event) or redraw;
                 },
                 .graphics => |response| {
@@ -602,6 +619,34 @@ test "the probe wait keeps DA1 quiet time and the overall deadline on caller tim
 /// Tests only. Every allocation-failure check runs over it: each growth is then an
 /// allocation in every run, so the count of allocations to fail repeats.
 const NoResize = @import("shakedown").alloc.NoResize;
+
+test "a reported size with more cells than the session takes changes nothing" {
+    // An allocator with room for the renderer's cache and the sizes taken,
+    // and for no other.
+    const room = try testing.allocator.alloc(u8, @sizeOf(render.StyleSequenceCache) + 64 * 1024);
+    defer testing.allocator.free(room);
+    var fixed: std.heap.FixedBufferAllocator = .init(room);
+    var s = try Session.init(fixed.allocator(), .{ .cells = .{ .cols = 8, .rows = 3 } }, .{ .graphics_id = try morse.graphics.QueryImageId.fromRaw(1) });
+    defer s.deinit();
+    var sink: Writer.Discarding = .init(&.{});
+    const most = std.math.maxInt(u16);
+    for ([_]morse.Event{
+        .{ .resize = .{ .cols = most, .rows = most } },
+        .{ .resize = .{ .cols = std.math.maxInt(u32), .rows = 17 } },
+        .{ .reply = morse.Reply.parse("\x1b[8;65535;65535t").? },
+    }) |event| {
+        try testing.expect(!try s.handle(&sink.writer, event, ms(0)));
+        try testing.expect(!try s.resize(&sink.writer));
+        try expect.equal(@as(geom.Size, .{ .cols = 8, .rows = 3 }), s.screen().dimensions());
+    }
+    // One size too many does not lose the one before it.
+    s.setMaxCells(20);
+    try testing.expect(try s.handle(&sink.writer, .{ .resize = .{ .cols = 10, .rows = 2 } }, ms(0)));
+    try testing.expect(!try s.handle(&sink.writer, .{ .resize = .{ .cols = 7, .rows = 3 } }, ms(0)));
+    try testing.expect(try s.resize(&sink.writer));
+    try expect.equal(@as(geom.Size, .{ .cols = 10, .rows = 2 }), s.screen().dimensions());
+    try expect.equal(s.windowSize().cells, s.screen().dimensions());
+}
 
 test "a failed session resize keeps both grids and their borrowed content together" {
     var no_resize: NoResize = .init(testing.allocator);

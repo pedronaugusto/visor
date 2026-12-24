@@ -478,6 +478,17 @@ test "a terminal that will not say its size starts at 80 by 24" {
     try expect.equal(@as(u16, 24), (try terminal.begin()).dimensions().rows);
 }
 
+test "a terminal of more cells than the program takes starts at 80 by 24" {
+    if (is_windows) return error.SkipZigTest;
+    for ([_]usize{ 100 * 40, 100 * 40 - 1 }, [_]u16{ 100, 80 }) |most, cols| {
+        var pair = try conduit.Pty.open(testing.allocator, testing.io, .{ .rows = 40, .cols = 100 });
+        defer pair.close(testing.io);
+        const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = null, .max_cells = most });
+        defer terminal.close(testing.io);
+        try expect.equal(cols, (try terminal.begin()).dimensions().cols);
+    }
+}
+
 test "an inline terminal takes the rows asked for and prints above them" {
     if (is_windows) return error.SkipZigTest;
     var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
