@@ -4,7 +4,8 @@
 const std = @import("std");
 const morse = @import("dependencies.zig").morse;
 const aegis = @import("dependencies.zig").aegis;
-const Screen = @import("screen.zig").Screen;
+const screen_mod = @import("screen.zig");
+const Screen = screen_mod.Screen;
 const render = @import("render.zig");
 const Renderer = render.Renderer;
 const input_mod = @import("input.zig");
@@ -159,13 +160,17 @@ pub const Session = struct {
     /// What the probe learns later is merged into it field by field (see
     /// `handle`), so an override set here outlives a late answer.
     /// Success supersedes pending learned policy; failure keeps it retryable.
+    ///
+    /// Where text is measured another way by it, so is what `screen` holds: a
+    /// grapheme that takes another width keeps its place if it fits there,
+    /// over a blank to its right if it needs one, and becomes a blank if not.
     pub fn setCaps(s: *Session, w: *Writer, caps: Caps) Error!bool {
         const changed = !std.meta.eql(s.capabilities(), caps);
         try s.own_renderer.setCaps(w, caps);
         // A successful explicit policy also supersedes a queued probe change.
         s.pending_caps = null;
         if (!changed) return false;
-        s.own_screen.measure = caps.measure();
+        if (!std.meta.eql(s.own_screen.measure, caps.measure())) screen_mod.internal.remeasure(&s.own_screen, caps.measure());
         s.own_layers.repaint();
         return true;
     }
@@ -353,6 +358,8 @@ pub const Session = struct {
 const testing = std.testing;
 const builtin = @import("builtin");
 const Tty = @import("tty.zig").Tty;
+const Term = @import("term.zig").Term;
+const expectScreensEqual = @import("term.zig").expectScreensEqual;
 const expect = @import("shakedown").expect;
 
 test "a session coalesces sizes, resizes both grids, and asks for cell pixels again" {
@@ -786,6 +793,48 @@ test "learning mode 2027 keeps the program's ambiguous width" {
     out.clearRetainingCapacity();
     _ = try s.draw(&out.writer);
     try testing.expect(std.mem.find(u8, out.written(), "\u{2502}a") != null);
+}
+
+test "what was painted before the terminal's measure was known is measured again" {
+    const Case = struct { glyph: []const u8, learned: ?[]const u8, ambiguous: textmod.Ambiguous = .narrow, beside: []const u8, row: []const u8 };
+    const sign = "\u{26a0}\u{fe0f}";
+    for ([_]Case{
+        // No room beside it: the sign goes, and the letters stay in place.
+        .{ .glyph = sign, .learned = "\x1b[?2027;2$y", .beside = "ok", .row = " ok     " },
+        .{ .glyph = sign, .learned = "\x1b[?2027;2$y", .beside = " k", .row = sign ++ "k     " },
+        .{ .glyph = "\u{2502}", .learned = null, .ambiguous = .wide, .beside = "ok", .row = " ok     " },
+        .{ .glyph = "\u{2502}", .learned = null, .ambiguous = .wide, .beside = " k", .row = "\u{2502}k     " },
+    }) |case| {
+        var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 8, .rows = 1 } }, .{ .graphics_id = try morse.graphics.QueryImageId.fromRaw(1) });
+        defer s.deinit();
+        var term: Term = try .init(testing.allocator, .{ .cols = 8, .rows = 1 });
+        defer term.deinit();
+        var out: Writer.Allocating = .init(testing.allocator);
+        defer out.deinit();
+        try s.screen().write(0, 0, case.glyph, .{}, .none);
+        for (case.beside, 1..) |*byte, col| try s.screen().write(@intCast(col), 0, byte[0..1], .{}, .none);
+        _ = try s.draw(&out.writer);
+        try term.feed(out.written());
+        out.clearRetainingCapacity();
+
+        if (case.learned) |reply| {
+            try testing.expect(try s.handle(&out.writer, .{ .reply = morse.Reply.parse(reply).? }, ms(5)));
+        } else {
+            var caps = s.capabilities();
+            caps.ambiguous = case.ambiguous;
+            try testing.expect(try s.setCaps(&out.writer, caps));
+        }
+        term.setMeasure(s.capabilities().measure());
+        _ = try s.draw(&out.writer);
+        try term.feed(out.written());
+        try expectScreensEqual(s.screen(), term.screen());
+        var row: std.ArrayList(u8) = .empty;
+        defer row.deinit(testing.allocator);
+        for (0..8) |col| {
+            if (!s.screen().readCell(@intCast(col), 0).?.isTail()) try row.appendSlice(testing.allocator, s.screen().textAt(@intCast(col), 0));
+        }
+        try testing.expectEqualStrings(case.row, row.items);
+    }
 }
 
 test "a session is small enough to return and hold by value" {

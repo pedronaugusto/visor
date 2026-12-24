@@ -334,7 +334,10 @@ written, and a row holding one is repainted whole from an absolute position
 with the cursor not trusted afterwards — because an over-measured cluster runs
 past the margin and wraps, so the following rows are a row out as well as a
 column. A change of capabilities, the width method and how wide ambiguous
-characters are among them, repaints every row.
+characters are among them, repaints every row. A `Session`'s screen is measured
+again when the measure changes: a grapheme that takes another width there keeps
+its place where it fits, over a blank to its right if it needs one, and is a
+blank otherwise, and nothing beside it moves.
 Under mode 2027 the models agree and the re-anchor is skipped. Where the
 terminal takes the text sizing protocol, the cluster goes out with its width
 stated instead, and the row is diffed like any other; `.explicit` states the

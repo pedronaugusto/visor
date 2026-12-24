@@ -367,7 +367,8 @@ pub const Terminal = struct {
     }
 
     /// The screen to paint, at the terminal's last size. It is not cleared:
-    /// what was painted before is still there unless the size changed.
+    /// what was painted before is still there unless the size changed, or the
+    /// terminal turned out to measure it another way (`Session.setCaps`).
     ///
     /// Its cells are the program's to paint until the next `begin`.
     pub fn begin(t: *Terminal) Allocator.Error!*Screen {

@@ -118,6 +118,9 @@ pub const internal = struct {
     pub fn resizeKeepingLink(s: *Screen, size: Size, link: *Link) Allocator.Error!void {
         try s.resizeKeepingLink(size, link);
     }
+    pub fn remeasure(s: *Screen, measure: textmod.Measure) void {
+        s.remeasure(measure);
+    }
     /// One cluster of a stream as a terminal reads it: null for a control
     /// (C0, DEL or C1), the replacement character for bytes that are not
     /// UTF-8 or too long for the pool, and the bytes themselves otherwise.
@@ -275,6 +278,40 @@ pub const Screen = struct {
 
         s.clampCursor();
         s.damageAll();
+    }
+
+    /// Measures by `measure` from now on, and what the grid holds with it, so
+    /// that every cell has the columns the terminal will draw it in.
+    ///
+    /// A grapheme that takes one column where it took two leaves a blank
+    /// beside it. One that takes two where it took one has the blank to its
+    /// right if there is one. Any other whose width changed becomes blanks in
+    /// its style: nothing beside it moves.
+    fn remeasure(s: *Screen, measure: textmod.Measure) void {
+        s.measure = measure;
+        for (s.own_cells, 0..) |c, i| {
+            if (!c.isHead() or c.text.isAscii()) continue;
+            const col: u16 = @intCast(i % s.dimensions().cols);
+            const row_n: u16 = @intCast(i / s.dimensions().cols);
+            const text = internal.textOf(s, &c);
+            const cols = glyphColumns(text, measure);
+            const had = c.glyphWidth();
+            const fits = cols == had or (cols > 0 and cols < had and !c.isScaled()) or
+                (cols == 2 and !c.isScaled() and s.isSpace(col +| 1, row_n));
+            if (cols != had) s.clearBlock(col, row_n);
+            if (!fits) continue;
+            var put = c;
+            put.shape.kind = if (cols == 2) .wide else .narrow;
+            put.shape.drift = textmod.drifts(text, cols, measure);
+            s.placeOwnedCell(col, row_n, put);
+        }
+    }
+
+    /// Whether the grid has a cell there that shows a space and no link.
+    fn isSpace(s: *const Screen, col: u16, row_n: u16) bool {
+        if (col >= s.dimensions().cols or row_n >= s.dimensions().rows) return false;
+        const c = s.own_cells[s.index(col, row_n)];
+        return c.isBlankIn(c.style);
     }
 
     /// Rebuilds the grapheme pool and the link table around what the grid
@@ -1218,6 +1255,38 @@ test "a fresh screen is blank and clean" {
     for (s.own_cells) |c| try testing.expect(c.eql(.blank(.{})));
     try testing.expect(!s.damage.any());
     try checkInvariants(&s);
+}
+
+test "a grid measured another way is whole, and what still fits stays where it was" {
+    const wide: textmod.Measure = .{ .method = .unicode, .ambiguous = .wide };
+    var s = try made(8, 3);
+    defer s.deinit();
+    s.measure = wide;
+    // Two columns, a scaled block, and one at the edge.
+    try s.write(0, 0, "\u{2502}", .{ .bg = .ansi(.red) }, .none);
+    try s.write(2, 0, "x", .{}, .none);
+    try testing.expect(try s.writeScaled(3, 0, "\u{2502}", .{}, .none, 2));
+    try s.write(7, 2, "\u{e9}", .{}, .none);
+    try s.write(0, 2, "\u{4e2d}", .{}, .none);
+
+    s.remeasure(.unicode);
+    try expect.equal(textmod.Measure.unicode, s.measure);
+    try checkInvariants(&s);
+    try testing.expectEqualStrings("\u{2502}", s.textAt(0, 0));
+    try expect.equal(@as(u4, 1), s.readCell(0, 0).?.width());
+    // The column given up keeps its colour.
+    try testing.expect(s.readCell(1, 0).?.isBlankIn(.{ .bg = .ansi(.red) }));
+    try testing.expectEqualStrings("x", s.textAt(2, 0));
+    for ([_]u16{ 0, 1 }) |row| for (3..7) |col| try testing.expect(s.readCell(@intCast(col), row).?.isBlankIn(.{}));
+    try expect.equal(@as(u4, 2), s.readCell(0, 2).?.width());
+
+    // And back: the line takes the blank beside it again, the last column none.
+    try s.write(7, 1, "\u{2502}", .{}, .none);
+    s.remeasure(wide);
+    try checkInvariants(&s);
+    try expect.equal(@as(u4, 2), s.readCell(0, 0).?.width());
+    try testing.expectEqualStrings("x", s.textAt(2, 0));
+    try testing.expect(s.readCell(7, 1).?.isBlankIn(.{}));
 }
 
 test "a write outside the grid changes nothing" {
