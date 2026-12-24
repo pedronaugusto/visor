@@ -87,6 +87,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `TextInput.Buffer.reset` and `replaceAll` change nothing when their allocation fails: the text, the cursor, the selection and the history stay as they were. Undoing a `replaceAll` puts back the selection it replaced, as undoing any other edit does.
 - A border glyph the screen's width method gives three columns or more is skipped like any other a cell cannot hold, where it stopped the program.
 - `wrap` gives no empty row for spaces past a row's edge that end a line or the string: "hello " in five columns is one row, and so are a `Paragraph`'s and a Markdown table cell's. The slice that holds every row is `str.len + 1` long, as its doc now says.
+- `Window.print` under `.none` drops the rest of a line that does not fit and goes on at the next newline, as `wrap` does, where it dropped every line after it. The segments that continue a line cut short are part of what is dropped.
 
 ## [0.6.1] - 2026-12-20
 

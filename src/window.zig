@@ -504,15 +504,17 @@ pub fn WindowApi(comptime screen_module: type) type {
             /// longer than six bytes, by the same rule as `Screen.write`. A newline
             /// always ends a row; a word break swallows the spaces it broke at, and
             /// looks ahead within one segment, so a word split across two segments
-            /// breaks at the join.
+            /// breaks at the join. Under `.none` the rest of a line that does not
+            /// fit is dropped, in the segments after it too, up to the newline
+            /// that begins the next row.
             pub fn print(w: Window, segments: []const Segment, options: PrintOptions) Screen.DrawError!Print {
-                var at: Print = .{ .col = options.col, .row = options.row };
+                var run: PrintRun = .{ .at = .{ .col = options.col, .row = options.row } };
                 if (w.own_rect.isEmpty()) {
-                    at.overflow = segments.len != 0;
-                    return at;
+                    run.at.overflow = segments.len != 0;
+                    return run.at;
                 }
-                for (segments) |segment| at = try w.printOne(segment, options, at);
-                return at;
+                for (segments) |segment| try w.printOne(segment, options, &run);
+                return run.at;
             }
 
             /// One run.
@@ -608,27 +610,43 @@ pub fn WindowApi(comptime screen_module: type) type {
             // Printing.
             //=====================================================================
 
+            /// Where one `print` is, carried from one segment to the next.
+            const PrintRun = struct {
+                at: Print,
+                /// The line was cut at the edge under `.none`: nothing more of it is
+                /// written, whichever segment it comes in.
+                cut: bool = false,
+            };
+
             /// One segment, continuing from wherever the last one stopped.
             fn printOne(
                 w: Window,
                 segment: Segment,
                 options: PrintOptions,
-                from: Print,
-            ) Screen.DrawError!Print {
-                var at = from;
+                run: *PrintRun,
+            ) Screen.DrawError!void {
+                const at = &run.at;
                 if (at.row >= w.own_rect.rows) {
                     at.overflow = at.overflow or segment.text.len != 0;
-                    return at;
+                    return;
                 }
-                var it: textmod.Graphemes = .init(segment.text);
+                // Where in the text the iterator's string starts: at the newline
+                // that ends a line which was cut.
+                var base: usize = 0;
+                if (run.cut) {
+                    base = std.mem.findScalar(u8, segment.text, '\n') orelse return;
+                    run.cut = false;
+                }
+                var it: textmod.Graphemes = .init(segment.text[base..]);
                 while (it.nextAt()) |found| {
                     const g = found.bytes;
+                    const start = base + found.start;
                     if (textmod.isLineBreak(g)) {
                         at.col = 0;
                         at.row += 1;
                         if (at.row >= w.own_rect.rows) {
                             at.overflow = true;
-                            return at;
+                            return;
                         }
                         continue;
                     }
@@ -637,14 +655,14 @@ pub fn WindowApi(comptime screen_module: type) type {
                     // that begin a row. The row ends when something else does
                     // not fit in it.
                     if (options.wrap == .word and g.len == 1 and g[0] == ' ' and (at.col == 0 or at.col >= w.own_rect.cols)) continue;
-                    if (options.wrap == .word and atWordStart(segment.text, found.start)) {
-                        const word = wordWidth(w, segment.text, found.start);
+                    if (options.wrap == .word and atWordStart(segment.text, start)) {
+                        const word = wordWidth(w, segment.text, start);
                         if (@as(u32, at.col) + word > w.own_rect.cols and word <= w.own_rect.cols) {
                             at.col = 0;
                             at.row += 1;
                             if (at.row >= w.own_rect.rows) {
                                 at.overflow = true;
-                                return at;
+                                return;
                             }
                         }
                     }
@@ -654,14 +672,19 @@ pub fn WindowApi(comptime screen_module: type) type {
                         switch (options.wrap) {
                             .none => {
                                 at.overflow = true;
-                                return at;
+                                base = std.mem.findScalarPos(u8, segment.text, start, '\n') orelse {
+                                    run.cut = true;
+                                    return;
+                                };
+                                it = .init(segment.text[base..]);
+                                continue;
                             },
                             .grapheme, .word => {
                                 at.col = 0;
                                 at.row += 1;
                                 if (at.row >= w.own_rect.rows) {
                                     at.overflow = true;
-                                    return at;
+                                    return;
                                 }
                             },
                         }
@@ -669,7 +692,6 @@ pub fn WindowApi(comptime screen_module: type) type {
                     if (options.commit) try w.writeCluster(at.col, at.row, g, cluster, segment.style, segment.link);
                     at.col += cluster;
                 }
-                return at;
             }
 
             /// Whether the cluster at `i` begins a word, for the word wrap.

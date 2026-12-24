@@ -196,6 +196,28 @@ test "print not wrapping drops what does not fit and says so" {
     try testing.expectEqualStrings("    ", rowText(&s, 1, &buf));
 }
 
+test "print not wrapping drops the rest of a line and goes on at the next" {
+    const Case = struct { cols: u16, segments: []const Window.Segment, rows: []const []const u8 };
+    const cases = [_]Case{
+        .{ .cols = 4, .segments = &.{.{ .text = "abcdef\ngh" }}, .rows = &.{ "abcd", "gh" } },
+        .{ .cols = 4, .segments = &.{.{ .text = "abcdef\r\ngh" }}, .rows = &.{ "abcd", "gh" } },
+        // The line goes on in the next segment, and so does its cut.
+        .{ .cols = 4, .segments = &.{ .{ .text = "abcdef" }, .{ .text = "x\ngh" } }, .rows = &.{ "abcd", "gh" } },
+        .{ .cols = 4, .segments = &.{ .{ .text = "abcdef" }, .{ .text = "x" }, .{ .text = "\ngh" } }, .rows = &.{ "abcd", "gh" } },
+        // A narrower cluster that would fit is still the line's rest.
+        .{ .cols = 3, .segments = &.{ .{ .text = "ab\u{4e2d}" }, .{ .text = "x" } }, .rows = &.{ "ab", "" } },
+        .{ .cols = 3, .segments = &.{.{ .text = "ab\u{4e2d}x" }}, .rows = &.{ "ab", "" } },
+    };
+    var buf: [64]u8 = undefined;
+    for (cases) |case| {
+        var s = try made(case.cols, 2);
+        defer s.deinit();
+        const at = try s.window().print(case.segments, .{ .wrap = .none });
+        try testing.expect(at.overflow);
+        for (case.rows, 0..) |want, row| try testing.expectEqualStrings(want, std.mem.trimEnd(u8, rowText(&s, @intCast(row), &buf), " "));
+    }
+}
+
 test "print measuring only writes nothing" {
     var s = try made(10, 2);
     defer s.deinit();
