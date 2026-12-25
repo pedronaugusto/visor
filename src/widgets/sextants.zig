@@ -60,8 +60,8 @@ const table: [64][]const u8 = blk: {
 fn braille(mask: u6) [3]u8 {
     const lit: u8 = mask;
     // The dots count down the left column and then down the right.
-    const dots = (lit & 0x01) | (lit & 0x04) >> 1 | (lit & 0x10) >> 2 |
-        (lit & 0x02) << 2 | (lit & 0x08) << 1 | (lit & 0x20);
+    const dots = (lit & 0x01) | ((lit & 0x04) >> 1) | ((lit & 0x10) >> 2) |
+        ((lit & 0x02) << 2) | ((lit & 0x08) << 1) | (lit & 0x20);
     // U+2800 with its low six bits set.
     return .{ 0xe2, 0xa0, 0x80 | dots };
 }
