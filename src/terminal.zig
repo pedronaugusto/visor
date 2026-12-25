@@ -116,6 +116,7 @@ pub const Terminal = struct {
         /// It is owned, and closed by `close`, from the moment `open`
         /// succeeds; it stays the caller's when `open` fails. Null opens the
         /// program's controlling terminal.
+        // glint-ignore: A015 -- the caller's until `open` succeeds, and then the terminal's `Tty`, which closes it: this names it on the way
         file: ?Io.File = null,
         /// The most cells a size may have to be taken; the terminal stays at
         /// its last size when it reports more. `Session.setMaxCells` says
@@ -195,7 +196,7 @@ pub const Terminal = struct {
         t.own_input = Input.init(&t.own_tty, .{
             .parser_buffer = parser_buffer,
             .read_buffer = read_buffer,
-            .escape = if (options.escape.toNanoseconds() < 0) .zero else options.escape,
+            .escape = aegis.units.clampSpan(options.escape),
         }) catch aegis.assert.never("the read buffer has room");
         t.parser_buffer = parser_buffer;
         t.read_buffer = read_buffer;
@@ -271,6 +272,7 @@ pub const Terminal = struct {
         if (!t.left) {
             // Whatever failed, the mode and the screen were put back as far as
             // the terminal took it.
+            // glint-ignore: Z026 -- `close` never fails: `leave` is there for who asks what went wrong
             if (t.leave(io)) |_| {} else |_| {}
         }
         t.own_tty.close(io);

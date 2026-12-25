@@ -492,7 +492,7 @@ test "inserting a layer re-places unchanged layers at their new z positions" {
 /// The z of the last placement of `id` in `bytes`.
 fn lastZ(bytes: []const u8, id: u32) !?i32 {
     var buf: [16]u8 = undefined;
-    const named = try std.fmt.bufPrint(&buf, "i={d},", .{id});
+    const named = try std.mem.print(&buf, "i={d},", .{id});
     var z: ?i32 = null;
     var commands = std.mem.splitSequence(u8, bytes, "\x1b_G");
     while (commands.next()) |command| {
@@ -1591,12 +1591,12 @@ test "a picture's part is drawn in the colors of its pixels, whatever shape they
     const height = 9;
     // Every colour its own, so the nearest register is the pixel's.
     var palette: [256]morse.Rgb = undefined;
-    for (&palette, 0..) |*color, i| color.* = .{ .r = @intCast(i), .g = @intCast(i * 7 % 256), .b = @intCast(255 - i) };
+    for (&palette, 0..) |*color, i| color.* = .{ .r = @intCast(i), .g = @intCast((i * 7) % 256), .b = @intCast(255 - i) };
     var indexed: [width * height]u8 = undefined;
     var rgba: [width * height * 4]u8 = undefined;
     const clear: u8 = 200;
     for (&indexed, 0..) |*index, i| {
-        index.* = if (i % 5 == 0) clear else @intCast(i * 37 % 256);
+        index.* = if (i % 5 == 0) clear else @intCast((i * 37) % 256);
         const color = palette[index.*];
         rgba[i * 4 ..][0..4].* = .{ color.r, color.g, color.b, if (index.* == clear) 0 else 255 };
     }

@@ -373,7 +373,7 @@ pub const Session = struct {
 };
 
 const testing = std.testing;
-const builtin = @import("builtin");
+const system = @import("system.zig");
 const Tty = @import("tty.zig").Tty;
 const Term = @import("term.zig").Term;
 const expectScreensEqual = @import("term.zig").expectScreensEqual;
@@ -429,7 +429,7 @@ const mouse_report = "\x1b[<0;36;51M";
 
 /// A terminal nothing is read from: what these tests read is in the input already.
 fn unreadable() Tty {
-    return .adopt(.{ .handle = if (builtin.os.tag == .windows) std.os.windows.INVALID_HANDLE_VALUE else -1, .flags = .{ .nonblocking = false } });
+    return .adopt(.{ .handle = system.none, .flags = .{ .nonblocking = false } });
 }
 
 /// Whether `in` reads a mouse report in pixels.

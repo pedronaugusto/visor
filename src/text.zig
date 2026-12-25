@@ -130,7 +130,7 @@ pub const Graphemes = struct {
             g.own_at = at + 1;
             return .{ .bytes = g.bytes[at .. at + 1], .start = at };
         }
-        if (g.inner.offset().raw() != at) g.inner = .initAt(g.bytes, .fromRaw(at));
+        if (!g.inner.offset().eql(.fromRaw(at))) g.inner = .initAt(g.bytes, .fromRaw(at));
         const found = g.inner.nextSpan() orelse return null;
         g.own_at = found.end.raw();
         return .{ .bytes = found.of(g.bytes), .start = at };

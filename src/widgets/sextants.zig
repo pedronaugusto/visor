@@ -144,7 +144,7 @@ test "the three patterns with older glyphs, and the order of the rest" {
 test "a pattern in braille has a dot where each sextant is lit" {
     for ([_]u21{ 0x2801, 0x2808, 0x2802, 0x2810, 0x2804, 0x2820 }, 0..) |cp, bit| {
         const bytes = braille(@as(u6, 1) << @intCast(bit));
-        try expect.equal(cp, try std.unicode.utf8Decode(&bytes));
+        try expect.equal(cp, try std.unicode.utf8Decode3(bytes));
     }
 }
 

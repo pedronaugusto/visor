@@ -540,6 +540,16 @@ pub const Renderer = struct {
         if (r.cleanup.pointer_shape) r.pointer = .unknown;
     }
 
+    /// Every colour on the terminal was fitted to what the last frame was
+    /// drawn under; fitted to something else, any of them may be wrong.
+    /// The slots are borrowed, so their colours can change where they are.
+    fn fitColors(r: *Renderer, colors: ColorFit) void {
+        if (r.colors) |was| {
+            if (!was.eql(colors)) @memset(r.force, true);
+        }
+        r.colors = colors;
+    }
+
     fn drawFrame(r: *Renderer, w: *Writer, above: ?*Screen, s: *Screen, layers: ?*Layers) Error!Stats {
         const caps = r.caps;
         if (!std.meta.eql(r.dimensions(), s.dimensions())) return error.SizeMismatch;
@@ -559,14 +569,8 @@ pub const Renderer = struct {
         }
         r.pool_generation = s.pool_generation;
 
-        // Every colour on the terminal was fitted to what the last frame was
-        // drawn under; fitted to something else, any of them may be wrong.
-        // The slots are borrowed, so their colours can change where they are.
         const colors: ColorFit = .of(caps);
-        if (r.colors) |was| {
-            if (!was.eql(colors)) @memset(r.force, true);
-        }
-        r.colors = colors;
+        r.fitColors(colors);
 
         const printing: ?*Screen = if (above) |lines| (if (lines.dimensions().rows != 0) lines else null) else null;
         if (layers) |l| {

@@ -118,6 +118,7 @@ fn put(gpa: std.mem.Allocator, io: Io, queue: *Queue, message: Message) Io.Cance
 /// Frees what was never taken, once nothing puts any more.
 fn empty(gpa: std.mem.Allocator, io: Io, queue: *Queue) void {
     queue.close(io);
+    // glint-ignore: Z026 -- closed and empty: there is nothing left to free
     while (queue.getOneUncancelable(io)) |message| message.deinit(gpa) else |_| {}
 }
 

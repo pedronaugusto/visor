@@ -45,9 +45,12 @@ pub const internal = struct {
     /// Reads the mouse reports parsed from now on in pixels, or in cells. Any
     /// task may, while another is in `Input.next`.
     pub fn setMousePixels(in: *Input, pixels: bool) void {
-        in.pixels.store(pixels, .monotonic);
+        in.pixels.store(if (pixels) .pixels else .cells, .monotonic);
     }
 };
+
+/// What a mouse report's place counts.
+const MouseUnit = enum(u8) { cells, pixels };
 
 /// The terminal's input, read and framed, one event at a time.
 pub const Input = struct {
@@ -58,7 +61,7 @@ pub const Input = struct {
     /// Private: whether SGR mouse reports are in pixels. Atomic, because the
     /// task that changes the terminal's modes need not be the one that reads;
     /// `next` copies it into the parser.
-    pixels: std.atomic.Value(bool) = .init(false),
+    pixels: aegis.Atomic(MouseUnit) = .init(.cells),
     /// Private: where each read lands, the caller's.
     read_buffer: []u8,
     /// Private: what was read and not yet handed to the parser.
@@ -134,7 +137,7 @@ pub const Input = struct {
     pub fn next(in: *Input, io: Io, timeout: Io.Timeout) Error!?morse.Event {
         const until = timeout.toDeadline(io);
         while (true) {
-            in.parser.mouse_pixels = in.pixels.load(.monotonic);
+            in.parser.mouse_pixels = in.pixels.load(.monotonic) == .pixels;
             // What was read already comes first, including the repeats a
             // console sequence can stand for.
             var events = in.parser.feed(in.fresh);
@@ -240,7 +243,7 @@ pub const Input = struct {
             const lim = in.limit(io, until);
             if (lim.timeout == .none and !watches) return in.readBlocking(io, file);
             const cut = watches and outlasts(lim.timeout, io, size_period);
-            const timeout: Io.Timeout = if (cut) .{ .duration = .{ .raw = size_period, .clock = .awake } } else lim.timeout;
+            const timeout: Io.Timeout = if (cut) .{ .duration = .{ .raw = size_period.toIoDuration(), .clock = .awake } } else lim.timeout;
             const woke = try console.waitInput(io, file.handle, timeout);
             switch (woke) {
                 .ready => {},
@@ -310,12 +313,12 @@ test "a wait that fails reads only when it cannot be had" {
 }
 
 /// How long a console's window may have changed before a wait notices.
-const size_period: Io.Duration = .fromMilliseconds(250);
+const size_period: Span = .literal("250ms");
 
 /// Whether `timeout` ends after `span` from now, or never.
-fn outlasts(timeout: Io.Timeout, io: Io, span: Io.Duration) bool {
+fn outlasts(timeout: Io.Timeout, io: Io, span: Span) bool {
     const left = timeout.toDurationFromNow(io) orelse return true;
-    return left.raw.toNanoseconds() > span.toNanoseconds();
+    return Span.fromIoDuration(left.raw, .exact).compare(span) == .gt;
 }
 
 /// Whether a console's queued input holds a key going down that a read in
@@ -393,7 +396,7 @@ fn inputOver(tty: *Tty, parser: []u8, read: []u8, escape_ms: i64) error{EmptyRea
 }
 
 test "input refuses an empty read buffer before reading the terminal" {
-    var tty = Tty.adopt(.{ .handle = if (is_windows) std.os.windows.INVALID_HANDLE_VALUE else -1, .flags = .{ .nonblocking = false } });
+    var tty = Tty.adopt(.{ .handle = system.none, .flags = .{ .nonblocking = false } });
     var parser: [morse.KeyParser.min_buffer]u8 = undefined;
     const result: error{EmptyReadBuffer}!Input = Input.init(&tty, .{
         .parser_buffer = &parser,
@@ -729,7 +732,7 @@ test "modes change while another task reads" {
 }
 
 test "a lone escape waits 20 ms unless the program says otherwise" {
-    var tty = Tty.adopt(.{ .handle = if (is_windows) std.os.windows.INVALID_HANDLE_VALUE else -1, .flags = .{ .nonblocking = false } });
+    var tty = Tty.adopt(.{ .handle = system.none, .flags = .{ .nonblocking = false } });
     var parser: [morse.KeyParser.min_buffer]u8 = undefined;
     var read: [1]u8 = undefined;
     const in: Input = try .init(&tty, .{ .parser_buffer = &parser, .read_buffer = &read });

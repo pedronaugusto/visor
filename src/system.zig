@@ -11,6 +11,9 @@ const windows = std.os.windows;
 /// Where a raw write goes: a descriptor, or on Windows a console handle.
 pub const Handle = if (is_windows) windows.HANDLE else std.posix.fd_t;
 
+/// A handle that names nothing open, for a terminal nothing is read from.
+pub const none: Handle = if (is_windows) windows.INVALID_HANDLE_VALUE else -1;
+
 /// The status flags of the open descriptor `fd` (F_GETFL), or null where the system refuses.
 pub fn statusFlags(fd: std.posix.fd_t) ?u32 {
     const rc = std.posix.system.fcntl(fd, std.posix.F.GETFL, @as(u32, 0));
