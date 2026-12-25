@@ -13,8 +13,8 @@
         },
 
         .conduit = .{
-            .url = "git+https://github.com/pedronaugusto/conduit?ref=v0.11.3#397cad3c0d8f8893a60efb51f7e00273598ef500",
-            .hash = "conduit-0.11.3-4rIA78s1GACVnw64zY5GRegjmBpUGZaoZlUQ0sGSevPq",
+            .url = "git+https://github.com/pedronaugusto/conduit?ref=v0.12.0#89ceebda83d025e5fbf951975123fb1c6e4117e6",
+            .hash = "conduit-0.12.0-4rIA71-7GACmh3pgUcOZBl4EP6muudVAwZ_W7Bk22h_2",
         },
 
         .reactor = .{
@@ -32,8 +32,8 @@
             .hash = "xenoglyph-0.6.3-YKXZldERVABrnElqKXm5llsRz36YTy6jVlCqX4Bs_ezF",
         },
         .datapad = .{
-            .url = "git+https://github.com/pedronaugusto/datapad?ref=v0.1.1#3d93d3782e2a204e4a659f2cd516c79b03af6d6f",
-            .hash = "datapad-0.1.1-vurZe2rpBwDSnL1JE8gjQLzvht764DIdtwK5_UbYmhqo",
+            .url = "git+https://github.com/pedronaugusto/datapad?ref=v0.1.2#8beabd3a30b9af147d26b4bfb2ac4bcd0adf1c69",
+            .hash = "datapad-0.1.2-vurZe34XCAAjDXiG31ZmLKTJNnpzL9jpIF4Wwkpq0f-r",
             .lazy = true,
         },
         .aperture = .{
