@@ -28,15 +28,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Screen.method` is `Screen.measure`, a `Measure`. Write `screen.measure = caps.measure();` for `screen.method = caps.width_method;`.
 - `Term.setMethod` is `Term.setMeasure`.
 - `width`, `graphemeWidth`, `wrap`, `fit` and `fitEnd` take a `Measure` in place of a `Method`. A literal such as `.unicode` still compiles.
-- `disagrees(grapheme, ambiguous)` and `Parts.init(grapheme, ambiguous)` take how wide an ambiguous character is.
-- Widget calls that took a `Method` take a `Measure`: `Keys.width`, `Tabs.spanOf`, `Tabs.indexAt`, `Tabs.width`, `Edges.width`, `Paragraph.rowCount`, `Paragraph.Rows.init`, `TextInput.rows`, `TextInput.rowCount`, `TextInput.place`, `TextInput.at`, `TextInput.Buffer.moveRows`, `Markdown.rowCount` and `Markdown.Rows.init`. The row iterators' `method` field is `measure`.
+- `disagrees(grapheme, ambiguous)` and `Parts.init(grapheme, ambiguous)` take how wide an ambiguous character is, which `Parts` holds as `ambiguous`.
+- Widget calls that took a `Method` take a `Measure`: `widgets.Keys.width`, `widgets.Tabs.spanOf`, `widgets.Tabs.indexAt`, `widgets.Tabs.width`, `widgets.Edges.width`, `widgets.Paragraph.rowCount`, `widgets.Paragraph.Rows.init`, `widgets.TextInput.rows`, `widgets.TextInput.rowCount`, `widgets.TextInput.place`, `widgets.TextInput.at`, `widgets.TextInput.Buffer.moveRows`, and in `visor.markdown` `Markdown.rowCount` and `Markdown.Rows.init`, which is `RowIterator.init`. The `method` field of the row iterators, `widgets.Paragraph.Rows`, `widgets.TextInput.Rows` and `Markdown.Rows`, which is `RowIterator`, is `measure` (`widgets.Paragraph.Rows.method`, `widgets.TextInput.Rows.method`, `Markdown.Rows.method`, `RowIterator.method`).
 - `Renderer.init` takes the capabilities: `init(gpa, size, caps)`.
 - `Renderer.enter(w, mode, modes)`: no `caps`.
 - `Renderer.draw(w, screen, layers)`: no `caps`.
 - `Renderer.printAbove(w, lines, screen, layers)`: no `caps`.
 - `Renderer.setCaps` works before entering, where it writes nothing, and no longer returns `NotEntered`. When its write fails the capabilities stay as they were, and the same call again writes what is missing.
-- `Renderer.Entered.caps` is gone; use `Renderer.capabilities()`.
-- `Renderer.Error` has `MeasureMismatch`: `draw` and `printAbove` refuse a screen measured otherwise than the renderer's capabilities, before writing anything.
+- `Renderer.Entered.caps` is gone; use `Renderer.capabilities()`. The private field `Session.caps` is gone too; use `Session.capabilities()`.
+- `Renderer.Error` has `MeasureMismatch`: `draw` and `printAbove` refuse a screen measured otherwise than the renderer's capabilities, before writing anything. `Renderer.PrintError` and `Session.Error` have it with them, so a switch over what `Renderer.leave`, `Session.draw`, `Session.handle`, `Session.resize`, `Session.setCaps` or `Session.leave` fails with names it.
 - `Input.next(io, timeout)` returns an optional: null when the timeout passes before an event is framed, and never null with `.none`. Write `(try input.next(io, .none)).?` for `try input.next(io)`.
 - `Input.nextWithin` is gone; use `next`.
 - `Session.enter` and `Session.setModes` take a `?*Input` in place of a `*morse.KeyParser`, and set the unit it reads the mouse in. Pass null when the program feeds its own parser, and set `parser.mouse_pixels = session.mousePixels()` after the call.
@@ -48,6 +48,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Tty.leave` is gone; use `Terminal.leave` or `Terminal.close`.
 - `Tty.EnterError` is gone with `Tty.enter`.
 - `visor.morse` is morse 0.10.0, whose CHANGELOG lists its new names: the graphics names are in `morse.graphics` and the Windows console's in `morse.console`, and `cursorTo` and `cost.cursorTo` take a `Position`. Here `ImageIds.init` takes a `morse.graphics.QueryImageId`, `Layer.source` is a `morse.graphics.Rect`, `Transmit.format` a `morse.graphics.Format`, and `Layers.ack` takes a `morse.graphics.Response`.
+- The rest changed in its written type alone, and is used as before. Picture ids, placement ids and pixel sizes are `morse.graphics.ImageId`, `morse.graphics.PlacementId` and `morse.graphics.Pixels` (`ImageId`, `PlacementId`; `Image.id`, `Image.width`, `Image.height`, `Layer.image`, `Layer.placement`, `Layer.x_offset`, `Layer.y_offset`, `SharedObject.id`, `Prepared.id`, `Transmit.width`, `Transmit.height`, `ImageIds.first`, `ImageIds.last`, `ImageIds.next`, `ImageIds.graphics_id`, `ImageIds.acquire`, `Replacement.current`, `Replacement.pending`, `Replacement.own_current`, `Replacement.own_pending`, `Replacement.Sent.id`, `Layers.storeSixel`, `Layers.storeIterm`, `Layers.image`, `Layers.transmit`, `Layers.prepare`, `Layers.ready`, `Layers.retire`, `Layers.retired`, `Layers.deleteImage`, `Layers.undeclare`, `widgets.Canvas.Picture.image`, `widgets.Canvas.Picture.placement`, and `storeSixel` and `storeIterm` of `visor.pictures`). Of the private fields, `Graphemes.ascii_at`, `Renderer.drifted` and `Renderer.method` are gone, and `Tty.saved` holds no second mode where one handle is both input and output.
 
 ### Changed
 
