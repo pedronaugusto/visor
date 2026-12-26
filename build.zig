@@ -447,6 +447,7 @@ fn benchImports(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.l
 /// Every example, listed rather than globbed: a build graph that scans a
 /// directory is not reproducible from the manifest alone.
 const example_sources = [_][]const u8{
+    "examples/quickstart.zig",
     "examples/usage.zig",
     "examples/viewer.zig",
     "examples/gallery.zig",
