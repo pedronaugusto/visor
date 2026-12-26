@@ -19,6 +19,9 @@ pub fn main(init: std.process.Init) !void {
     // What `draw` writes is the difference from the frame before.
     try panel.write(7, 0, "2", .{}, .none);
     const second = try renderer.draw(&out.writer, &screen, null);
-    std.debug.print("{d} cells, then {d}\n", .{ first.cells, second.cells });
+    var buffer: [64]u8 = undefined;
+    var stdout = std.Io.File.stdout().writerStreaming(init.io, &buffer);
+    try stdout.interface.print("{d} cells, then {d}\n", .{ first.cells, second.cells });
+    try stdout.interface.flush();
 }
 // --- README:quickstart ---
