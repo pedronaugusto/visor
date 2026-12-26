@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-26
+
 ### Added
 
 - `Terminal`, this program's terminal whole: `open` takes it, asks what it can do and fits the input modes to the answers; `begin`, `present` and `next` are a program's loop; `close` gives it back as it was found. Events that arrive while it is asked are kept and come first, in order. A program with a loop of its own calls `read` on a reading task and `handle` on the loop's.
@@ -52,6 +54,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Pins aegis 0.6.0, morse 0.10.0, conduit 0.13.0, reactor 0.11.1, warp 0.6.0, xenoglyph 0.7.0, datapad 0.2.0 and aperture 0.2.1.
 - `check-consumer` is the one check of what a consumer builds: preflight's builds a project on `visor` alone from a store that holds neither datapad nor aperture, and asks `markdown` and `pictures` twice for one module. The development build's `check-markdown-consumer` and `check-pictures-consumer`, which held the same, are gone.
 - An unwrapped `Paragraph` reads only the rows it draws, as far as the window's edge: a row above `scroll` costs the search for its newline, and `rowCount` counts newlines, so a long log costs the same wherever it is scrolled to but for that search. `wrap` under `.none` passes over what it drops the same way.
 - `Screen.write`, `Window.write`, `Window.print`, `writeScaled` and a cell handed to a screen check a grapheme that is not ASCII once and measure it once by each width model; `Term` measures what it prints once as well.
