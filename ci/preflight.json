@@ -1,23 +1,9 @@
 {
   "site": {"description": "Terminal UI for Zig: grapheme-correct cells, pictures, and a renderer that writes the fewest bytes. Capabilities are asked of the terminal, never guessed. Layers, input, layout and widgets on top.", "category": "terminal", "license": "MIT"},
   "policy": "family",
-  "sources": [
-    "src"
-  ],
-  "test_roots": [
-    "src/tests.zig",
-    "src/testing/spread.zig",
-    "src/markdown/tests.zig",
-    "src/pictures/tests.zig"
-  ],
-  "test_support": [
-    "src/testing/**",
-    "src/markdown/harness.zig"
-  ],
   "test_dependencies": [
     "shakedown"
   ],
-  "function_exceptions": {},
   "layout_exceptions": {},
   "docs": {
     "zig build docs -- usage": {
@@ -29,32 +15,7 @@
       ]
     }
   },
-  "extra_checks": [
-    [
-      "zig",
-      "build",
-      "check-consumer"
-    ]
-  ],
   "shipped": {
     "docs": "Pool identity and byte-domain API contracts needed by consumers of exported handles."
-  },
-  "glint": {
-    "rules": [{"id": "P003", "level": "gate"}, 
-      {
-        "id": "A004",
-        "level": "gate"
-      },
-      {
-        "id": "Z026",
-        "level": "gate"
-      }
-    ]
-  },
-  "glint_paths": [
-    "src",
-    "bench",
-    "ci",
-    "examples"
-  ]
+  }
 }

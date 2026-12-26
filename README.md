@@ -977,6 +977,7 @@ structural marks. `examples/gallery.zig` includes a themed document.
 - **No colour guessed from the environment.** Every colour is fitted to the profile the caller or the probe chose (`Caps.colorProfile`); one already in that form is written as given.
 - **Pictures without decoding.** Kitty placements, sixel pixels and iTerm2 encoded image files share `Layers`; cell pictures use the widgets. Visor decodes no image file; `visor.pictures` encodes the two forms sixel and iTerm2 take, through aperture. iTerm2 source cropping and pixel offsets must be applied by the caller before storage; inline protocols paint in the order `Layer.order` gives, then as declared, and do not offer kitty's independent text-underlay placements.
 - **Two places for a screen.** The alternate screen, or inline at the prompt, with rows printed above it into the scrollback. Inline mode knows no row of the terminal by number: it has no scroll detection, and after the terminal itself is resized its origin is wherever the terminal put the saved cursor.
+- **No 32-bit targets.**
 
 ## Platforms
 

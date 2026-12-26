@@ -1,4 +1,9 @@
 {
+  "profile": "strict",
+  "rules": [
+    {"id": "A004", "level": "gate"},
+    {"id": "P003", "level": "gate"}
+  ],
   "seams": [
     {
       "file": "src/intake.zig",
@@ -21,5 +26,6 @@
       ],
       "reason": "shared memory for pictures, the kitty protocol's t=s: POSIX shm_open, ftruncate, mmap and unlink, Linux's fallocate, or the file under /dev/shm without libc; on Windows a named file mapping through kernel32 (CreateFileMappingW, MapViewOfFile, UnmapViewOfFile), closed once read"
     }
-  ]
+  ],
+  "test_support": ["src/testing/**", "src/markdown/harness.zig"]
 }

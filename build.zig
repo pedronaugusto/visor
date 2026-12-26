@@ -364,6 +364,20 @@ pub fn dev(b: *std.Build, tools: type) void {
     libc_tests.root_module.addImport("shakedown", shakedown);
     markdown_tests.root_module.addImport("shakedown", shakedown);
     pictures_tests.root_module.addImport("shakedown", shakedown);
+    // A project that depends on visor by path, built with fetching off
+    // and only visor's own dependencies beside it, so nothing visor
+    // fetches for its own CI can be reached. It is the build a consumer
+    // gets, with the modules the functions above make: datapad and aperture
+    // are fetched already, asked for first. A second project imports `visor`
+    // alone, built with neither of the two there, so a `build` that asked for
+    // one would fail it.
+    preflight.addConsumerCheck(b, p, .{
+        .package = "visor",
+        .program = p.path("ci/consumer.zig"),
+        .modules = &.{"visor"},
+        .functions = &.{ "markdown", "pictures" },
+        // conduit waits through reactor, and visor listens for a resize through it.
+    });
     preflight.addCi(b, p, .{
         .tests = test_step,
         // The release tier fuzzes the properties and runs the suites under
@@ -381,20 +395,6 @@ pub fn dev(b: *std.Build, tools: type) void {
             .target = target,
             .optimize = optimize,
         },
-    });
-    // A project that depends on visor by path, built with fetching off
-    // and only visor's own dependencies beside it, so nothing visor
-    // fetches for its own CI can be reached. It is the build a consumer
-    // gets, with the modules the functions above make: datapad and aperture
-    // are fetched already, asked for first. A second project imports `visor`
-    // alone, built with neither of the two there, so a `build` that asked for
-    // one would fail it.
-    preflight.addConsumerCheck(b, p, .{
-        .package = "visor",
-        .program = p.path("ci/consumer.zig"),
-        .modules = &.{"visor"},
-        .functions = &.{ "markdown", "pictures" },
-        // conduit waits through reactor, and visor listens for a resize through it.
     });
 }
 

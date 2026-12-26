@@ -1,10 +1,4 @@
 {
-  "legs_seconds": {
-    "ReleaseSafe": 139,
-    "ReleaseFast": 170,
-    "hardened": 43,
-    "coverage": 29
-  },
   "compile_step": "check",
   "targets": [
     "x86_64-linux-gnu",
@@ -15,7 +9,6 @@
     "x86_64-macos",
     "aarch64-macos"
   ],
-  "hardened": true,
   "jobs": [
     {
       "name": "conformance",
@@ -30,15 +23,5 @@
         "nightly"
       ]
     }
-  ],
-  "toolchain": {
-    "tag": "v0.23.1",
-    "hashes": {
-      "linux-zig-0.17.1": "N-V-__8AAAjfLQUMKekmUeZyJd1g5AyrehqXes6qYTBklypl",
-      "linux-arm-zig-0.17.1": "N-V-__8AADAPCgWvl7aLMsb12ztPi9yF1wYh59SAmWqGdY3G",
-      "macos-zig-0.17.1": "N-V-__8AAIgfyABrnR1ARbmlKa4rdPcLucFtSdSWpvWU658z",
-      "windows-zig-0.17.1": "N-V-__8AAAAi1gBnprxomXqbm-DTPvyWltOMgHwZc7lm8zJw",
-      "windows-arm-zig-0.17.1": "N-V-__8AAAD0uAC_rFo3GWQOOJLysLbwYzERl226z2arnIU0"
-    }
-  }
+  ]
 }
