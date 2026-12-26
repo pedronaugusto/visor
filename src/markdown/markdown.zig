@@ -8,6 +8,8 @@ const Paragraph = visor.widgets.Paragraph;
 const Rule = visor.widgets.Rule;
 const layout = visor.widgets;
 
+/// The widget: a parsed `Document` drawn at a window's width in the caller's
+/// `Theme`, scrolled by the row.
 pub const Markdown = struct {
     pub const Document = reader.Document;
     /// A source's lines one at a time, quotation off and fence known, by
@@ -262,6 +264,8 @@ pub const VisualRow = struct {
     table: ?VisualTableLine = null,
 };
 
+/// The rows a document takes at a width, one at a time, wrapped as `draw` draws
+/// them. It allocates nothing and borrows the document.
 pub const RowIterator = struct {
     /// Private: the document the rows come from.
     document: *const reader.Document,
