@@ -15,7 +15,7 @@ pub fn main(init: std.process.Init) !void {
     defer _ = safe_allocator.deinit();
     const gpa = safe_allocator.allocator();
     var stdout_buffer: [4096]u8 = undefined;
-    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buffer);
+    var stdout = std.Io.File.stdout().writerStreaming(init.io, &stdout_buffer);
     const report = &stdout.interface;
 
     const size: visor.Size = .{ .cols = 80, .rows = 33 };
