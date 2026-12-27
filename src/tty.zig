@@ -665,7 +665,7 @@ test "an adopted console handle gets back the mode it was found in" {
 
 /// The mode a console handle is in, read through conduit: its raw mode hands
 /// back what it found, and `restore` puts that back at once.
-fn consoleMode(io: Io, handle: terminal.Handle) !std.os.windows.DWORD {
+fn consoleMode(io: Io, handle: terminal.Handle) !u32 {
     const found = try terminal.rawMode(io, handle);
     try terminal.restore(io, handle, found);
     return found.mode;
