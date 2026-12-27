@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The README opens its usage with a short whole program, `examples/quickstart.zig`, which the tests run.
 - Every name a module exports has a doc comment.
+- Pins reactor 0.11.3, conduit 0.13.1, warp 0.7.0 and aperture 0.2.2.
 
 ## [0.7.0] - 2026-12-26
 
