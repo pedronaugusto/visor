@@ -200,14 +200,15 @@ pub fn widthWithin(segments: []const Segment, most: u16, measure: visor.Measure)
 pub fn drawAcross(segments: []const Segment, win: visor.Window, col: u16, row: u16, over: ?visor.Style) visor.DrawError!u16 {
     var at = col;
     for (segments) |run| {
+        const line = run.text[0 .. std.mem.findScalar(u8, run.text, '\n') orelse run.text.len];
         const printed = try win.printSegment(
-            .{ .text = run.text, .style = over orelse run.style, .link = run.link },
+            .{ .text = line, .style = over orelse run.style, .link = run.link },
             .{ .col = at, .row = row, .wrap = .none },
         );
+        at = printed.col;
         // The rest of a row that was cut is cut too, and what follows a
         // newline is on no row of this one.
-        if (printed.overflow or printed.row != row) return printed.col;
-        at = printed.col;
+        if (printed.overflow or line.len != run.text.len) return at;
     }
     return at;
 }

@@ -376,6 +376,15 @@ test "several titles stand side by side, and one can be runs" {
     );
     try testing.expect(h.styleAt(3, 0).bold);
     try testing.expect(!h.styleAt(4, 0).bold);
+    // What follows one that a line break ends is still beside it.
+    h.screen.clear();
+    _ = try (Block{ .borders = .all, .titles = &.{ .{ .text = "mid\nx" }, .{ .text = "dle" } } }).draw(h.window());
+    try h.expectFrame(
+        \\┌mid─dle─────────┐
+        \\│                │
+        \\└────────────────┘
+        \\
+    );
     // Cut at the frame, where they do not fit.
     h.screen.clear();
     _ = try block.draw(h.window().child(.{ .cols = 5, .rows = 2 }));
