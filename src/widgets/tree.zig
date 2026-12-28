@@ -22,6 +22,7 @@
 const std = @import("std");
 const visor = @import("base.zig");
 const list_mod = @import("list.zig");
+const selection = @import("selection.zig");
 
 const List = list_mod.List;
 const Item = list_mod.Item;
@@ -38,6 +39,9 @@ pub const Tree = struct {
     /// The style the selected node draws in, over its runs' own, or null to
     /// draw it in its runs' own styles.
     selected_style: ?Style = .{ .reverse = true },
+    /// Rows kept in view on both sides of the selected one, where there are any
+    /// and the window has the room.
+    margin: u16 = 0,
     /// Whether the selected style reaches the right edge of the window or
     /// stops at the end of the text.
     highlight_row: bool = true,
@@ -302,12 +306,8 @@ pub const Tree = struct {
             state.selected = if (sel < t.nodes.len) t.shownAncestor(sel) else null;
         }
         const total = t.rowCount();
-        if (rows > 0) if (state.selected) |sel| {
-            const row = t.rowOf(sel);
-            if (row < state.offset) state.offset = row;
-            if (row >= state.offset + rows) state.offset = row + 1 - rows;
-        };
-        state.offset = @min(state.offset, total -| rows);
+        const selected = if (state.selected) |sel| t.rowOf(sel) else null;
+        state.offset = selection.scroll(selection.OneRow{}, total, state.offset, selected, rows, t.margin);
         const count = @min(rows, total - state.offset);
         return .{ .first = if (count == 0) null else t.nodeOnRow(state.offset), .count = count, .total = total };
     }
@@ -732,4 +732,16 @@ test "the guides of a long tree are the guides of the same rows drawn one at a t
             try testing.expectEqualStrings(whole.screen.textAt(@intCast(col), @intCast(row)), one.screen.textAt(@intCast(col), 0));
         }
     }
+}
+
+test "a tree keeps a margin around the selection" {
+    var state: Tree.State = .{ .selected = 1 };
+    const tree: Tree = .{ .nodes = &files, .margin = 1 };
+    try expect.equal(@as(?usize, 0), tree.visible(3, &state).first);
+    state.next(tree);
+    _ = tree.visible(3, &state);
+    try expect.equal(@as(usize, 1), state.offset);
+    state.previous(tree);
+    _ = tree.visible(3, &state);
+    try expect.equal(@as(usize, 0), state.offset);
 }

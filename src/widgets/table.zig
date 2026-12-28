@@ -73,6 +73,9 @@ pub const Table = struct {
     /// The style the cell in the selected row and the selected column draws
     /// in, or null for the row's.
     cell_style: ?Style = null,
+    /// Rows kept in view on both sides of the selected one, where there are any
+    /// and the window has the room.
+    margin: u16 = 0,
     /// Drawn before the selected row.
     marker: []const u8 = "",
     /// The style the marker draws in, and the blank before every other row,
@@ -140,7 +143,9 @@ pub const Table = struct {
     /// program asks before it draws, to say how many more there are.
     pub fn visible(t: Table, height: u16, state: *State) Visible {
         const room = height -| @intFromBool(t.header != null) -| @intFromBool(t.footer != null);
-        t.scrollIntoView(room, state);
+        // One past the last is where the last is, as a table that lost rows.
+        const selected = if (state.selected) |at| @min(at, t.rows.len -| 1) else null;
+        state.offset = selection.scroll(selection.OneRow{}, t.rows.len, state.offset, selected, room, t.margin);
         const count = @min(t.rows.len -| state.offset, room);
         return .{ .first = state.offset, .count = count, .hidden = t.rows.len - count };
     }
@@ -241,19 +246,6 @@ pub const Table = struct {
             const where = if (i < t.aligns.len) t.aligns[i] else t.where;
             _ = try runs.drawAcross(segments, cell, layout.offset(rect.cols, taken, where), 0, over orelse look.over);
         }
-    }
-
-    /// Moves the offset as little as it takes to put the selection on
-    /// screen, and never past the end of the rows.
-    fn scrollIntoView(t: Table, room: u16, state: *State) void {
-        state.offset = @min(state.offset, t.rows.len);
-        if (room == 0) return;
-        if (state.selected) |i| {
-            if (i < state.offset) state.offset = i;
-            if (i - state.offset >= room) state.offset = i - (room - 1);
-        }
-        const most = t.rows.len -| room;
-        if (state.offset > most) state.offset = most;
     }
 };
 
@@ -519,7 +511,7 @@ test "a table drawn by hand at worked-out columns and the same table drawn by Ta
 test "navigation and scrolling clamp state at the usize edge" {
     var state: Table.State = .{ .selected = std.math.maxInt(usize), .offset = std.math.maxInt(usize) };
     const table: Table = .{ .rows = &.{}, .widths = &.{} };
-    table.scrollIntoView(2, &state);
+    _ = table.visible(2, &state);
     try expect.equal(@as(usize, 0), state.offset);
     state.next(3);
     try expect.equal(@as(?usize, 2), state.selected);
@@ -648,4 +640,17 @@ test "a selected column shows down the rows, and the cell where it meets the sel
     state.previousColumn(2);
     state.previousColumn(2);
     try expect.equal(@as(?usize, 0), state.column);
+}
+
+test "a table keeps a margin around the selection" {
+    var h: Harness = try .init(testing.allocator, 5, 4);
+    defer h.deinit();
+    const five = [_]Table.Row{ .{ .cells = &.{"a"} }, .{ .cells = &.{"b"} }, .{ .cells = &.{"c"} }, .{ .cells = &.{"d"} }, .{ .cells = &.{"e"} } };
+    const table: Table = .{ .rows = &five, .widths = &.{.{ .fill = 1 }}, .header = .{ .cells = &.{"head"} }, .margin = 1 };
+    var state: Table.State = .{ .selected = 2 };
+    try table.draw(h.window(), &state);
+    try h.expectFrame("head\nb\nc\nd\n");
+    state.selected = 1;
+    try table.draw(h.window(), &state);
+    try h.expectFrame("head\na\nb\nc\n");
 }

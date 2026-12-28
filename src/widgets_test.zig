@@ -8,6 +8,7 @@ test {
     _ = @import("widgets/hostile_text_test.zig");
     _ = @import("widgets/default_glyphs_test.zig");
     _ = @import("widgets/edges.zig");
+    _ = @import("widgets/selection.zig");
     _ = @import("widgets/list.zig");
     _ = @import("widgets/table.zig");
     _ = @import("widgets/tree.zig");

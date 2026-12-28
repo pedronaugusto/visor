@@ -46,6 +46,13 @@ pub const Item = struct {
 pub const List = struct {
     /// The items, in order.
     items: []const Item,
+    /// Rows kept in view on both sides of the selected item, where there are
+    /// any and the window has the room.
+    margin: u16 = 0,
+    /// Whether the first item is on the window's last row and the others go up
+    /// from it: the newest nearest the prompt. An item's own rows still read
+    /// down. `State.next` is then a step up.
+    from_bottom: bool = false,
     /// The style every row of an item is blanked to first, or null to leave
     /// the rows as they are and write only the markers and the runs: a list
     /// laid over what the program has already drawn, or a panel whose ground
@@ -148,7 +155,7 @@ pub const List = struct {
     /// Only whole items are counted, except the first when it alone is
     /// taller than the window, which is drawn as far as it goes.
     pub fn visible(l: List, rows: u16, state: *State) Visible {
-        l.scrollIntoView(rows, state);
+        state.offset = selection.scroll(ItemHeights{ .items = l.items }, l.items.len, state.offset, state.selected, rows, l.margin);
         var used: usize = 0;
         var count: usize = 0;
         var i = state.offset;
@@ -172,17 +179,20 @@ pub const List = struct {
         const marker_width = win.width(l.marker);
         const indent = marker_width +| l.gap;
 
-        var row: u16 = 0;
+        var used: u16 = 0;
         for (l.items[shown.first..][0..shown.count], shown.first..) |item, i| {
+            const left = win.rows() - used;
+            // safe: at most the rows left
+            const tall: u16 = @intCast(@min(item.rows(), left));
+            const top = if (l.from_bottom) left - tall else used;
+            used += tall;
             const chosen = state.selected == i;
             const over: ?Style = if (chosen) l.selected_style else null;
             const fill: ?Style = if (chosen and l.highlight_row) over orelse l.style else l.style;
 
-            var line: usize = 0;
-            while (line < item.rows() and row < win.rows()) : ({
-                line += 1;
-                row += 1;
-            }) {
+            for (0..tall, top..) |line, at| {
+                // safe: a row of the window
+                const row: u16 = @intCast(at);
                 if (fill) |ground| try win.fill(.{ .col = 0, .row = row, .cols = win.cols(), .rows = 1 }, .blank(ground));
                 const content = win.child(.{ .col = indent, .row = row, .rows = 1 });
                 if (line > 0) {
@@ -285,48 +295,14 @@ pub const List = struct {
             at = stop;
         }
     }
-
-    /// Moves the offset as little as it takes to put the selection on
-    /// screen, and never past the point where the last items fill it.
-    fn scrollIntoView(l: List, rows: u16, state: *State) void {
-        state.offset = @min(state.offset, l.items.len);
-        if (rows == 0) return;
-        if (state.selected) |sel| if (sel < l.items.len) {
-            state.offset = selectedStart(ItemHeights{ .items = l.items }, @min(state.offset, sel), sel, rows);
-        };
-        // The furthest offset whose items still fill the window.
-        var most = l.items.len;
-        var used: usize = 0;
-        while (most > 0 and used + l.items[most - 1].rows() <= rows) {
-            used += l.items[most - 1].rows();
-            most -= 1;
-        }
-        // An item taller than the window is shown from its top.
-        if (most == l.items.len and most > 0) most -= 1;
-        if (state.offset > most) state.offset = most;
-    }
 };
 
 const ItemHeights = struct {
     items: []const Item,
-    fn height(h: ItemHeights, at: usize) usize {
+    pub fn height(h: ItemHeights, at: usize) usize {
         return h.items[at].rows();
     }
 };
-
-// The height source keeps selection geometry independent of drawing and
-// lets a test count the work done for a distant selection.
-fn selectedStart(heights: anytype, from: usize, selected: usize, room: u16) usize {
-    var first = selected;
-    var used = heights.height(selected);
-    while (first > from and used < room) {
-        const tall = heights.height(first - 1);
-        if (tall > room - used) break;
-        used += tall;
-        first -= 1;
-    }
-    return first;
-}
 
 const Run = List.Segment;
 
@@ -871,22 +847,39 @@ test "a list with no viewport still returns a bounded visible range" {
     try expect.equal(@as(usize, 0), state.offset);
 }
 
-test "a distant list selection reads each item height at most once" {
-    const Heights = struct {
-        reads: usize = 0,
-
-        const Self = @This();
-
-        fn height(h: *Self, at: usize) usize {
-            h.reads += 1;
-            return 1 + at % 3;
-        }
+test "a list from the bottom has its first item last, and an item reads down" {
+    var h: Harness = try .init(testing.allocator, 5, 4);
+    defer h.deinit();
+    const items = [_]Item{
+        .{ .text = "new" },
+        .{ .text = "two", .below = &.{&.{.{ .text = "rows" }}} },
+        .{ .text = "old" },
+        .{ .text = "gone" },
     };
-    var heights: Heights = .{};
-    const first = selectedStart(&heights, 0, 1023, 7);
-    try expect.equal(@as(usize, 1020), first);
-    try testing.expect(heights.reads <= 1024);
-    heights.reads = 0;
-    try expect.equal(@as(usize, 1023), selectedStart(&heights, 0, 1023, 0));
-    try testing.expect(heights.reads <= 1024);
+    var state: List.State = .{ .selected = 0 };
+    const list: List = .{ .items = &items, .from_bottom = true };
+    try list.draw(h.window(), &state);
+    try h.expectFrame("old\ntwo\nrows\nnew\n");
+    try testing.expect(h.styleAt(0, 3).reverse);
+    // The list goes down as its last items come in.
+    state.selected = 3;
+    h.screen.clear();
+    try list.draw(h.window(), &state);
+    try h.expectFrame("gone\nold\ntwo\nrows\n");
+    // Fewer than the window stand on its last row.
+    h.screen.clear();
+    try (List{ .items = items[0..1], .from_bottom = true }).draw(h.window(), &state);
+    try h.expectFrame("\n\n\nnew\n");
+}
+
+test "a list keeps a margin around the selection" {
+    var h: Harness = try .init(testing.allocator, 1, 3);
+    defer h.deinit();
+    const items = [_]Item{ .{ .text = "a" }, .{ .text = "b" }, .{ .text = "c" }, .{ .text = "d" }, .{ .text = "e" } };
+    var state: List.State = .{};
+    for ([_][]const u8{ "a\nb\nc\n", "a\nb\nc\n", "b\nc\nd\n", "c\nd\ne\n", "c\nd\ne\n" }) |want| {
+        state.next(items.len);
+        try (List{ .items = &items, .margin = 1 }).draw(h.window(), &state);
+        try h.expectFrame(want);
+    }
 }
