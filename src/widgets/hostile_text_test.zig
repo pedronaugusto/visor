@@ -71,6 +71,15 @@ test "text widgets draw any text under every width method" {
                 .selection = .{ .start = @min(a, b), .end = @max(a, b) },
             }).draw(h.window(), &input_state);
             _ = try h.frame();
+
+            h.screen.clear();
+            var line_state: widgets.LineInput.State = .{ .first = a };
+            try (widgets.LineInput{
+                .input = .{ .text = text, .cursor = b, .selection = .{ .start = b, .end = a } },
+                .mask = if (random.uintLessThan(u8, 4) == 0) "*" else null,
+                .suggestion = text,
+            }).draw(h.window(), &line_state);
+            _ = try h.frame();
         }
     }
 }

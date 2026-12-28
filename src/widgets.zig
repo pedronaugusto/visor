@@ -82,6 +82,9 @@ pub const Canvas = @import("widgets/canvas.zig").Canvas;
 pub const Calendar = @import("widgets/calendar.zig").Calendar;
 /// Text being typed, laid out as rows, with the cursor as a place in them.
 pub const TextInput = @import("widgets/text_input.zig").TextInput;
+/// Text being typed on one row, scrolled sideways, with a mask, a placeholder
+/// and a suggestion.
+pub const LineInput = @import("widgets/line_input.zig").LineInput;
 /// Which rows of something longer a view shows, held still while it grows.
 pub const Scroll = @import("widgets/scroll.zig").Scroll;
 /// The keys that work here, each beside what it does.
