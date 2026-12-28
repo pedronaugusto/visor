@@ -60,7 +60,7 @@ pub const Digits = struct {
         var col: u16 = 0;
         var it: visor.Graphemes = .init(d.text);
         while (it.next()) |cluster| {
-            if (col != 0) col += d.gap;
+            if (col != 0) col +|= d.gap;
             if (shapeOf(cluster)) |shape| {
                 for (0..rows) |row| for (0..shape.cols) |x| {
                     const upper = shape.has(x, row * 2);
@@ -68,12 +68,12 @@ pub const Digits = struct {
                     if (!upper and !lower) continue;
                     const mark = marks[if (upper and lower) 0 else if (upper) 1 else 2];
                     // safe: a cell of a shape of three by three
-                    try place.write(col + @as(u16, @intCast(x)), @intCast(row), mark, d.style, .none);
+                    try place.write(col +| @as(u16, @intCast(x)), @intCast(row), mark, d.style, .none);
                 };
             } else {
                 try place.write(col, rows - 1, cluster, d.style, .none);
             }
-            col += columns(cluster, measure);
+            col +|= columns(cluster, measure);
         }
     }
 
@@ -162,6 +162,13 @@ test "digits a window has no room for are the text as it is" {
     h.screen.clear();
     try (Digits{ .text = "4", .where = .center }).draw(h.window().child(.{ .rows = 2 }));
     try h.expectFrame("  4\n\n\n");
+}
+
+test "a gap wider than a window can be is drawn to the edge" {
+    var screen: visor.Screen = try .init(testing.allocator, .{ .cols = std.math.maxInt(u16), .rows = 3 });
+    defer screen.deinit();
+    try (Digits{ .text = "444", .gap = std.math.maxInt(u16) }).draw(screen.window());
+    try testing.expectEqualStrings("\u{2588}", screen.textAt(2, 0));
 }
 
 test "digits where blocks are two columns wide are braille in the same cells" {
