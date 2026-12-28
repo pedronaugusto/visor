@@ -9,6 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `widgets.Line.segments`, a paragraph's line as runs in styles and links of their own, in place of `text`. The runs wrap, scroll and align as the one text they make: a word that goes on in the next run is not broken where they meet.
+- `widgets.Table.Row.segments`, a row's cells as runs in styles and links of their own, in place of `cells`, which may be left out.
+- `widgets.Table.footer` and `footer_style`, a row under the others that does not scroll; `aligns`, an alignment for each column.
+- `widgets.Table.State.column` with `nextColumn` and `previousColumn`, and `widgets.Table.column_style` and `cell_style`, how the selected column and the cell in it and the selected row show.
 
 ### Breaking
 

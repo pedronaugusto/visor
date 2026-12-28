@@ -9,18 +9,32 @@ const selection = @import("selection.zig");
 const visor = @import("base.zig");
 
 const layout = @import("layout.zig");
+const runs = @import("runs.zig");
 const Align = layout.Align;
 const Constraint = layout.Constraint;
 const Style = visor.Style;
 
-/// One row of a table: one string a column. Named `Table.Row` outside this
-/// file.
+/// One row of a table: one string a column, or one line of runs a column.
+/// Named `Table.Row` outside this file.
 const TableRow = struct {
     /// The cells, left to right. A row with fewer than the table has
-    /// columns leaves the rest blank.
-    cells: []const []const u8,
-    /// The style the whole row draws in.
+    /// columns leaves the rest blank. Ignored when `segments` has any.
+    cells: []const []const u8 = &.{},
+    /// The cells as runs in styles and links of their own, one slice a
+    /// column, in place of `cells`. The style of a selected row, column or
+    /// cell is drawn over the runs' own.
+    segments: []const []const visor.Window.Segment = &.{},
+    /// The style `cells` draw in.
     style: Style = .{},
+
+    /// The runs of the cell in column `i`, through `one` for a plain string,
+    /// or null past the row's last.
+    fn cell(r: *const TableRow, i: usize, one: *[1]visor.Window.Segment, style: Style) ?[]const visor.Window.Segment {
+        if (r.segments.len != 0) return if (i < r.segments.len) r.segments[i] else null;
+        if (i >= r.cells.len) return null;
+        one[0] = .{ .text = r.cells[i], .style = style };
+        return one;
+    }
 };
 
 /// The most columns a table can have.
@@ -32,7 +46,7 @@ pub const max_columns = 64;
 
 /// Rows in columns, with a header and a selection.
 pub const Table = struct {
-    /// One row: one string a column, and the style it draws in.
+    /// One row: a string or a line of runs a column.
     pub const Row = TableRow;
 
     /// The rows, in order.
@@ -43,10 +57,22 @@ pub const Table = struct {
     header: ?Row = null,
     /// The style the header draws in.
     header_style: Style = .{ .bold = true },
+    /// A row on the window's last, under the others, that does not scroll:
+    /// a total. A window with one row has none left for it beside a header.
+    footer: ?Row = null,
+    /// The style the footer draws in.
+    footer_style: Style = .{ .bold = true },
     /// The style every row is blanked to first.
     style: Style = .{},
     /// The style the selected row draws in.
     selected_style: Style = .{ .reverse = true },
+    /// The style the selected column draws in, down every row that is not
+    /// selected, or null to leave it as it is. The header and the footer keep
+    /// their own.
+    column_style: ?Style = null,
+    /// The style the cell in the selected row and the selected column draws
+    /// in, or null for the row's.
+    cell_style: ?Style = null,
     /// Drawn before the selected row.
     marker: []const u8 = "",
     /// The style the marker draws in, and the blank before every other row,
@@ -55,8 +81,12 @@ pub const Table = struct {
     marker_style: ?Style = null,
     /// Cells left empty between two columns.
     column_spacing: u16 = 1,
-    /// Where the text sits in each column.
+    /// Where the text sits in each column that `aligns` says nothing of.
     where: Align = .left,
+    /// Where the text sits column by column, from the first: a number to the
+    /// right of its column and a name to the left. The header and the footer
+    /// follow it.
+    aligns: []const Align = &.{},
 
     /// What a table remembers between frames.
     pub const State = struct {
@@ -64,6 +94,9 @@ pub const Table = struct {
         selected: ?usize = null,
         /// The first row drawn under the header.
         offset: usize = 0,
+        /// Which column is selected, or none. `Table.column_style` and
+        /// `Table.cell_style` say how it shows.
+        column: ?usize = null,
 
         /// Selects a row, or nothing.
         pub fn select(s: *State, which: ?usize) void {
@@ -80,6 +113,16 @@ pub const Table = struct {
         pub fn previous(s: *State, count: usize) void {
             s.select(selection.move(.previous, s.selected, count));
         }
+
+        /// The column after this one, of `count`, stopping at the last.
+        pub fn nextColumn(s: *State, count: usize) void {
+            s.column = selection.move(.next, s.column, count);
+        }
+
+        /// The column before this one, stopping at the first.
+        pub fn previousColumn(s: *State, count: usize) void {
+            s.column = selection.move(.previous, s.column, count);
+        }
     };
 
     /// Which rows a window so many rows tall shows under the header.
@@ -92,18 +135,18 @@ pub const Table = struct {
         hidden: usize,
     };
 
-    /// The rows a window `height` rows tall shows under its header, the
-    /// offset moved as `draw` moves it to keep the selection on screen. A
+    /// The rows a window `height` rows tall shows between its header and its
+    /// footer, the offset moved as `draw` moves it to keep the selection on screen. A
     /// program asks before it draws, to say how many more there are.
     pub fn visible(t: Table, height: u16, state: *State) Visible {
-        const room = height -| @intFromBool(t.header != null);
+        const room = height -| @intFromBool(t.header != null) -| @intFromBool(t.footer != null);
         t.scrollIntoView(room, state);
         const count = @min(t.rows.len -| state.offset, room);
         return .{ .first = state.offset, .count = count, .hidden = t.rows.len - count };
     }
 
-    /// Draws the header and as many rows as are left, moving the offset
-    /// when the selection would otherwise be off screen.
+    /// Draws the header, the footer and as many rows as are left, moving the
+    /// offset when the selection would otherwise be off screen.
     pub fn draw(t: Table, win: visor.Window, state: *State) visor.DrawError!void {
         if (win.rect().isEmpty() or t.widths.len == 0) return;
 
@@ -121,9 +164,14 @@ pub const Table = struct {
         var row: u16 = 0;
         if (t.header) |h| {
             try win.fill(.{ .col = 0, .row = 0, .cols = win.cols(), .rows = 1 }, .blank(t.header_style));
-            try t.drawRow(body, cells, 0, h, t.header_style);
+            try t.drawRow(body, cells, 0, h, .{ .plain = t.header_style });
             row = 1;
         }
+        if (t.footer) |f| if (win.rows() > row) {
+            const last = win.rows() - 1;
+            try win.fill(.{ .col = 0, .row = last, .cols = win.cols(), .rows = 1 }, .blank(t.footer_style));
+            try t.drawRow(body, cells, last, f, .{ .plain = t.footer_style });
+        };
 
         const shown = t.visible(win.rows(), state);
         for (shown.first..shown.first + shown.count) |which| {
@@ -144,10 +192,27 @@ pub const Table = struct {
                     try win.fill(.{ .col = 0, .row = row, .cols = marker_width, .rows = 1 }, .blank(blank));
                 }
             }
-            try t.drawRow(body, cells, row, t.rows[which], style);
+            try t.drawRow(body, cells, row, t.rows[which], .{
+                .plain = style,
+                .over = if (chosen) style else null,
+                .column = state.column,
+                .column_over = if (chosen) t.cell_style else t.column_style,
+            });
             row += 1;
         }
     }
+
+    /// The styles one row's cells draw in.
+    const Look = struct {
+        /// What a plain string draws in.
+        plain: Style,
+        /// What every cell draws in whatever its runs say, or null.
+        over: ?Style = null,
+        /// The selected column.
+        column: ?usize = null,
+        /// What the cell in it draws in, or null for what the others do.
+        column_over: ?Style = null,
+    };
 
     /// One row's cells, each in its own column.
     fn drawRow(
@@ -156,11 +221,14 @@ pub const Table = struct {
         cells: []const visor.Rect,
         row: u16,
         r: Row,
-        style: Style,
+        look: Look,
     ) visor.DrawError!void {
         for (cells, 0..) |rect, i| {
-            if (i >= r.cells.len) break;
             if (rect.cols == 0) continue;
+            const over = if (look.column == i) look.column_over else null;
+            if (over) |ground| try body.fill(.{ .col = rect.col, .row = row, .cols = rect.cols, .rows = 1 }, .blank(ground));
+            var one: [1]visor.Window.Segment = undefined;
+            const segments = r.cell(i, &one, look.plain) orelse continue;
             // Its own window, so text longer than the column is cut by the
             // clip rather than written over the next column.
             const cell = body.child(.{
@@ -169,12 +237,9 @@ pub const Table = struct {
                 .cols = rect.cols,
                 .rows = 1,
             });
-            const text = r.cells[i];
-            const taken = visor.widthWithin(text, rect.cols, body.screen().measure);
-            _ = try cell.printSegment(.{ .text = text, .style = style }, .{
-                .col = layout.offset(rect.cols, taken, t.where),
-                .wrap = .none,
-            });
+            const taken = runs.widthWithin(segments, rect.cols, body.screen().measure);
+            const where = if (i < t.aligns.len) t.aligns[i] else t.where;
+            _ = try runs.drawAcross(segments, cell, layout.offset(rect.cols, taken, where), 0, over orelse look.over);
         }
     }
 
@@ -484,4 +549,103 @@ test "a table with no body viewport still returns a bounded visible range" {
         try expect.equal(@as(usize, 0), empty.visible(height, &state).first);
         try expect.equal(@as(usize, 0), state.offset);
     }
+}
+
+/// A name and a count, the count in red with a link on its unit.
+fn counted(link: visor.Link) [2][2]visor.Window.Segment {
+    return .{
+        .{ .{ .text = "cp", .style = .{ .bold = true } }, .{ .text = "u" } },
+        .{ .{ .text = "12", .style = .{ .fg = .ansi(.red) } }, .{ .text = "ms", .link = link } },
+    };
+}
+
+test "a row of runs draws each in its own style and link, cut at its column" {
+    var h: Harness = try .init(testing.allocator, 9, 3);
+    defer h.deinit();
+    const cells = counted(try h.screen.link("https://ziglang.org", ""));
+    var state: Table.State = .{ .selected = 1 };
+    try (Table{
+        .rows = &.{
+            .{ .segments = &.{ &cells[0], &cells[1] } },
+            .{ .segments = &.{ &cells[0], &cells[1] } },
+            .{ .segments = &.{&cells[0]} },
+        },
+        .widths = &.{ .{ .fixed = 5 }, .{ .fixed = 3 } },
+    }).draw(h.window(), &state);
+    try h.expectFrame(
+        \\cpu   12m
+        \\cpu   12m
+        \\cpu
+        \\
+    );
+    try testing.expect(h.styleAt(0, 0).bold);
+    try testing.expect(!h.styleAt(2, 0).bold);
+    try expect.equal(visor.Color.ansi(.red), h.styleAt(6, 0).fg);
+    try testing.expect(h.term.screen().readCell(8, 0).?.link != .none);
+    // The selected row is drawn in its style over the runs' own, and keeps
+    // their links.
+    try expect.equal(Style{ .reverse = true }, h.styleAt(0, 1));
+    try expect.equal(Style{ .reverse = true }, h.styleAt(6, 1));
+    try testing.expect(h.term.screen().readCell(8, 1).?.link != .none);
+}
+
+test "a footer keeps the last row, and each column its own alignment" {
+    var h: Harness = try .init(testing.allocator, 10, 4);
+    defer h.deinit();
+    var state: Table.State = .{ .selected = 2 };
+    const t: Table = .{
+        .rows = &rows,
+        .widths = &.{ .{ .fixed = 5 }, .{ .fixed = 4 } },
+        .header = .{ .cells = &.{ "name", "n" } },
+        .footer = .{ .cells = &.{ "all", "356" } },
+        .aligns = &.{ .left, .right },
+    };
+    try t.draw(h.window(), &state);
+    try h.expectFrame(
+        \\name     n
+        \\two     22
+        \\three  333
+        \\all    356
+        \\
+    );
+    try testing.expect(h.styleAt(9, 3).bold);
+    try expect.equal(Table.Visible{ .first = 1, .count = 2, .hidden = 1 }, t.visible(4, &state));
+
+    // No room for both: the header stays.
+    var one: Harness = try .init(testing.allocator, 10, 1);
+    defer one.deinit();
+    try t.draw(one.window(), &state);
+    try one.expectFrame("name     n\n");
+}
+
+test "a selected column shows down the rows, and the cell where it meets the selected row" {
+    var h: Harness = try .init(testing.allocator, 9, 4);
+    defer h.deinit();
+    const column: Style = .{ .bg = .ansi(.blue) };
+    const cell: Style = .{ .bg = .ansi(.green) };
+    var state: Table.State = .{ .selected = 1 };
+    state.nextColumn(2);
+    state.nextColumn(2);
+    state.nextColumn(2);
+    try expect.equal(@as(?usize, 1), state.column);
+    try (Table{
+        .rows = &rows,
+        .widths = &.{ .{ .fixed = 5 }, .{ .fixed = 3 } },
+        .header = .{ .cells = &.{ "name", "n" } },
+        .column_style = column,
+        .cell_style = cell,
+    }).draw(h.window(), &state);
+    _ = try h.frame();
+    // The whole column, past its text too, and nothing of the one beside it.
+    for ([_]u16{ 6, 8 }) |col| {
+        try expect.equal(Style{ .bold = true }, h.styleAt(col, 0));
+        try expect.equal(column, h.styleAt(col, 1));
+        try expect.equal(cell, h.styleAt(col, 2));
+        try expect.equal(column, h.styleAt(col, 3));
+    }
+    try expect.equal(Style{}, h.styleAt(0, 1));
+    try expect.equal(Style{ .reverse = true }, h.styleAt(0, 2));
+    state.previousColumn(2);
+    state.previousColumn(2);
+    try expect.equal(@as(?usize, 0), state.column);
 }

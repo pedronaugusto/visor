@@ -849,6 +849,24 @@ try (widgets.Paragraph{
 }).draw(window);
 ```
 
+A table's row holds one a column, beside a footer and an alignment for each
+column:
+
+```zig
+try (widgets.Table{
+    .rows = &.{
+        .{ .cells = &.{ "parse", "12" } },
+        .{ .segments = &.{
+            &.{ .{ .text = "link", .style = .{ .bold = true } }, .{ .text = " (cold)" } },
+            &.{.{ .text = "940", .style = .{ .fg = .ansi(.red) } }},
+        } },
+    },
+    .widths = &.{ .{ .fill = 1 }, .{ .fixed = 6 } },
+    .aligns = &.{ .left, .right },
+    .footer = .{ .cells = &.{ "total", "952" } },
+}).draw(window, &table_state);
+```
+
 ### `visor.markdown`
 
 | | |

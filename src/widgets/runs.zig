@@ -183,6 +183,35 @@ pub fn draw(segments: []const Segment, place: *Place, start: usize, end: usize, 
     }
 }
 
+/// The columns `segments` take side by side, or `most` when they take more.
+/// Reads no further than the cluster that passes `most`.
+pub fn widthWithin(segments: []const Segment, most: u16, measure: visor.Measure) u16 {
+    var at: u16 = 0;
+    for (segments) |run| {
+        if (at == most) break;
+        at += visor.widthWithin(run.text, most - at, measure);
+    }
+    return at;
+}
+
+/// Draws `segments` side by side on `row` of the window from `col`, up to its
+/// edge or a newline, each in `over` when there is one and in its own style
+/// when there is not. Returns the column after them.
+pub fn drawAcross(segments: []const Segment, win: visor.Window, col: u16, row: u16, over: ?visor.Style) visor.DrawError!u16 {
+    var at = col;
+    for (segments) |run| {
+        const printed = try win.printSegment(
+            .{ .text = run.text, .style = over orelse run.style, .link = run.link },
+            .{ .col = at, .row = row, .wrap = .none },
+        );
+        // The rest of a row that was cut is cut too, and what follows a
+        // newline is on no row of this one.
+        if (printed.overflow or printed.row != row) return printed.col;
+        at = printed.col;
+    }
+    return at;
+}
+
 const testing = std.testing;
 const expect = @import("shakedown").expect;
 
