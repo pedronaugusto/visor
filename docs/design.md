@@ -47,6 +47,85 @@ The terminal keeps the modes the program asked for apart from the ones it has,
 and fits them again when the capabilities change or the terminal reports a size,
 since mouse reports in pixels need the cell's.
 
+## Styled runs
+
+A line of mixed styles is a slice of `Window.Segment`, a text with its style and
+its link. `Window.print` takes one, and so does everything that shows such a
+line: a paragraph's line, a table's row and a title each have `segments` beside
+their plain text, and it stands in place of the text when it has any. There is
+no second type for it. `List.Segment` is the same with two columns more, which
+only a list has.
+
+A run is measured alone, so a cluster ends where its run does; that is what the
+grid draws too. A word does not end there. `wrap` breaks a string and a slice of
+runs by the same code, which walks a source of clusters and gives rows as offsets
+into it. A string is one source, a slice of runs another, and text with escapes in
+it a third. An offset in runs counts their bytes as if they were one string.
+
+## Text with escapes in it
+
+A string never becomes a sequence here: a control is skipped wherever text is
+drawn. A program that shows the coloured output of another says so with a type,
+`EscapedText`. It reads SGR and OSC 8, the two that say how text looks, and passes
+over every other sequence and control. Its answers are the plain functions' by the
+same names, `width`, `fit` and `rows`, plus `skip` for the left side. A part of one
+is an `EscapedText` again, holding the style and the link its first byte is
+written in, so it can be cut twice or drawn alone. `segments` gives its runs for a
+window. `write` spells it again for a program with no screen, from what was read
+and not from the bytes given, and ends with the style and the link off.
+
+morse frames and reads the sequences. The type is here because a cut needs widths,
+and morse has none.
+
+## The terminal lent
+
+`Terminal.lend` gives the terminal to another program and `Terminal.takeBack` has
+it again; `Terminal.stop` is the two around stopping this process, for Ctrl+Z,
+which raw mode delivers as a key. `suspend` and `resume` are Zig keywords.
+
+Lending is leaving, by the same code in the same order, and the memory kept. So a
+write that fails, a full terminal and a panic have the answers they have for
+`leave`. While it is lent the terminal is not registered for a panic: it is
+someone else's, in the mode they want.
+
+Taking it back is entering, by the same code, with what is known now: the modes
+asked for, the capabilities learned, the size read again. Three things differ.
+The mode to go back to at the end stays the one `open` found, since the other
+program may have died and left its own. The modes such a program can leave on that
+this one did not ask for (the mouse, focus, paste, the colour scheme, a scrolling
+region) are turned off first. And what was half read of a sequence is
+forgotten, since the rest of it was thrown away with the unread input. The renderer
+forgets its last frame when it enters again, so the next one is drawn whole.
+Pictures are deleted, as leaving deletes them.
+
+`stop` sends the stop to the process group, which is what the key does in a
+program that is not raw, and then to the calling thread alone. Only a signal to a
+thread is certain to have acted before the call returns, and without that the
+terminal would be taken back before the process stopped.
+
+## Drawing options and what is a widget
+
+An option is off by default and a frame that does not set it is the frame it was.
+`Paragraph`, `Table`, `List`, `Tree`, `Keys`, `Chart`, `BarChart`, `Block` and
+`Markdown` grow by options. Four things draw something no widget did and are
+widgets: `LineInput`, `Spinner`, `KeyHelp` and `Digits`.
+
+`LineInput` is one row of a `TextInput`: it takes one, so the text, the cursor, the
+selection and the editing are those a program has already, and adds what a single
+row needs, the column it is scrolled to, a mask, a placeholder and a suggestion. It
+handles no key and holds no focus. A mask is drawn once a cluster, so nothing of
+the text but its length is on the screen.
+
+`Spinner` has no clock: the program gives the step, from whatever it counts.
+
+Borders join by what is on the grid. Every box drawing character is four arms, each
+none, light, heavy or double, and a joined border draws the character that has the
+arms of both. Nothing has to be told which boxes are neighbours, but a frame has
+to be cleared before it is drawn again, or a border joins what was there before.
+
+The rows kept around a selection are one function for `List`, `Tree` and `Table`,
+in rows, since a list's items may be taller than one.
+
 ## Pool identities and bytes
 
 A screen stores 32-byte cells and exports 48-byte checked cells. The packed text
