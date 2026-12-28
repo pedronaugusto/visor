@@ -21,7 +21,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `widgets.List.from_bottom`, a list whose first item is on the window's last row, the others going up from it.
 - `widgets.Keys.ellipsis`: keys that do not fit are left out whole, from the last, and it is drawn after the ones that do.
 - `widgets.KeyHelp`, every key in columns, a group a column, dropped to fit in the same way.
-- `Markdown.highlighter`, a function of the program's that gives the styled spans of a run of code from its text and its fence's info string. `Markdown.Document.Block.code` is the run a line of code is in.
+- `Markdown.highlighter`, a `Markdown.Highlighter`: a function of the program's that gives the styled spans, each a `Markdown.CodeSpan`, of a run of code from its text and its fence's info string. `Markdown.Document.Block.code`, a `Markdown.Document.Code`, is the run a line of code is in.
 - `widgets.Chart.legend_place`, the corner or the side of the plot the legend is on.
 - `widgets.BarChart.groups`, bars in groups with names of their own, on one scale, `group_gap` between them. `bars` has a default, for a chart that has groups.
 - `Window.Border.join` and `widgets.Block.join`: boxes that overlap by a row or a column share the line, and a corner on another box's side is drawn as a tee, by the box-drawing lines already on the grid.

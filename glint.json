@@ -17,7 +17,7 @@
       "rules": [
         "P007"
       ],
-      "reason": "the calls visor makes past std's checked layer, one each: a descriptor's status flags, one raw write for a panic handler with no Io, and a pipe and its close for tests"
+      "reason": "the calls visor makes past std's checked layer, one each: a descriptor's status flags, one raw write for a panic handler with no Io, SIGTSTP to the process group with its handler set aside, and for tests a pipe and its close and a forked child to stop"
     },
     {
       "file": "src/layer/shm.zig",

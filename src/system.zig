@@ -1,7 +1,8 @@
 //! The calls visor makes past std's checked layer, each one call with what its caller must hold: a
 //! descriptor's status flags, one raw write to a descriptor or to Windows' console (for a panic
 //! handler, which has no `Io` to write through), the process stopped as its terminal would stop it,
-//! and a pipe and its close for a terminal a test types into. glint's P007 seam with the shared-memory layer (glint.json).
+//! and a pipe and its close for a terminal a test types into. glint's P007 seam with the
+//! shared-memory layer (glint.json).
 const std = @import("std");
 const builtin = @import("builtin");
 

@@ -20,6 +20,13 @@ pub fn main() !void {
     if (!byte_len.eql(.fromRaw(12)) or !offset.eql(.fromRaw(0)) or generation.eql(.fromRaw(0))) return error.InvalidPoolDomains;
     try (widgets.Paragraph{ .lines = &.{.{ .text = "visor" }} }).draw(screen.window());
 
+    const coloured: visor.EscapedText = .init("\x1b[31mvisor\x1b[0m");
+    const segments = try coloured.segments(gpa, &screen);
+    defer gpa.free(segments);
+    _ = try screen.window().print(segments, .{});
+    var line: widgets.LineInput.State = .{};
+    try (widgets.LineInput{ .input = .{ .text = "visor", .cursor = 5 } }).draw(screen.window(), &line);
+
     var document = try Markdown.Document.init(gpa, "# visor\n");
     defer document.deinit();
     try (Markdown{ .document = &document, .theme = .{} }).draw(screen.window());

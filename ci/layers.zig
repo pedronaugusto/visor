@@ -8,6 +8,7 @@ pub const layers: []const gantry.rules.Layer = &.{
         "src/dependencies.zig",
         "src/geom.zig",
         "src/intake.zig",
+        "src/joins.zig",
         "src/system.zig",
         "src/layer/**",
     } },
@@ -29,6 +30,7 @@ pub const layers: []const gantry.rules.Layer = &.{
         "src/screen.zig",
     } },
     .{ .name = "views and terminal", .patterns = &.{
+        "src/escaped.zig",
         "src/render/moved_rows.zig",
         "src/term.zig",
     } },
@@ -57,6 +59,7 @@ pub const layers: []const gantry.rules.Layer = &.{
     } },
     .{ .name = "widget geometry", .patterns = &.{
         "src/widgets/layout.zig",
+        "src/widgets/runs.zig",
         "src/widgets/selection.zig",
     } },
     .{ .name = "widgets", .patterns = &.{
@@ -66,9 +69,11 @@ pub const layers: []const gantry.rules.Layer = &.{
         "src/widgets/canvas.zig",
         "src/widgets/canvas/**",
         "src/widgets/chart.zig",
+        "src/widgets/digits.zig",
         "src/widgets/edges.zig",
         "src/widgets/gauge.zig",
         "src/widgets/keys.zig",
+        "src/widgets/line_input.zig",
         "src/widgets/list.zig",
         "src/widgets/paragraph.zig",
         "src/widgets/rule.zig",
@@ -76,6 +81,7 @@ pub const layers: []const gantry.rules.Layer = &.{
         "src/widgets/scrollbar.zig",
         "src/widgets/sextants.zig",
         "src/widgets/sparkline.zig",
+        "src/widgets/spinner.zig",
         "src/widgets/table.zig",
         "src/widgets/tabs.zig",
         "src/widgets/text_input.zig",
