@@ -155,6 +155,9 @@ pub const EscapedText = struct {
                 if (c.it.nextAt()) |found| return .{ .bytes = found.bytes, .start = c.base + found.start };
                 var after: Runs = .{ .bytes = c.bytes, .at = c.run_end };
                 const run = after.next() orelse {
+                    // No run is walked now: sequences may lie after the last
+                    // one, so a `seek` back frames the text again.
+                    c.run_start = c.bytes.len;
                     c.run_end = c.bytes.len;
                     return null;
                 };
@@ -437,6 +440,15 @@ test "the width, the fit and the rows are those of the text without its sequence
         }
         try testing.expect(it.next() == null);
     };
+}
+
+test "a sequence after the last row is not text when the rows before it are read again" {
+    // `RowsOf` reads 32 rows at a time and the last of them twice, the second
+    // time once the end of the text was seen.
+    const text = corpus.repeat("ab", 32) ++ "\x1b[0m";
+    var rows = EscapedText.init(text).rows(2, .grapheme, .unicode);
+    for (0..32) |_| try testing.expectEqualStrings("ab", rows.next().?.bytes);
+    try testing.expect(rows.next() == null);
 }
 
 test "a part begins in the style and the link the whole has there, and leaves neither behind" {
