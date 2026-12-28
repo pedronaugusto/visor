@@ -26,6 +26,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `widgets.BarChart.groups`, bars in groups with names of their own, on one scale, `group_gap` between them. `bars` has a default, for a chart that has groups.
 - `Window.Border.join` and `widgets.Block.join`: boxes that overlap by a row or a column share the line, and a corner on another box's side is drawn as a tee, by the box-drawing lines already on the grid.
 - `widgets.Block.titles` and `titles_bottom`, more titles on an edge, side by side; `widgets.Block.Title.segments`, a title as runs in styles of their own.
+- `widgets.Digits`, a number three rows tall in half blocks, for a clock or a total. Where the window has no room for all of it, it is the text as it is.
 
 ### Changed
 

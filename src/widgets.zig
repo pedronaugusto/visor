@@ -85,6 +85,8 @@ pub const TextInput = @import("widgets/text_input.zig").TextInput;
 /// Text being typed on one row, scrolled sideways, with a mask, a placeholder
 /// and a suggestion.
 pub const LineInput = @import("widgets/line_input.zig").LineInput;
+/// A number three rows tall.
+pub const Digits = @import("widgets/digits.zig").Digits;
 /// A mark that turns while something is under way, a frame for each step.
 pub const Spinner = @import("widgets/spinner.zig").Spinner;
 /// Which rows of something longer a view shows, held still while it grows.

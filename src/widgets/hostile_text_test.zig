@@ -82,6 +82,10 @@ test "text widgets draw any text under every width method" {
             _ = try h.frame();
 
             h.screen.clear();
+            try (widgets.Digits{ .text = text[0..@min(b, 6)] }).draw(h.window());
+            _ = try h.frame();
+
+            h.screen.clear();
             const key: widgets.Keys.Key = .{ .key = text[0..@min(b, text.len)], .label = text };
             try (widgets.Keys{ .keys = &.{ key, key }, .ellipsis = text }).draw(h.window());
             try (widgets.KeyHelp{ .groups = &.{ &.{ key, key }, &.{key} }, .ellipsis = text }).draw(h.window());
