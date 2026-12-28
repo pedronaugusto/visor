@@ -1,9 +1,10 @@
 //! Lines of text, wrapped, aligned and scrolled.
 //!
 //! Each line is wrapped on its own and drawn in its own style, so a log with
-//! a colour per severity is a slice of `Line` and not a slice of spans. The
-//! wrap is the base's, so a wide cluster never straddles the right edge and
-//! a word break is where the base puts it.
+//! a colour per severity is a slice of `Line`. A line of mixed styles is a
+//! line of runs, wrapped as the one text they make. The wrap is the base's, so
+//! a wide cluster never straddles the right edge and a word break is where the
+//! base puts it.
 //!
 //! Nothing is measured twice: the rows are produced one at a time from a
 //! buffer on the stack. Producing rows allocates nothing; drawing them can
@@ -15,17 +16,28 @@ const corpus = @import("shakedown").corpus;
 const visor = @import("base.zig");
 
 const layout = @import("layout.zig");
+const runs = @import("runs.zig");
 const Align = layout.Align;
 const Style = visor.Style;
 
 /// One line of a paragraph: its text, and the style and link it draws in.
 pub const Line = struct {
-    /// The text. A newline inside it always ends a row.
-    text: []const u8,
-    /// The style every cluster of it draws in.
+    /// The text. A newline inside it always ends a row. Ignored when
+    /// `segments` has any.
+    text: []const u8 = "",
+    /// The style every cluster of `text` draws in.
     style: Style = .{},
-    /// The OSC 8 target every cluster of it belongs to.
+    /// The OSC 8 target every cluster of `text` belongs to.
     link: visor.Link = .none,
+    /// The line as runs in styles of their own, in place of `text`. They wrap
+    /// as the one text they make: a word that goes on in the next run is not
+    /// broken where the runs meet.
+    segments: []const visor.Window.Segment = &.{},
+
+    /// `text` as the one run it is, for a line without `segments`.
+    fn plain(line: Line) [1]visor.Window.Segment {
+        return .{.{ .text = line.text, .style = line.style, .link = line.link }};
+    }
 };
 
 /// Lines of text, wrapped, aligned and scrolled.
@@ -61,18 +73,26 @@ pub const Paragraph = struct {
         if (cols == 0) return 0;
         var total: usize = 0;
         for (p.lines) |line| {
+            const plain = line.plain();
+            const segments: []const visor.Window.Segment = if (line.segments.len != 0) line.segments else &plain;
             // Unwrapped, a piece is one row whatever is in it.
             if (p.wrap == .none) {
-                total += std.mem.countScalar(u8, line.text, '\n') + 1;
+                for (segments) |segment| total += std.mem.countScalar(u8, segment.text, '\n');
+                total += 1;
                 continue;
             }
-            var ended: Ended = .init(line.text);
-            while (ended.next()) |piece| {
-                var it: Rows = .init(skipColumns(piece, p.scroll_columns, measure), cols, p.wrap, measure);
+            var pieces: runs.Pieces = .init(segments);
+            while (pieces.next()) |piece| {
+                var it = p.rowsOf(segments, runs.skip(segments, piece, p.scroll_columns, measure), cols, measure);
                 while (it.next()) |_| total += 1;
             }
         }
         return total;
+    }
+
+    /// The rows one piece of a line takes.
+    fn rowsOf(p: Paragraph, segments: []const visor.Window.Segment, piece: runs.Piece, cols: u16, measure: visor.Measure) runs.Rows {
+        return .init(.init(segments, piece), piece.start, cols, p.wrap, measure);
     }
 
     /// Draws as many rows as the window has, starting at `scroll`.
@@ -82,8 +102,10 @@ pub const Paragraph = struct {
         var row: u16 = 0;
         const measure = win.screen().measure;
         for (p.lines) |line| {
-            var ended: Ended = .init(line.text);
-            while (ended.next()) |piece| {
+            const plain = line.plain();
+            const segments: []const visor.Window.Segment = if (line.segments.len != 0) line.segments else &plain;
+            var pieces: runs.Pieces = .init(segments);
+            while (pieces.next()) |piece| {
                 // Unwrapped, a piece is one row whatever is in it, so one
                 // above the window is passed without being read.
                 if (p.wrap == .none and produced < p.scroll) {
@@ -93,25 +115,17 @@ pub const Paragraph = struct {
                 // The columns come off before the wrap, because a row that
                 // was cut to the window's width and then shifted left would
                 // be a window on a window.
-                const body = skipColumns(piece, p.scroll_columns, measure);
-                var it: Rows = .init(body, win.cols(), p.wrap, measure);
+                const body = runs.skip(segments, piece, p.scroll_columns, measure);
+                var place = body.place;
+                var it = p.rowsOf(segments, body, win.cols(), measure);
                 while (it.next()) |r| {
                     if (produced < p.scroll) {
                         produced += 1;
                         continue;
                     }
                     produced += 1;
-                    const text = body[r.start..r.end];
                     const taken = @min(r.columns, win.cols());
-                    _ = try win.printSegment(.{
-                        .text = text,
-                        .style = line.style,
-                        .link = line.link,
-                    }, .{
-                        .col = layout.offset(win.cols(), taken, p.where),
-                        .row = row,
-                        .wrap = .none,
-                    });
+                    try runs.draw(segments, &place, r.start, r.end, win, layout.offset(win.cols(), taken, p.where), row);
                     row += 1;
                     if (row >= win.rows()) return;
                 }
@@ -120,102 +134,21 @@ pub const Paragraph = struct {
     }
 };
 
-/// A line's text cut at the newlines that end its rows, each piece without
-/// its line break. Never empty: a text with no newline is one piece, and so
-/// is an empty one.
-const Ended = struct {
-    /// What is left of the text, or null after the last piece.
-    rest: ?[]const u8,
-
-    fn init(text: []const u8) Ended {
-        return .{ .rest = text };
-    }
-
-    fn next(e: *Ended) ?[]const u8 {
-        const text = e.rest orelse return null;
-        const newline = std.mem.findScalar(u8, text, '\n') orelse {
-            e.rest = null;
-            return text;
-        };
-        e.rest = text[newline + 1 ..];
-        // A carriage return before the newline is part of the line break.
-        const end = if (newline > 0 and text[newline - 1] == '\r') newline - 1 else newline;
-        return text[0..end];
-    }
-};
-
-/// The rows one line's text breaks into, one at a time.
-///
-/// The base's `wrap` fills a caller's slice and stops when it is full, so
-/// this refills from the start of the last row it was given and hands back
-/// absolute ranges. A paragraph of ten thousand rows therefore costs the
-/// same thirty-two rows of stack as a paragraph of two.
+/// The rows one text breaks into, one at a time, as ranges of it.
 pub const RowIterator = struct {
-    /// Private: the text broken into rows.
-    own_text: []const u8,
-    /// Private: the width the rows are wrapped to.
-    cols: u16,
-    /// Private: where a row may break.
-    mode: visor.Wrap,
-    /// Private: how clusters are measured.
-    measure: visor.Measure,
-    /// Private: where in the text the buffered rows start.
-    base: usize = 0,
-    /// Private: the rows of the last refill, relative to `base`.
-    buf: [32]visor.Row = undefined,
-    /// Private: how many buffered rows can be handed out.
-    have: usize = 0,
-    /// Private: the next buffered row to hand out.
-    own_at: usize = 0,
-    /// Private: whether the last refill saw the end of the text.
-    last: bool = false,
+    /// Private: the base's rows over the text.
+    own_rows: visor.RowsOf(visor.TextClusters),
 
     /// Break `text` into rows `cols` wide, the way `Paragraph.draw` does.
     pub fn init(text: []const u8, cols: u16, mode: visor.Wrap, measure: visor.Measure) RowIterator {
-        return .{ .own_text = text, .cols = cols, .mode = mode, .measure = measure };
+        return .{ .own_rows = .init(.init(text), 0, cols, mode, measure) };
     }
 
     /// The next row, as a range of the whole text, or null after the last.
     pub fn next(it: *RowIterator) ?visor.Row {
-        if (it.own_at == it.have) {
-            if (it.last) return null;
-            it.have = visor.wrap(it.own_text[it.base..], it.cols, it.mode, it.measure, &it.buf);
-            it.own_at = 0;
-            if (it.have == 0) return null;
-            if (it.have < it.buf.len) {
-                it.last = true;
-            } else {
-                // The last row of a full buffer is where the next refill
-                // starts, so it is handed out by that refill and not by
-                // this one.
-                it.have -= 1;
-            }
-        }
-        const r = it.buf[it.own_at];
-        const out: visor.Row = .{
-            .start = it.base + r.start,
-            .end = it.base + r.end,
-            .columns = r.columns,
-        };
-        it.own_at += 1;
-        // The row that was held back is where the next refill starts.
-        if (it.own_at == it.have and !it.last) it.base += it.buf[it.have].start;
-        return out;
+        return it.own_rows.next();
     }
 };
-
-/// What is left of a row after `n` columns are skipped off its left. `text`
-/// holds no newline.
-fn skipColumns(text: []const u8, n: u16, measure: visor.Measure) []const u8 {
-    if (n == 0) return text;
-    var used: u32 = 0;
-    var it: visor.Graphemes = .init(text);
-    while (it.nextAt()) |found| {
-        if (used >= n) return text[found.start..];
-        used += visor.graphemeWidth(found.bytes, measure);
-    }
-    return text[text.len..];
-}
 
 const testing = std.testing;
 const expect = @import("shakedown").expect;
@@ -436,7 +369,10 @@ test "a paragraph scrolled by n shows what the whole one shows n rows down" {
 
 test "horizontal scrolling skips a wide cluster crossing the u16 edge" {
     const text = corpus.repeat("a", std.math.maxInt(u16) - 1) ++ "一x";
-    try testing.expectEqualStrings("x", skipColumns(text, std.math.maxInt(u16), .unicode));
+    const segments = [_]visor.Window.Segment{.{ .text = text }};
+    var pieces: runs.Pieces = .init(&segments);
+    const left = runs.skip(&segments, pieces.next().?, std.math.maxInt(u16), .unicode);
+    try testing.expectEqualStrings("x", text[left.start..left.end]);
     var h = try Harness.init(testing.allocator, 2, 1);
     defer h.deinit();
     const paragraph: Paragraph = .{ .lines = &.{.{ .text = text }}, .scroll_columns = std.math.maxInt(u16) };
@@ -529,4 +465,69 @@ test "leading spaces of any length wrap into ordered rows at every width" {
             }
         }
     }
+}
+
+/// `the quick brown fox` with `quick brown` in red, `ick` of it linked.
+fn mixed(link: visor.Link) [4]visor.Window.Segment {
+    const red: Style = .{ .fg = .ansi(.red) };
+    return .{
+        .{ .text = "the " },
+        .{ .text = "qu", .style = red },
+        .{ .text = "ick", .style = red, .link = link },
+        .{ .text = " brown fox", .style = .{ .bold = true } },
+    };
+}
+
+test "a line of runs wraps as the text they make, each run in its own style and link" {
+    var h: Harness = try .init(testing.allocator, 9, 3);
+    defer h.deinit();
+    const link = try h.screen.link("https://ziglang.org", "");
+    const segments = mixed(link);
+    const p: Paragraph = .{ .lines = &.{ .{ .segments = &segments }, .{ .text = "end" } }, .wrap = .word };
+    try expect.equal(@as(usize, 3), p.rowCount(9, .unicode));
+    try p.draw(h.window());
+    try h.expectFrame(
+        \\the quick
+        \\brown fox
+        \\end
+        \\
+    );
+    try expect.equal(visor.Color.default, h.styleAt(0, 0).fg);
+    try expect.equal(visor.Color.ansi(.red), h.styleAt(4, 0).fg);
+    try expect.equal(visor.Color.ansi(.red), h.styleAt(8, 0).fg);
+    try testing.expect(h.styleAt(0, 1).bold);
+    try testing.expect(h.term.screen().readCell(5, 0).?.link == .none);
+    try testing.expect(h.term.screen().readCell(6, 0).?.link != .none);
+}
+
+test "a line of runs is scrolled, aligned and skipped as its text is" {
+    const whole = "the quick brown fox";
+    const segments = mixed(.none);
+    for ([_]visor.Wrap{ .none, .grapheme, .word }) |wrap| for ([_]Align{ .left, .center, .right }) |where| {
+        for (0..4) |scroll| for (0..6) |columns| {
+            var one: Harness = try .init(testing.allocator, 7, 2);
+            defer one.deinit();
+            var many: Harness = try .init(testing.allocator, 7, 2);
+            defer many.deinit();
+            var p: Paragraph = .{ .lines = &.{.{ .text = whole }}, .wrap = wrap, .where = where, .scroll = scroll, .scroll_columns = @intCast(columns) };
+            const rows = p.rowCount(7, .unicode);
+            try p.draw(one.window());
+            p.lines = &.{.{ .segments = &segments }};
+            try expect.equal(rows, p.rowCount(7, .unicode));
+            try p.draw(many.window());
+            try testing.expectEqualStrings(try one.frame(), try many.frame());
+        };
+    };
+}
+
+test "runs above an unwrapped window are passed without being read" {
+    const above = corpus.repeat(corpus.repeat("a", 100) ++ "\n", 100);
+    const p: Paragraph = .{ .lines = &.{.{ .segments = &.{ .{ .text = above }, .{ .text = above }, .{ .text = "b" } } }}, .scroll = 200 };
+    var h: Harness = try .init(testing.allocator, 4, 1);
+    defer h.deinit();
+    const before = text_access.reads();
+    try expect.equal(@as(usize, 201), p.rowCount(4, .unicode));
+    try p.draw(h.window());
+    try testing.expect(text_access.since(before).steps < 10);
+    try h.expectFrame("b\n");
 }

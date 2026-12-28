@@ -47,6 +47,15 @@ test "text widgets draw any text under every width method" {
             try (widgets.Paragraph{ .lines = &.{.{ .text = text }}, .wrap = wrap }).draw(h.window());
             _ = try h.frame();
 
+            // Cut anywhere, inside a codepoint too.
+            h.screen.clear();
+            const cut = random.uintAtMost(usize, text.len);
+            const segments = [_]visor.Window.Segment{ .{ .text = text[0..cut] }, .{ .text = text[cut..], .style = .{ .bold = true } } };
+            const runs: widgets.Paragraph = .{ .lines = &.{.{ .segments = &segments }}, .wrap = wrap, .scroll = random.uintAtMost(usize, 2), .scroll_columns = random.uintAtMost(u16, 3) };
+            _ = runs.rowCount(9, measure);
+            try runs.draw(h.window());
+            _ = try h.frame();
+
             h.screen.clear();
             var list_state: widgets.List.State = .{ .selected = 0 };
             try (widgets.List{ .items = &.{ .{ .text = text }, .{ .text = "x" } } }).draw(h.window(), &list_state);

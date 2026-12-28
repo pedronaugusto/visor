@@ -176,6 +176,14 @@ pub const disagrees = text_mod.disagrees;
 pub const wrap = text_mod.wrap;
 /// One row a wrap produced.
 pub const Row = text_mod.Row;
+/// The rows of a wrap one at a time, over a source of clusters: the type of a
+/// field of `widgets.Paragraph.Rows`, which is the one for a string.
+pub const RowsOf = text_mod.RowsOf;
+/// The clusters of a string as `RowsOf` walks them, its own: the type of a
+/// field.
+pub const TextClusters = text_mod.TextClusters;
+/// One cluster and its offset, what a source of clusters gives.
+pub const Cluster = text_mod.Cluster;
 /// The prefix of a string that fits, with the ellipsis counted.
 pub const fit = text_mod.fit;
 /// The suffix that fits beside a leading ellipsis, cut at a cluster boundary.

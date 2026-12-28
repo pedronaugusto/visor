@@ -400,22 +400,69 @@ pub const Row = struct {
 /// than the row is a row of the spaces that fit, the rest swallowed by the
 /// break before the first word.
 pub fn wrap(str: []const u8, cols: u16, mode: Wrap, measure: Measure, rows_out: []Row) usize {
+    var clusters: TextClusters = .init(str);
+    return wrapClusters(&clusters, 0, cols, mode, measure, rows_out);
+}
+
+/// One cluster of a source `wrapClusters` breaks, and its offset in it.
+pub const Cluster = struct { bytes: []const u8, start: usize };
+
+/// The clusters of one string, as `wrapClusters` walks them.
+pub const TextClusters = struct {
+    /// The string.
+    text: []const u8,
+    /// Where in `text` the iterator's string starts.
+    base: usize = 0,
+    /// The clusters from `base` on.
+    it: Graphemes,
+
+    /// The clusters of `text`, from its first.
+    pub fn init(text: []const u8) TextClusters {
+        return .{ .text = text, .it = .init(text) };
+    }
+
+    /// The offset the source ends at.
+    pub fn end(c: *const TextClusters) usize {
+        return c.text.len;
+    }
+
+    /// The next cluster, or null at the end.
+    pub fn next(c: *TextClusters) ?Cluster {
+        const found = c.it.nextAt() orelse return null;
+        return .{ .bytes = found.bytes, .start = c.base + found.start };
+    }
+
+    /// Goes to `at`, which begins a cluster or is the end.
+    pub fn seek(c: *TextClusters, at: usize) void {
+        c.base = at;
+        c.it = .init(c.text[at..]);
+    }
+
+    /// Where the first newline at or after `from` is.
+    pub fn newline(c: *const TextClusters, from: usize) ?usize {
+        return std.mem.findScalarPos(u8, c.text, from, '\n');
+    }
+};
+
+/// `wrap` over anything that gives clusters in order: a string, runs of
+/// styled text, text with escape sequences in it. `clusters` points at a value
+/// with the functions of `TextClusters`, and a row's `start` and `end` are its
+/// offsets. Rows begin at `from`, which begins a cluster or is the end.
+pub fn wrapClusters(clusters: anytype, from: usize, cols: u16, mode: Wrap, measure: Measure, rows_out: []Row) usize {
     if (rows_out.len == 0 or cols == 0) return 0;
     var written: usize = 0;
-    var row: Row = .{ .start = 0, .end = 0, .columns = 0 };
+    var row: Row = .{ .start = from, .end = from, .columns = 0 };
     // Where the row could be cut instead of here, and how wide it was there.
     var break_at: ?usize = null;
     var break_columns: u16 = 0;
     // Whether the spaces ahead are the ones the last break swallowed.
     var swallowing = false;
-    // Where in `str` the iterator's string starts: a break, and a line cut
-    // under `.none`, begin it again at the start of the next row.
-    var base: usize = 0;
-    var it: Graphemes = .init(str);
+    // A break, and a line cut under `.none`, seek the start of the next row.
+    clusters.seek(from);
 
-    while (it.nextAt()) |found| {
+    while (clusters.next()) |found| {
         const g = found.bytes;
-        const at = base + found.start;
+        const at = found.start;
         if (swallowing) {
             if (g.len == 1 and g[0] == ' ') {
                 row = .{ .start = at + 1, .end = at + 1, .columns = 0 };
@@ -445,11 +492,10 @@ pub fn wrap(str: []const u8, cols: u16, mode: Wrap, measure: Measure, rows_out: 
                 // cluster, so the next row is read from the byte after it.
                 rows_out[written] = .{ .start = row.start, .end = at, .columns = row.columns };
                 written += 1;
-                const newline = std.mem.findScalarPos(u8, str, at, '\n') orelse return written;
+                const newline = clusters.newline(at) orelse return written;
                 if (written == rows_out.len) return written;
-                base = newline + 1;
-                it = .init(str[base..]);
-                row = .{ .start = base, .end = base, .columns = 0 };
+                clusters.seek(newline + 1);
+                row = .{ .start = newline + 1, .end = newline + 1, .columns = 0 };
                 continue;
             }
             // A cluster wider than the whole row takes a row of its own
@@ -473,8 +519,7 @@ pub fn wrap(str: []const u8, cols: u16, mode: Wrap, measure: Measure, rows_out: 
             // The next row is read again from the cut: the word between an
             // earlier break and this cluster may not fit beside it either,
             // and the spaces at the cut, however many, are swallowed.
-            it = .init(str[cut..]);
-            base = cut;
+            clusters.seek(cut);
             row = .{ .start = cut, .end = cut, .columns = 0 };
             break_at = null;
             swallowing = true;
@@ -489,8 +534,64 @@ pub fn wrap(str: []const u8, cols: u16, mode: Wrap, measure: Measure, rows_out: 
     }
     // The break swallowed what was left: there is no row after it.
     if (swallowing) return written;
-    rows_out[written] = .{ .start = row.start, .end = str.len, .columns = row.columns };
+    rows_out[written] = .{ .start = row.start, .end = clusters.end(), .columns = row.columns };
     return written + 1;
+}
+
+/// The rows `wrapClusters` breaks a source into, one at a time.
+///
+/// `wrapClusters` fills a slice and stops when it is full, so this refills
+/// from the start of the last row it was given. Ten thousand rows cost the
+/// same thirty-two rows of stack as two.
+pub fn RowsOf(comptime Clusters: type) type {
+    return struct {
+        /// Private: what is broken into rows.
+        clusters: Clusters,
+        /// Private: the width the rows are wrapped to.
+        cols: u16,
+        /// Private: where a row may break.
+        mode: Wrap,
+        /// Private: how clusters are measured.
+        measure: Measure,
+        /// Private: where the buffered rows start.
+        base: usize,
+        /// Private: the rows of the last refill.
+        buf: [32]Row = undefined,
+        /// Private: how many buffered rows can be handed out.
+        have: usize = 0,
+        /// Private: the next buffered row to hand out.
+        own_at: usize = 0,
+        /// Private: whether the last refill saw the end.
+        last: bool = false,
+
+        const Self = @This();
+
+        /// The rows of `clusters` from the offset `from` on.
+        pub fn init(clusters: Clusters, from: usize, cols: u16, mode: Wrap, measure: Measure) Self {
+            return .{ .clusters = clusters, .cols = cols, .mode = mode, .measure = measure, .base = from };
+        }
+
+        /// The next row, or null after the last.
+        pub fn next(it: *Self) ?Row {
+            if (it.own_at == it.have) {
+                if (it.last) return null;
+                it.have = wrapClusters(&it.clusters, it.base, it.cols, it.mode, it.measure, &it.buf);
+                it.own_at = 0;
+                if (it.have == 0) return null;
+                if (it.have < it.buf.len) {
+                    it.last = true;
+                } else {
+                    // The last row of a full buffer is where the next refill
+                    // starts, so it is handed out by that refill and not by
+                    // this one.
+                    it.have -= 1;
+                    it.base = it.buf[it.have].start;
+                }
+            }
+            defer it.own_at += 1;
+            return it.buf[it.own_at];
+        }
+    };
 }
 
 /// The prefix of `str` that fits in `cols` columns, with `ellipsis` written

@@ -48,6 +48,11 @@ pub const width = text.width;
 pub const widthWithin = text.widthWithin;
 pub const graphemeWidth = text.graphemeWidth;
 pub const wrap = text.wrap;
+/// `wrap` one row at a time, over a string or over anything else that gives
+/// clusters in order.
+pub const RowsOf = text.RowsOf;
+pub const TextClusters = text.TextClusters;
+pub const Cluster = text.Cluster;
 pub const fit = text.fit;
 
 /// Where a slice borrowed from a buffer lies in it, kept while it grows.

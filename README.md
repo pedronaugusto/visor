@@ -831,6 +831,24 @@ legend: one through 62 styles, two through 3,844, and more for larger legends.
 | Scrolling | `Scroll` and `Scroll.State`: which rows of something longer a view shows, held still while it grows. |
 | What every draw fails with | `DrawError`. |
 
+A line of mixed styles is a slice of `Window.Segment`, what `Window.print`
+takes. A paragraph's `Line` holds one in place of its `text`, and wraps it as the
+one text it is:
+
+```zig
+try (widgets.Paragraph{
+    .lines = &.{
+        .{ .text = "building" },
+        .{ .segments = &.{
+            .{ .text = "error", .style = .{ .bold = true, .fg = .ansi(.red) } },
+            .{ .text = ": no such file: main.zig" },
+        } },
+    },
+    .wrap = .word,
+    .scroll = scroll,
+}).draw(window);
+```
+
 ### `visor.markdown`
 
 | | |
