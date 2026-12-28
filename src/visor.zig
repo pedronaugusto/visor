@@ -32,6 +32,7 @@ const expect = @import("shakedown").expect;
 const cell_mod = @import("cell.zig");
 const caps_mod = @import("caps.zig");
 const damage_mod = @import("damage.zig");
+const escaped_mod = @import("escaped.zig");
 const geom_mod = @import("geom.zig");
 const input_mod = @import("input.zig");
 const layer_mod = @import("layer.zig");
@@ -188,6 +189,10 @@ pub const Cluster = text_mod.Cluster;
 pub const fit = text_mod.fit;
 /// The suffix that fits beside a leading ellipsis, cut at a cluster boundary.
 pub const fitEnd = text_mod.fitEnd;
+/// Text with escape sequences in it, such as another program's coloured
+/// output: measured, cut and wrapped past them, and shown in the styles and
+/// links they say with everything else they ask for left out.
+pub const EscapedText = escaped_mod.EscapedText;
 
 //=========================================================================
 // Pictures.
@@ -279,6 +284,7 @@ test {
     _ = cell_mod;
     _ = caps_mod;
     _ = damage_mod;
+    _ = escaped_mod;
     _ = geom_mod;
     _ = input_mod;
     _ = layer_mod;

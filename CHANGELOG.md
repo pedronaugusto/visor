@@ -12,6 +12,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `widgets.Table.Row.segments`, a row's cells as runs in styles and links of their own, in place of `cells`, which may be left out.
 - `widgets.Table.footer` and `footer_style`, a row under the others that does not scroll; `aligns`, an alignment for each column.
 - `widgets.Table.State.column` with `nextColumn` and `previousColumn`, and `widgets.Table.column_style` and `cell_style`, how the selected column and the cell in it and the selected row show.
+- `EscapedText`, text with escape sequences in it, such as another program's coloured output. It reads SGR and OSC 8 and passes over every other sequence. `width`, `fit`, `skip` and `rows` measure and cut it as the text without its sequences, each part beginning in the style and link the whole has there; `segments` gives its runs for a window; `write` spells it again for a terminal with nothing but styles, links and text.
+- `RowsOf`, `TextClusters` and `Cluster`, the rows of a wrap one at a time over a source of clusters.
 
 ### Breaking
 

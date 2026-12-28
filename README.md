@@ -698,6 +698,31 @@ blank.
 boundary, with room for a leading ellipsis. As with `fit`, write the ellipsis
 yourself only when the returned slice is shorter than the input.
 
+### Text with escapes in it
+
+A string is text here, and a control in it is never sent. For another program's
+coloured output there is a type, `EscapedText`, that reads the styles (SGR) and
+the links (OSC 8) in it and passes over every other sequence:
+
+```zig
+const line: visor.EscapedText = .init(output); // "\x1b[1;31merror\x1b[0m: no such file"
+const columns = line.width(screen.measure);
+
+// In a window or a paragraph, as runs.
+const segments = try line.segments(gpa, &screen);
+defer gpa.free(segments);
+_ = try window.print(segments, .{ .wrap = .word });
+
+// Or with no screen at all: cut to the width and written again.
+try line.fit(80, "", .unicode).write(stdout);
+```
+
+`fit`, `skip` and `rows` cut it where the text without its sequences would be cut,
+and give an `EscapedText` that begins in the style and link the whole has there.
+`write` spells the styles and links again and ends with both off, so what it sends
+of a stranger's text is colours, links and characters. A tab is a control like the
+others: expand it first.
+
 ### Inline screens and the way out
 
 **Inline mode addresses nothing by row number.** A screen entered inline
@@ -805,7 +830,7 @@ its own.
 | Colours as the terminal shows them | `Palette` — `ask`, `update`, `resolve`, `known` — `Rgb`, `mix`. |
 | The grid | `Screen` — `init`, `deinit`, `dimensions`, `resize`, `copyCell`, `readCell`, `rowAt`, `diff`, `cell`, `writeOwnedCell`, `writeOwnedCellUnchecked`, `write`, `writeScaled`, `fill`, `clear`, `scroll`, `intern`, `link`, `compactPool`, `damageAll`, `window`, `textAt`, `textOf`, `target`, `dupeTextAt`, `dupeTextOf`, `dupeTarget`, `headOf`, and the fields `cursor`, `pointer`, `measure`. `Cursor`, `Damage`, `Span`, `CellError`, `DrawError`. |
 | The views | `Window` — `screen`, `rect`, `ink`, `child`, `sub`, `inked`, `print`, `printSegment`, `copyCell`, `readCell`, `writeOwnedCell`, `writeOwnedCellUnchecked`, `write`, `writeScaled`, `fill`, `clear`, `scroll`, `width`, `hit`, `linkAt`, `copyText`, `showCursor`, `hideCursor`, `setCursorShape`, `cols`, `rows`, `size`. `Window.Segment`, `Window.Print`, `Window.PrintOptions`, `Window.ChildOptions`, `Window.Border`, `Window.Ink` and its `Stroke`. `Rect`, `Point`, `Size`. |
-| Measuring text | `Measure`, `Method`, `Ambiguous`, `Wrap`, `Graphemes`, `width`, `graphemeWidth`, `Parts`, `combinesOnly`, `disagrees`, `wrap`, `Row`, `fit`, `fitEnd`. |
+| Measuring text | `Measure`, `Method`, `Ambiguous`, `Wrap`, `Graphemes`, `width`, `graphemeWidth`, `Parts`, `combinesOnly`, `disagrees`, `wrap`, `Row`, `RowsOf` with `TextClusters` and `Cluster`, `fit`, `fitEnd`. `EscapedText` — `init`, `runs`, `width`, `fit`, `skip`, `rows`, `segments`, `write` — with `EscapedText.Run`. |
 | The render pass | `Renderer` — `init`, `deinit`, `dimensions`, `capabilities`, `entered`, `resize`, `draw`, `printAbove`, `repaint`, `repaintRow`, `enter`, `setCaps`, `setModes`, `untrustCursor`, `leave`. `Renderer.Stats`, `Renderer.PrintError`, `Mode`, `Modes`. |
 | What the terminal can do | `Caps`, `Caps.measure`, `Caps.Pictures`, `Caps.pictures`, `Caps.termProgram`, `Caps.Probe` — `init`, `questions`, `capabilities`, `hasAnswered`, `lastAnswer`, `write`, `feed`, `complete`, `settled`. |
 | Pictures | `Image`, `Image.State`, `Image.state`, `Layer`, `Layer.Order`, `Layers` — `init`, `deinit`, `images`, `declarations`, `placements`, `hasFrameWork`, `answerPolicy`, `fallbackCount`, `configureSharedMemory`, `configureSize`, `storeSixel`, `storeIterm`, `inlineChanged`, `transmit`, `prepare`, `transmitPrepared`, `discardPrepared`, `ready`, `ack`, `deleteImage`, `deleteAll`, `retire`, `declare`, `undeclare`, `image`, `clear`, `repaint`, `count`, `emit`, `commitFrame` — `Transmit`, `Replacement` — `send`, `prepare`, `sendPrepared`, `Sent`, `settle`, `declare`, `canSend`, `current`, `pending`, `takeDirty`, `retire` — `ImageIds`. |
