@@ -40,7 +40,8 @@ pub const Block = struct {
     padding: Padding = .{},
     /// A style every cell inside the frame, the frame included, is blanked
     /// to first. Null leaves what is already there, which is what a block
-    /// drawn over a background wants.
+    /// drawn over a background wants. With `join` the sides that carry a line
+    /// are not blanked, or there would be nothing left to join.
     style: ?Style = null,
     /// Corners marked with the frame's corner glyphs and no line between
     /// them: a reticle, or a pair of brackets at opposite corners. They take
@@ -94,7 +95,7 @@ pub const Block = struct {
     /// writes its frame and nothing else.
     pub fn draw(b: Block, win: visor.Window) visor.DrawError!visor.Window {
         if (win.rect().isEmpty()) return win;
-        if (b.style) |s| try win.fill(.fromSize(win.size()), .blank(s));
+        if (b.style) |s| try win.fill(b.blanked(win.size()), .blank(s));
 
         const inner = win.child(.{ .border = .{
             .where = b.borders,
@@ -122,6 +123,18 @@ pub const Block = struct {
             .cols = inner.cols() -| b.padding.left -| b.padding.right,
             .rows = inner.rows() -| b.padding.top -| b.padding.bottom,
         });
+    }
+
+    /// The cells `style` blanks: all of them, but for the lines that join what
+    /// they are drawn over.
+    fn blanked(b: Block, size: visor.Size) visor.Rect {
+        // A window of one row or one column joins nothing.
+        if (!b.join or size.cols < 2 or size.rows < 2) return .fromSize(size);
+        const left: u16 = if (b.borders.left) 1 else 0;
+        const right: u16 = if (b.borders.right) 1 else 0;
+        const top: u16 = if (b.borders.top) 1 else 0;
+        const bottom: u16 = if (b.borders.bottom) 1 else 0;
+        return .{ .col = left, .row = top, .cols = size.cols - left - right, .rows = size.rows - top - bottom };
     }
 
     /// The titles of one row, between the two vertical sides of the frame.
@@ -326,6 +339,17 @@ test "blocks that overlap share the line between them, and one on another's side
     // And without the option a corner is a corner.
     _ = try (Block{ .borders = .all }).draw(win.child(.{ .col = 4, .rows = 3 }));
     try testing.expectEqualStrings("\u{250c}", h.screen.textAt(4, 0));
+}
+
+test "blocks with a style of their own share a line too" {
+    var h: Harness = try .init(testing.allocator, 5, 3);
+    defer h.deinit();
+    const block: Block = .{ .borders = .all, .join = true, .style = .{ .bg = .ansi(.blue) } };
+    try h.window().write(1, 1, "x", .{}, .none);
+    _ = try block.draw(h.window().child(.{ .cols = 3 }));
+    _ = try block.draw(h.window().child(.{ .col = 2 }));
+    try h.expectFrame("┌─┬─┐\n│ │ │\n└─┴─┘\n");
+    try expect.equal(visor.Color.ansi(.blue), h.styleAt(1, 1).bg);
 }
 
 test "a line joins where a block has only some of its sides" {
