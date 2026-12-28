@@ -23,6 +23,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `widgets.KeyHelp`, every key in columns, a group a column, dropped to fit in the same way.
 - `Markdown.highlighter`, a function of the program's that gives the styled spans of a run of code from its text and its fence's info string. `Markdown.Document.Block.code` is the run a line of code is in.
 - `widgets.Chart.legend_place`, the corner or the side of the plot the legend is on.
+- `widgets.BarChart.groups`, bars in groups with names of their own, on one scale, `group_gap` between them. `bars` has a default, for a chart that has groups.
 
 ### Changed
 

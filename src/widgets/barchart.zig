@@ -45,8 +45,12 @@ pub const Bar = struct {
 
 /// Named values as bars.
 pub const BarChart = struct {
-    /// The bars, in order.
-    bars: []const Bar,
+    /// The bars, in order. Not read when there are `groups`.
+    bars: []const Bar = &.{},
+    /// The bars in groups, each with a name of its own, in place of `bars`.
+    groups: []const Group = &.{},
+    /// Cells left empty between two groups.
+    group_gap: u16 = 2,
     /// What a full-length bar is worth. Null takes the largest bar.
     max: ?u64 = null,
     /// How thick a bar is, across the axis it grows along.
@@ -64,50 +68,82 @@ pub const BarChart = struct {
     /// another number: a standing bar needs a `bar_width` of its digits.
     show_values: bool = true,
 
+    /// Bars that belong together: the same measure of several things, or
+    /// several measures of one.
+    pub const Group = struct {
+        /// The bars, in order.
+        bars: []const Bar,
+        /// The name of the group: under its bars and centred there, cut at
+        /// their width, or on a row over them when they lie down.
+        label: []const u8 = "",
+    };
+
     /// Draws every bar that fits.
     pub fn draw(c: BarChart, win: visor.Window) visor.DrawError!void {
-        if (win.rect().isEmpty() or c.bars.len == 0) return;
+        const alone = [_]Group{.{ .bars = c.bars }};
+        const groups: []const Group = if (c.groups.len != 0) c.groups else &alone;
+        var bars: usize = 0;
+        for (groups) |g| bars += g.bars.len;
+        if (win.rect().isEmpty() or bars == 0) return;
         var top = c.max orelse 0;
-        if (c.max == null) for (c.bars) |b| {
+        if (c.max == null) for (groups) |g| for (g.bars) |b| {
             top = @max(top, b.value);
         };
         if (top == 0) top = 1;
         switch (c.direction) {
-            .vertical => try c.drawStanding(win, top),
-            .horizontal => try c.drawLying(win, top),
+            .vertical => try c.drawStanding(win, groups, top),
+            .horizontal => try c.drawLying(win, groups, top),
         }
     }
 
-    /// Bars that grow upward from the bottom row, their labels under them.
-    fn drawStanding(c: BarChart, win: visor.Window, top: u64) visor.DrawError!void {
+    /// Bars that grow upward from the bottom row, their labels under them and
+    /// their groups' under those.
+    fn drawStanding(c: BarChart, win: visor.Window, groups: []const Group, top: u64) visor.DrawError!void {
         var labelled = false;
-        for (c.bars) |b| {
-            if (b.label.len != 0) labelled = true;
+        var named = false;
+        for (groups) |g| {
+            if (g.label.len != 0) named = true;
+            for (g.bars) |b| {
+                if (b.label.len != 0) labelled = true;
+            }
         }
-        const label_row: ?u16 = if (labelled and win.rows() > 1) win.rows() - 1 else null;
-        const rows = if (label_row) |r| r else win.rows();
-        if (rows == 0) return;
+        var rows = win.rows();
+        const name_row: ?u16 = if (named and rows > 1) rows - 1 else null;
+        rows = name_row orelse rows;
+        const label_row: ?u16 = if (labelled and rows > 1) rows - 1 else null;
+        rows = label_row orelse rows;
         const measure = win.screen().measure;
 
         var col: u16 = 0;
-        for (c.bars) |b| {
+        for (groups) |g| {
+            if (g.bars.len == 0) continue;
             if (col >= win.cols()) return;
-            const scaled: u64 = @intCast(@as(u128, @min(b.value, top)) * rows * 8 / top);
-            const whole: u16 = @intCast(scaled / 8);
-            const part: u16 = @intCast(scaled % 8);
-            const thick = @min(c.bar_width, win.cols() - col);
-            try visor.writeOver(win, .{ .col = col, .row = rows - whole, .cols = thick, .rows = whole }, visor.eighth(&heights, 8, measure), b.style);
-            if (part != 0) try visor.writeOver(win, .{ .col = col, .row = rows - whole - 1, .cols = thick, .rows = 1 }, visor.eighth(&heights, part, measure), b.style);
-            if (c.show_values) try c.drawValue(win.child(.{ .col = col, .row = rows - 1, .cols = c.bar_width, .rows = 1 }), b);
-            if (label_row) |r| try c.drawLabel(win, b.label, col, r, c.bar_width);
-            col +|= c.bar_width +| c.bar_gap;
+            const from = col;
+            var to = from;
+            for (g.bars) |b| {
+                if (col >= win.cols()) break;
+                const scaled: u64 = @intCast(@as(u128, @min(b.value, top)) * rows * 8 / top);
+                const whole: u16 = @intCast(scaled / 8);
+                const part: u16 = @intCast(scaled % 8);
+                const thick = @min(c.bar_width, win.cols() - col);
+                try visor.writeOver(win, .{ .col = col, .row = rows - whole, .cols = thick, .rows = whole }, visor.eighth(&heights, 8, measure), b.style);
+                if (part != 0) try visor.writeOver(win, .{ .col = col, .row = rows - whole - 1, .cols = thick, .rows = 1 }, visor.eighth(&heights, part, measure), b.style);
+                if (c.show_values) try c.drawValue(win.child(.{ .col = col, .row = rows - 1, .cols = c.bar_width, .rows = 1 }), b);
+                if (label_row) |r| try c.drawLabel(win, b.label, col, r, c.bar_width);
+                to = col + thick;
+                col +|= c.bar_width +| c.bar_gap;
+            }
+            if (name_row) |r| try c.drawLabel(win, g.label, from, r, to - from);
+            col = to +| c.group_gap;
         }
     }
 
     /// Bars that grow rightward, one row each, their labels to the left.
-    fn drawLying(c: BarChart, win: visor.Window, top: u64) visor.DrawError!void {
+    fn drawLying(c: BarChart, win: visor.Window, groups: []const Group, top: u64) visor.DrawError!void {
         var label_width: u16 = 0;
-        for (c.bars) |b| label_width = @max(label_width, win.width(b.label));
+        for (groups) |g| for (g.bars) |b| {
+            label_width = @max(label_width, win.width(b.label));
+        };
         if (label_width >= win.cols()) return;
         if (label_width != 0) label_width += 1;
         const cols = win.cols() -| label_width;
@@ -115,22 +151,32 @@ pub const BarChart = struct {
         const measure = win.screen().measure;
 
         var row: u16 = 0;
-        for (c.bars) |b| {
-            if (row >= win.rows()) return;
-            const scaled: u64 = @intCast(@as(u128, @min(b.value, top)) * cols * 8 / top);
-            const whole: u16 = @intCast(@min(scaled / 8, cols));
-            const part: u16 = @intCast(scaled % 8);
-            const thick = @min(c.bar_width, win.rows() - row);
-            try visor.writeOver(win, .{ .col = label_width, .row = row, .cols = whole, .rows = thick }, visor.eighth(&widths, 8, measure), b.style);
-            if (part != 0 and whole < cols) try visor.writeOver(win, .{ .col = label_width + whole, .row = row, .cols = 1, .rows = thick }, visor.eighth(&widths, part, measure), b.style);
-            if (label_width != 0) {
-                _ = try win.child(.{ .row = row, .cols = label_width - 1, .rows = 1 }).printSegment(
-                    .{ .text = b.label, .style = c.label_style },
-                    .{ .wrap = .none },
-                );
+        for (groups) |g| {
+            if (g.bars.len == 0) continue;
+            if (g.label.len != 0) {
+                _ = try win.child(.{ .row = row, .rows = 1 }).printSegment(.{ .text = g.label, .style = c.label_style }, .{ .wrap = .none });
+                row +|= 1;
             }
-            if (c.show_values) try c.drawValue(win.child(.{ .col = label_width, .row = row, .cols = cols, .rows = 1 }), b);
-            row +|= c.bar_width +| c.bar_gap;
+            var to = row;
+            for (g.bars) |b| {
+                if (row >= win.rows()) return;
+                const scaled: u64 = @intCast(@as(u128, @min(b.value, top)) * cols * 8 / top);
+                const whole: u16 = @intCast(@min(scaled / 8, cols));
+                const part: u16 = @intCast(scaled % 8);
+                const thick = @min(c.bar_width, win.rows() - row);
+                try visor.writeOver(win, .{ .col = label_width, .row = row, .cols = whole, .rows = thick }, visor.eighth(&widths, 8, measure), b.style);
+                if (part != 0 and whole < cols) try visor.writeOver(win, .{ .col = label_width + whole, .row = row, .cols = 1, .rows = thick }, visor.eighth(&widths, part, measure), b.style);
+                if (label_width != 0) {
+                    _ = try win.child(.{ .row = row, .cols = label_width - 1, .rows = 1 }).printSegment(
+                        .{ .text = b.label, .style = c.label_style },
+                        .{ .wrap = .none },
+                    );
+                }
+                if (c.show_values) try c.drawValue(win.child(.{ .col = label_width, .row = row, .cols = cols, .rows = 1 }), b);
+                to = row + thick;
+                row +|= c.bar_width +| c.bar_gap;
+            }
+            row = to +| c.group_gap;
         }
     }
 
@@ -324,4 +370,53 @@ test "a bar label centred beyond the coordinate edge draws nothing" {
     defer screen.deinit();
     try (BarChart{ .bars = &.{} }).drawLabel(screen.window(), "x", std.math.maxInt(u16) - 1, 0, std.math.maxInt(u16));
     try testing.expect(!screen.damage.any());
+}
+
+test "bars in groups stand closer to each other than to the next group" {
+    var h: Harness = try .init(testing.allocator, 12, 5);
+    defer h.deinit();
+    const groups = [_]BarChart.Group{
+        .{ .label = "one", .bars = &.{ .{ .value = 1, .label = "a" }, .{ .value = 2, .label = "b" } } },
+        .{ .label = "none", .bars = &.{} },
+        .{ .label = "second", .bars = &.{ .{ .value = 3, .label = "a" }, .{ .value = 1, .label = "b" }, .{ .value = 2 } } },
+    };
+    // One largest bar for all of them.
+    const chart: BarChart = .{ .groups = &groups, .bars = &.{.{ .value = 900 }}, .bar_gap = 0, .bar_width = 2, .show_values = false };
+    try chart.draw(h.window());
+    try h.expectFrame(
+        \\      ██
+        \\  ██  ██  ██
+        \\████  ██████
+        \\a b   a b
+        \\one   second
+        \\
+    );
+    // A group the window cuts has its name under what is left of it.
+    var narrow: Harness = try .init(testing.allocator, 8, 5);
+    defer narrow.deinit();
+    try chart.draw(narrow.window());
+    try narrow.expectFrame(
+        \\      ██
+        \\  ██  ██
+        \\████  ██
+        \\a b   a
+        \\one   se
+        \\
+    );
+}
+
+test "groups of lying bars have their names over them" {
+    var h: Harness = try .init(testing.allocator, 6, 7);
+    defer h.deinit();
+    try (BarChart{
+        .groups = &.{
+            .{ .label = "first\nx", .bars = &.{ .{ .value = 1, .label = "a" }, .{ .value = 2, .label = "b" } } },
+            .{ .bars = &.{.{ .value = 4, .label = "c" }} },
+        },
+        .direction = .horizontal,
+        .bar_gap = 0,
+        .group_gap = 1,
+        .show_values = false,
+    }).draw(h.window());
+    try h.expectFrame("first\na █\nb ██\n\nc ████\n\n\n");
 }
