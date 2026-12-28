@@ -19,14 +19,17 @@ const std = @import("std");
 const morse = @import("dependencies.zig").morse;
 const aegis = @import("dependencies.zig").aegis;
 const Caps = @import("caps.zig").Caps;
-const Input = @import("input.zig").Input;
+const input_mod = @import("input.zig");
+const Input = input_mod.Input;
 const Layers = @import("layer.zig").Layers;
 const render = @import("render.zig");
 const Renderer = render.Renderer;
 const Screen = @import("screen.zig").Screen;
+const builtin = @import("builtin");
 const session_mod = @import("session.zig");
 const Session = session_mod.Session;
 const ProbeWait = session_mod.ProbeWait;
+const system = @import("system.zig");
 const tty_mod = @import("tty.zig");
 const Tty = tty_mod.Tty;
 const Winsize = @import("winsize.zig").Winsize;
@@ -68,6 +71,8 @@ pub const Terminal = struct {
     own_session: Session,
     /// Private: what is written and not yet accepted by the terminal.
     own_out: Io.Writer.Allocating,
+    /// Private: the screen `open` took, which `takeBack` takes again.
+    own_mode: render.Mode,
     /// Private: the modes the program asked for, whatever the terminal has.
     asked: render.Modes,
     /// Private: the terminal is known to have more or less than the modes
@@ -83,8 +88,8 @@ pub const Terminal = struct {
     /// Private: an event `next` read and could not fold in for want of
     /// memory, which the next call takes up again.
     unhandled: ?morse.Event,
-    /// Private: the terminal has been given back.
-    left: bool,
+    /// Private: whose the terminal is now.
+    held: enum { ours, lent, given_back },
 
     /// What `open` takes. Every field has a default a full-screen program
     /// can live with.
@@ -158,6 +163,11 @@ pub const Terminal = struct {
     /// Anything `leave` can fail with. `Unexpected` is also the terminal's
     /// mode not coming back.
     pub const LeaveError = WriteError || Allocator.Error;
+    /// Anything `takeBack` can fail with.
+    pub const TakeBackError = Tty.ModeError || WriteError || Allocator.Error;
+    /// Anything `stop` can fail with. `Unsupported` is Windows, where a
+    /// program is not stopped by its terminal.
+    pub const StopError = LeaveError || TakeBackError;
 
     /// Takes the terminal: raw mode, the screen, the input modes, and what
     /// the terminal said it can do.
@@ -200,12 +210,13 @@ pub const Terminal = struct {
         }) catch aegis.assert.never("the read buffer has room");
         t.parser_buffer = parser_buffer;
         t.read_buffer = read_buffer;
+        t.own_mode = options.mode;
         t.asked = options.modes;
         t.fit_due = false;
         t.early = .empty;
         t.early_read = 0;
         t.unhandled = null;
-        t.left = false;
+        t.held = .ours;
         t.own_out = .init(gpa);
         errdefer t.own_out.deinit();
         t.early_memory = .init(gpa);
@@ -213,7 +224,7 @@ pub const Terminal = struct {
 
         try t.own_tty.raw(io);
         try t.own_tty.watchResize(io);
-        try t.enter(io, options);
+        try t.enter(io, options.caps, options.rows);
         if (options.probe != null) try t.ask(io, asking);
         return t;
     }
@@ -227,18 +238,26 @@ pub const Terminal = struct {
     }
 
     /// Takes the screen with what the program knows of the terminal.
-    fn enter(t: *Terminal, io: Io, options: Options) OpenError!void {
+    fn enter(t: *Terminal, io: Io, caps: Caps, rows: ?u16) OpenError!void {
         const w = &t.own_out.writer;
         const s = &t.own_session;
         // Before the first byte: from here a panic gives the screen back.
         tty_mod.internal.arm(&t.own_tty, s.renderer());
-        _ = s.setCaps(w, options.caps) catch |err| return outOfMemory(err);
-        if (options.mode == .@"inline") {
-            s.setRows(options.rows);
-            _ = s.resize(w) catch |err| return outOfMemory(err);
-        }
-        s.enter(w, &t.own_input, options.mode, options.modes) catch |err| return outOfMemory(err);
+        _ = s.setCaps(w, caps) catch |err| return outOfMemory(err);
+        if (t.own_mode == .@"inline") s.setRows(rows);
+        try t.takeScreen();
         try t.flush(io);
+    }
+
+    /// Writes what takes the screen, at the size that is known, and turns on
+    /// the modes asked for.
+    fn takeScreen(t: *Terminal) Allocator.Error!void {
+        const w = &t.own_out.writer;
+        const s = &t.own_session;
+        // An inline screen takes its rows as it enters; the alternate one is
+        // there whole, and `begin` sizes the grid.
+        if (t.own_mode == .@"inline") _ = s.resize(w) catch |err| return outOfMemory(err);
+        s.enter(w, &t.own_input, t.own_mode, t.asked) catch |err| return outOfMemory(err);
     }
 
     /// Puts the probe's questions and folds the answers in until they are all
@@ -269,7 +288,7 @@ pub const Terminal = struct {
     /// frees everything. Never fails: a program that wants to know what went
     /// wrong calls `leave` first.
     pub fn close(t: *Terminal, io: Io) void {
-        if (!t.left) {
+        if (t.held == .ours) {
             // Whatever failed, the mode and the screen were put back as far as
             // the terminal took it.
             // glint-ignore: Z026 -- `close` never fails: `leave` is there for who asks what went wrong
@@ -289,10 +308,13 @@ pub const Terminal = struct {
     /// what is waiting to go out is sent, pictures are deleted, the screen is
     /// left and the mode is as it was found. When the terminal does not take
     /// all of it, the screen and the mode are put back as `Tty.restore` puts
-    /// them, and the first failure is returned. Only `close` may follow.
+    /// them, and the first failure is returned. A terminal that is lent has
+    /// all of that behind it, and nothing is written. Only `close` may follow.
     pub fn leave(t: *Terminal, io: Io) LeaveError!void {
-        aegis.assert.invariant(!t.left, "a terminal is left once");
-        t.left = true;
+        aegis.assert.invariant(t.held != .given_back, "a terminal is left once");
+        const was = t.held;
+        t.held = .given_back;
+        if (was == .lent) return;
         const sent = t.sendLeave(io);
         // Undoes the renderer's modes too where the sequences did not go.
         const restored = t.own_tty.restore();
@@ -312,6 +334,105 @@ pub const Terminal = struct {
             error.WriteFailed => return out.err orelse error.Unexpected,
             error.ControlInText, error.SizeMismatch, error.MeasureMismatch, error.AlreadyEntered => aegis.assert.never("leaving a screen draws nothing"),
         };
+    }
+
+    /// Hands the terminal to another program, an editor or a shell, as this
+    /// one found it: what is waiting to go out is sent, pictures are deleted,
+    /// the screen is left, every mode is off and the terminal's own mode is
+    /// back. `takeBack` takes it again; the program runs in between.
+    ///
+    /// Until then only `takeBack`, `close` and `leave` may be called, and no
+    /// task may be in `read` or `next`, which would take the other program's
+    /// keys. A program that ends or panics meanwhile writes nothing to a
+    /// terminal that is not its own.
+    ///
+    /// After an error the terminal is lent all the same: the screen and the
+    /// modes were put back as `Tty.restore` puts them, and what the terminal
+    /// did not take is dropped.
+    pub fn lend(t: *Terminal, io: Io) LeaveError!void {
+        aegis.assert.invariant(t.held == .ours, "a terminal is lent by who has it");
+        const left = t.sendLeave(io);
+        const restored = tty_mod.internal.lend(&t.own_tty);
+        t.held = .lent;
+        t.dropUnsent();
+        try left;
+        if (!restored.mode) return error.Unexpected;
+    }
+
+    /// Takes the terminal back after `lend`: raw mode, the screen, and the
+    /// input modes as `setModes` last asked for them. The next frame is drawn
+    /// whole, at the size the terminal has by then, so what follows is `begin`
+    /// and `present`.
+    ///
+    /// Nothing is taken as the other program found it. Reports it left on are
+    /// turned off, its scrolling region is undone, and what was typed and not
+    /// read is thrown away. The mode `close` puts back is still the one `open`
+    /// found. Pictures went with the screen, so they are sent again.
+    ///
+    /// After an error the terminal is still lent, and this may be tried again.
+    pub fn takeBack(t: *Terminal, io: Io) TakeBackError!void {
+        aegis.assert.invariant(t.held == .lent, "only a terminal that is lent is taken back");
+        try tty_mod.internal.takeBack(&t.own_tty, io);
+        // Before the first byte, as when it was opened.
+        tty_mod.internal.arm(&t.own_tty, t.own_session.renderer());
+        t.held = .ours;
+        errdefer {
+            _ = tty_mod.internal.lend(&t.own_tty);
+            t.held = .lent;
+            t.dropUnsent();
+        }
+        input_mod.internal.forget(&t.own_input);
+        const w = &t.own_out.writer;
+        undoStranger(w) catch return error.OutOfMemory;
+        // A size it will not tell leaves the last one, as `open` does.
+        const ws = t.own_tty.size(io) catch Winsize{ .cells = .{ .cols = 0, .rows = 0 } };
+        if (!ws.cells.isEmpty()) {
+            _ = t.own_session.handle(w, .{ .resize = .{
+                .rows = ws.cells.rows,
+                .cols = ws.cells.cols,
+                .ypixels = ws.area.height,
+                .xpixels = ws.area.width,
+            } }, now(io)) catch |err| return outOfMemory(err);
+        }
+        try t.takeScreen();
+        t.fit_due = false;
+        try t.flush(io);
+    }
+
+    /// Stops the program as Ctrl+Z at a shell does, and takes the terminal back
+    /// when it is continued: `lend`, SIGTSTP to the process group, `takeBack`.
+    /// In raw mode Ctrl+Z is a key like any other, and this is what a program
+    /// calls for it. A handler of the program's own for SIGTSTP is not called.
+    ///
+    /// Where no shell is there to continue it the system does not stop it, and
+    /// the terminal is taken back at once. On Windows it is
+    /// `error.Unsupported`, and nothing was done.
+    pub fn stop(t: *Terminal, io: Io) StopError!void {
+        if (builtin.target.os.tag == .windows) return error.Unsupported;
+        try t.lend(io);
+        system.stopJob();
+        try t.takeBack(io);
+    }
+
+    /// Drops what the terminal did not take, and the pictures with it: the
+    /// screen they were on is gone.
+    fn dropUnsent(t: *Terminal) void {
+        t.own_out.writer.end = 0;
+        var nowhere: Io.Writer.Discarding = .init(&.{});
+        t.own_session.layers().deleteAll(&nowhere.writer) catch aegis.assert.never("a writer that discards takes everything");
+    }
+
+    /// Turns off what another program may have left on that would reach this
+    /// one's input or move its rows. Modes the renderer turns on itself follow.
+    fn undoStranger(w: *Io.Writer) Io.Writer.Error!void {
+        try morse.mouseOff(w);
+        inline for (.{ morse.focusEvents, morse.bracketedPaste, morse.colorScheme }) |mode| try mode.set(w, false);
+        try morse.autoWrap.set(w, true);
+        // Setting the region homes the cursor (DEC STD 070, DECSTBM), which an
+        // inline screen starts from and the alternate one goes back to.
+        try morse.cursorSave(w);
+        try morse.scrollRegionReset(w);
+        try morse.cursorRestore(w);
     }
 
     /// The next event, folded in as `handle` does, or null when `timeout`
@@ -445,6 +566,7 @@ pub const Terminal = struct {
     /// off, so after an error or a cancellation the rest goes out next time:
     /// no byte is lost and none is sent twice.
     pub fn flush(t: *Terminal, io: Io) WriteError!void {
+        aegis.assert.invariant(t.held != .lent, "nothing is sent to a terminal that is lent");
         const w = &t.own_out.writer;
         var sent: usize = 0;
         defer {
@@ -498,8 +620,8 @@ fn outOfMemory(err: Session.Error) Allocator.Error {
     return switch (err) {
         error.OutOfMemory, error.WriteFailed => error.OutOfMemory,
         error.ControlInText, error.SizeMismatch, error.MeasureMismatch => aegis.assert.never("no screen is drawn here"),
-        error.AlreadyEntered => aegis.assert.never("a terminal is entered once, by open"),
-        error.NotEntered => aegis.assert.never("a terminal is entered until leave, and only close may follow that"),
+        error.AlreadyEntered => aegis.assert.never("a terminal is entered by open, and by takeBack once lend has left it"),
+        error.NotEntered => aegis.assert.never("a terminal is entered but for while it is lent, when only takeBack, leave and close may be called"),
     };
 }
 

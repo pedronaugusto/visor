@@ -70,6 +70,23 @@ pub const internal = struct {
         t.* = undefined;
     }
 
+    /// `restore`, for a terminal that is taken again: `takeBack` goes raw from
+    /// whatever mode it is in by then, and the way back stays the mode found
+    /// first.
+    pub fn lend(t: *Tty) Tty.Restored {
+        t.found = t.saved;
+        return t.restore();
+    }
+
+    /// Raw mode again after `lend`. A failure changes nothing, and may be
+    /// followed by another try.
+    pub fn takeBack(t: *Tty, io: Io) Tty.ModeError!void {
+        try t.raw(io);
+        // What it is in now is what the borrower left, which is nobody's.
+        if (t.found) |found| t.saved = found;
+        t.found = null;
+    }
+
     /// One write of `bytes`, and how many of them the terminal took.
     pub fn writeSome(t: *Tty, io: Io, bytes: []const u8) Io.File.Writer.Error!usize {
         return t.outputFile().writeStreaming(io, &.{}, &.{bytes}, 1);
@@ -109,6 +126,8 @@ pub const Tty = struct {
     /// Private: what the terminal was before `raw`, or null when it has not been
     /// changed.
     saved: ?Saved = null,
+    /// Private: what the terminal was before the first `raw`, while it is lent.
+    found: ?Saved = null,
     /// Private: the renderer exclusively borrowed by this terminal until restoration.
     own_renderer: ?*Renderer = null,
     /// Private: the next raw terminal in the panic registrations.

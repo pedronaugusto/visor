@@ -1,7 +1,7 @@
 //! The calls visor makes past std's checked layer, each one call with what its caller must hold: a
 //! descriptor's status flags, one raw write to a descriptor or to Windows' console (for a panic
-//! handler, which has no `Io` to write through), and a pipe and its close for a terminal a test
-//! types into. glint's P007 seam with the shared-memory layer (glint.json).
+//! handler, which has no `Io` to write through), the process stopped as its terminal would stop it,
+//! and a pipe and its close for a terminal a test types into. glint's P007 seam with the shared-memory layer (glint.json).
 const std = @import("std");
 const builtin = @import("builtin");
 
@@ -57,6 +57,27 @@ pub fn writeOnce(handle: Handle, bytes: []const u8) Wrote {
     };
 }
 
+/// Stops this process and the rest of its process group, as a terminal in its usual mode does at
+/// Ctrl+Z (POSIX.1-2024, 11.1.9: SIGTSTP to the foreground process group), and returns once it is
+/// continued. At once where nothing would continue it: the system discards the signal for a group
+/// with no shell above it (2.4.3). Whatever handler the program has for the signal is not called and
+/// is there again afterwards.
+pub fn stopJob() void {
+    const posix = std.posix;
+    var action: posix.Sigaction = .{ .handler = .{ .handler = posix.SIG.IGN }, .mask = posix.sigemptyset(), .flags = 0 };
+    var found: posix.Sigaction = undefined;
+    // Ignored here while the others are told, so that this thread is the one that stops, below, and
+    // knows when it goes on.
+    posix.sigaction(.TSTP, &action, &found);
+    // glint-ignore: Z026 -- a group that is not told goes on running, and this process stops all the same
+    posix.kill(0, .TSTP) catch {};
+    action.handler = .{ .handler = posix.SIG.DFL };
+    posix.sigaction(.TSTP, &action, null);
+    // glint-ignore: Z026 -- a process that cannot stop goes on, which is what the caller does next
+    posix.raise(.TSTP) catch {};
+    posix.sigaction(.TSTP, &found, null);
+}
+
 /// A pipe: its read end, then its write end.
 pub fn pipe() error{Unexpected}![2]std.posix.fd_t {
     var fds: [2]std.posix.fd_t = undefined;
@@ -68,4 +89,37 @@ pub fn pipe() error{Unexpected}![2]std.posix.fd_t {
 /// Closes the descriptor `fd`, which the caller owns and uses no more.
 pub fn close(fd: std.posix.fd_t) void {
     _ = std.posix.system.close(fd);
+}
+
+const testing = std.testing;
+const expect = @import("shakedown").expect;
+
+test "a job stops, is continued, and keeps the handler it had" {
+    if (is_windows or !builtin.link_libc) return error.SkipZigTest;
+    const c = std.c;
+    const child = c.fork();
+    if (child == 0) {
+        // Only what a child forked from a program with threads may call: no allocation, no lock.
+        const theirs: std.posix.Sigaction = .{ .handler = .{ .handler = std.posix.SIG.IGN }, .mask = std.posix.sigemptyset(), .flags = 0 };
+        // A group of its own, so that the tests' is not stopped with it.
+        if (c.setpgid(0, 0) != 0) c._exit(1);
+        std.posix.sigaction(.TSTP, &theirs, null);
+        stopJob();
+        var after: std.posix.Sigaction = undefined;
+        std.posix.sigaction(.TSTP, null, &after);
+        c._exit(if (after.handler.handler == std.posix.SIG.IGN) 0 else 2);
+    }
+    try testing.expect(child > 0);
+    var status: c_int = 0;
+    while (c.waitpid(child, &status, c.W.UNTRACED) < 0) {
+        if (c.errno(@as(c_int, -1)) != .INTR) return error.TestUnexpectedResult;
+    }
+    // A child that is not stopped has ended, and is waited for already.
+    try testing.expect(c.W.IFSTOPPED(@bitCast(status)));
+    try std.posix.kill(child, .CONT);
+    while (c.waitpid(child, &status, 0) < 0) {
+        if (c.errno(@as(c_int, -1)) != .INTR) return error.TestUnexpectedResult;
+    }
+    try testing.expect(c.W.IFEXITED(@bitCast(status)));
+    try expect.equal(@as(u32, 0), @as(u32, c.W.EXITSTATUS(@bitCast(status))));
 }

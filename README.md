@@ -759,6 +759,26 @@ terminal from a buffer on the stack. The way back is in place before the first
 byte of entering is written, so a program that dies leaves the shell with its
 keyboard, its mouse and its cursor.
 
+**The terminal can be lent and taken back.** `lend` gives it to an editor or a
+shell as this program found it; `takeBack` makes it raw again, turns off the
+reports the other program may have left on, undoes its scrolling region, enters
+the screen with the modes last asked for, and has the next frame drawn whole:
+
+```zig
+try terminal.lend(io);
+const edited = edit(io, path); // spawns $EDITOR and waits for it
+try terminal.takeBack(io);
+try edited;
+_ = try terminal.begin(); // at the size the terminal has now
+_ = try terminal.present(io);
+```
+
+`stop(io)` is the same around SIGTSTP, for a program whose key map has Ctrl+Z:
+it returns once the shell continues the program. While the terminal is lent no
+task may be reading it, and a program that ends or panics then writes nothing to
+it. Pictures go with the screen and are sent again. The mode `close` puts back is
+always the one `open` found.
+
 `Tty` is the terminal's file, its saved mode and the resize watcher, for a
 program that enters the screen itself, with `Session.enter` and
 `Session.leave`: `restore` and `close` then put back the mode alone.
@@ -834,7 +854,7 @@ its own.
 | The render pass | `Renderer` — `init`, `deinit`, `dimensions`, `capabilities`, `entered`, `resize`, `draw`, `printAbove`, `repaint`, `repaintRow`, `enter`, `setCaps`, `setModes`, `untrustCursor`, `leave`. `Renderer.Stats`, `Renderer.PrintError`, `Mode`, `Modes`. |
 | What the terminal can do | `Caps`, `Caps.measure`, `Caps.Pictures`, `Caps.pictures`, `Caps.termProgram`, `Caps.Probe` — `init`, `questions`, `capabilities`, `hasAnswered`, `lastAnswer`, `write`, `feed`, `complete`, `settled`. |
 | Pictures | `Image`, `Image.State`, `Image.state`, `Layer`, `Layer.Order`, `Layers` — `init`, `deinit`, `images`, `declarations`, `placements`, `hasFrameWork`, `answerPolicy`, `fallbackCount`, `configureSharedMemory`, `configureSize`, `storeSixel`, `storeIterm`, `inlineChanged`, `transmit`, `prepare`, `transmitPrepared`, `discardPrepared`, `ready`, `ack`, `deleteImage`, `deleteAll`, `retire`, `declare`, `undeclare`, `image`, `clear`, `repaint`, `count`, `emit`, `commitFrame` — `Transmit`, `Replacement` — `send`, `prepare`, `sendPrepared`, `Sent`, `settle`, `declare`, `canSend`, `current`, `pending`, `takeDirty`, `retire` — `ImageIds`. |
-| This program's terminal | `Terminal`: `open`, `close`, `leave`, `next`, `read`, `handle`, `begin`, `present`, `printAbove`, `setModes`, `setCaps`, `setRows`, `writer`, `flush`, `capabilities`, `windowSize`, `layers`, `session`, `probe_id`. `Terminal.Options`, `Terminal.Options.Probe`, `Terminal.WriteError`, `ReadError`, `OpenError`, `FrameError`, `PrintError`, `LeaveError`. |
+| This program's terminal | `Terminal`: `open`, `close`, `leave`, `lend`, `takeBack`, `stop`, `next`, `read`, `handle`, `begin`, `present`, `printAbove`, `setModes`, `setCaps`, `setRows`, `writer`, `flush`, `capabilities`, `windowSize`, `layers`, `session`, `probe_id`. `Terminal.Options`, `Terminal.Options.Probe`, `Terminal.WriteError`, `ReadError`, `OpenError`, `FrameError`, `PrintError`, `LeaveError`, `TakeBackError`, `StopError`. |
 | Its parts | `Tty` — `open`, `adopt`, `close`, `raw`, `restore`, `size`, `writer`, `read`, `inputFile`, `watchResize`, `unwatchResize`, `resized`, `resizeWake`, `drainResize`. `restoreGlobal`, `Panic`. `Input` — `init`, `next`, `Input.Options`. `Winsize` — `cellSize`, `locate`, `update`, `resized` — `Pixels`, `CellSize`, `MouseLocation`. `Session` — `init`, `deinit`, `screen`, `renderer`, `layers`, `windowSize`, `capabilities`, `probe`, `setCaps`, `enter`, `setModes`, `mousePixels`, `setRows`, `leave`, `handle`, `setMaxCells`, `resize`, `draw`, and `max_cells` — `ProbeWait`. |
 | Testing your own screens | `Term` — `init`, `deinit`, `setMeasure`, `feed`, `screen`, `position`, `savedCursor`, `graphics`, `resize`, `dump`, `dumpStyles`, `DumpStylesError`. `expectScreensEqual`, `dumpScreen` and `DumpOptions`, `dumpScreenStyles`, `firstDifference`. |
 | Everything under it | `visor.morse` and `visor.reactor`, whole. |

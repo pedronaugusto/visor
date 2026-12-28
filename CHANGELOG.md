@@ -15,6 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `EscapedText`, text with escape sequences in it, such as another program's coloured output. It reads SGR and OSC 8 and passes over every other sequence. `width`, `fit`, `skip` and `rows` measure and cut it as the text without its sequences, each part beginning in the style and link the whole has there; `segments` gives its runs for a window; `write` spells it again for a terminal with nothing but styles, links and text.
 - `RowsOf`, `TextClusters` and `Cluster`, the rows of a wrap one at a time over a source of clusters.
 - `widgets.LineInput`, a `TextInput` on one row that scrolls sideways to keep the cursor in it, with a `mask` for a password, a `placeholder` while it is empty and a `suggestion` past its end. `at` gives the byte offset under a click.
+- `Terminal.lend` gives the terminal to another program, such as an editor, as this one found it, and `Terminal.takeBack` takes it again: raw, the screen and the modes last asked for, what the other program left on turned off, the next frame drawn whole at the size it has by then. `Terminal.stop` is the two around SIGTSTP, for Ctrl+Z.
 
 ### Breaking
 

@@ -47,6 +47,15 @@ pub const internal = struct {
     pub fn setMousePixels(in: *Input, pixels: bool) void {
         in.pixels.store(if (pixels) .pixels else .cells, .monotonic);
     }
+
+    /// Throws away what was read and not handed over, and a resize noted: the
+    /// terminal was another program's since. No task may be in `Input.next`.
+    pub fn forget(in: *Input) void {
+        in.parser.reset();
+        in.fresh = &.{};
+        in.settles = null;
+        in.resize_due = false;
+    }
 };
 
 /// What a mouse report's place counts.

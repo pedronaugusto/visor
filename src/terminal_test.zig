@@ -512,3 +512,142 @@ test "the probe's image id is one a program numbering from one never reaches" {
     try testing.expect(asking.questions.graphics_id.eql(Terminal.probe_id));
     try testing.expect(@TypeOf(asking.questions) == morse.Probe);
 }
+
+/// The text a terminal's frames say, painted once and left there.
+fn paint(terminal: *Terminal, text: []const u8) !void {
+    const screen = try terminal.begin();
+    for (text, 0..) |_, i| try screen.write(@intCast(i), 0, text[i..][0..1], .{}, .none);
+    _ = try terminal.present(testing.io);
+}
+
+/// `parts` in `bytes`, each after the one before it.
+fn expectInOrder(bytes: []const u8, parts: []const []const u8) !void {
+    var at: usize = 0;
+    for (parts) |part| {
+        const found = std.mem.findPos(u8, bytes, at, part) orelse {
+            try testing.expectEqualStrings(part, bytes[at..]);
+            unreachable; // unreachable: `part` is not in what it was just found equal to
+        };
+        at = found + part.len;
+    }
+}
+
+test "a terminal is lent as it was found and taken back whole" {
+    if (is_windows) return error.SkipZigTest;
+    var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
+    defer pair.close(testing.io);
+    const before = try attributesOf(&pair);
+    var seen: [8192]u8 = undefined;
+    {
+        const terminal = try Terminal.open(testing.allocator, testing.io, .{
+            .file = try nearEnd(&pair),
+            .probe = null,
+            .modes = .{ .paste = true, .focus = true },
+        });
+        defer terminal.close(testing.io);
+        try paint(terminal, "held");
+        _ = try sent(&pair, &seen, "held");
+        try terminal.writer().writeAll("<last>");
+        try terminal.lend(testing.io);
+        // What was written before goes out first, and the screen last.
+        try expectInOrder(try sent(&pair, &seen, "\x1b[?1049l"), &.{ "<last>", "\x1b[?2004l", "\x1b[?1049l" });
+        try expectMode(before, &pair);
+        try drain(&pair);
+
+        // The other program: it leaves the terminal raw, and keys unread.
+        _ = try conduit_tty.rawMode(testing.io, pair.slaveFile().handle);
+        try terminal.takeBack(testing.io);
+        // What it may have left on is off, and only then the screen and the
+        // modes that were asked for.
+        const taken = try sent(&pair, &seen, "\x1b[?25l");
+        try expectInOrder(taken, &.{ "\x1b[?1000l", "\x1b[?2004l", "\x1b7\x1b[r\x1b8", "\x1b[?1049h", "\x1b[?2004h", "\x1b[?25l" });
+        try testing.expect(std.mem.find(u8, taken, "\x1b[?1004h") != null);
+        // Nothing was painted since, and the frame has all of it.
+        _ = try terminal.begin();
+        _ = try terminal.present(testing.io);
+        _ = try sent(&pair, &seen, "held");
+        // Keys are this program's again.
+        try typed(&pair, "k");
+        try testing.expect((try terminal.next(testing.io, patient)).?.key.matches(.{ .char = 'k' }, .{}));
+    }
+    // Not the mode the other program left.
+    try expectMode(before, &pair);
+}
+
+test "nothing is written to a terminal that is lent" {
+    if (is_windows) return error.SkipZigTest;
+    var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
+    defer pair.close(testing.io);
+    var seen: [4096]u8 = undefined;
+    for ([_]bool{ false, true }) |leaves| {
+        const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = null });
+        try terminal.lend(testing.io);
+        _ = try sent(&pair, &seen, "\x1b[?1049l");
+        try drain(&pair);
+        // A panic, and the way out.
+        tty_mod.restoreGlobal();
+        if (leaves) try terminal.leave(testing.io);
+        terminal.close(testing.io);
+        try pair.slaveFile().writeStreamingAll(testing.io, "<end>");
+        try testing.expectEqualStrings("<end>", try sent(&pair, &seen, "<end>"));
+    }
+}
+
+test "a terminal that fails while it changes hands is lent, and can be taken back" {
+    if (is_windows) return error.SkipZigTest;
+    var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
+    defer pair.close(testing.io);
+    const before = try attributesOf(&pair);
+    const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = null });
+    defer terminal.close(testing.io);
+    var seen: [8192]u8 = undefined;
+    _ = try sent(&pair, &seen, "\x1b[?25l");
+    try terminal.writer().writeAll("<lost>");
+    try expect.failure(error.InputOutput, terminal.lend(Writes.planned(.fail)));
+    // The screen was given back past the write that failed.
+    _ = try sent(&pair, &seen, "\x1b[?1049l");
+    try expectMode(before, &pair);
+
+    try expect.failure(error.InputOutput, terminal.takeBack(Writes.planned(.fail)));
+    try expectMode(before, &pair);
+    try drain(&pair);
+
+    try terminal.takeBack(testing.io);
+    const taken = try sent(&pair, &seen, "\x1b[?25l");
+    try testing.expect(std.mem.find(u8, taken, "<lost>") == null);
+    try expect.equal(@as(usize, 1), std.mem.count(u8, taken, "\x1b[?1049h"));
+}
+
+test "a size that changed while the terminal was lent is the next frame's" {
+    if (is_windows) return error.SkipZigTest;
+    for ([_]@import("render.zig").Mode{ .alt, .@"inline" }) |mode| {
+        var pair = try conduit.Pty.open(testing.allocator, testing.io, .{ .rows = 10, .cols = 40 });
+        defer pair.close(testing.io);
+        var failing: testing.FailingAllocator = .init(testing.allocator, .{});
+        const terminal = try Terminal.open(failing.allocator(), testing.io, .{ .file = try nearEnd(&pair), .probe = null, .mode = mode });
+        defer terminal.close(testing.io);
+        try expect.equal(@as(u16, 40), (try terminal.begin()).dimensions().cols);
+        try terminal.lend(testing.io);
+        try pair.resize(testing.io, .{ .rows = 12, .cols = 50 });
+        if (mode == .@"inline") {
+            // An inline screen takes its rows at once, which needs memory.
+            failing.fail_index = failing.alloc_index;
+            failing.resize_fail_index = failing.resize_index;
+            try expect.failure(error.OutOfMemory, terminal.takeBack(testing.io));
+            failing.fail_index = std.math.maxInt(usize);
+            failing.resize_fail_index = std.math.maxInt(usize);
+        }
+        try terminal.takeBack(testing.io);
+        const size = (try terminal.begin()).dimensions();
+        try expect.equal(@as(u16, 50), size.cols);
+        try expect.equal(@as(u16, 12), size.rows);
+        try drain(&pair);
+    }
+}
+
+test "a program on Windows is not stopped by its terminal" {
+    if (!is_windows) return error.SkipZigTest;
+    // Refused before the terminal is looked at.
+    var terminal: Terminal = undefined;
+    try expect.failure(error.Unsupported, terminal.stop(testing.io));
+}
