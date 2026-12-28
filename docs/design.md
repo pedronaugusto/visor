@@ -123,6 +123,11 @@ none, light, heavy or double, and a joined border draws the character that has t
 arms of both. Nothing has to be told which boxes are neighbours, but a frame has
 to be cleared before it is drawn again, or a border joins what was there before.
 
+Code in Markdown is coloured by the program: a function given a whole run of
+code returns the styled spans in it. It is given the run and not a line, since a
+string or a comment may go over several, and a run is one range of the document's
+text for that.
+
 The rows kept around a selection are one function for `List`, `Tree` and `Table`,
 in rows, since a list's items may be taller than one.
 

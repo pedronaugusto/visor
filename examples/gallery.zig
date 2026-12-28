@@ -54,6 +54,9 @@ pub fn main(init: std.process.Init) !void {
     defer prose_screen.deinit();
     try markdown.draw(prose_screen.window());
     std.debug.assert(markdown.rowCount(40, prose_screen.measure) > 0);
+    var small_screen = try visor.Screen.init(gpa, .{ .cols = 40, .rows = 9 });
+    defer small_screen.deinit();
+    try drawSmall(small_screen.window());
     var surface = try widgets.Canvas.Surface.init(gpa, 160, 80);
     defer surface.deinit();
     const raster = (widgets.Canvas{ .x_bounds = .{ 0, 100 }, .y_bounds = .{ 0, 100 } }).raster(&surface);
@@ -110,6 +113,25 @@ fn draw(win: visor.Window) !void {
     })).splitFixed(2, rows[3]);
     try drawInput(child(win, bottom[0]));
     try drawSextants(child(win, bottom[1]));
+}
+
+/// What a page has one of: a clock, a prompt on one row, a mark that turns and
+/// the help, in two panels that share a line.
+fn drawSmall(win: visor.Window) !void {
+    const block: widgets.Block = .{ .borders = .all, .join = true };
+    const above = try block.draw(win.child(.{ .rows = 5 }));
+    const below = try block.draw(win.child(.{ .row = 4 }));
+    try (widgets.Digits{ .text = "12:45", .where = .center }).draw(above);
+    var state: widgets.LineInput.State = .{};
+    try (widgets.LineInput{
+        .input = .{ .text = "git st", .cursor = 6 },
+        .suggestion = "atus",
+    }).draw(below.child(.{ .col = 2 }), &state);
+    try (widgets.Spinner{ .step = 3 }).draw(below);
+    try (widgets.KeyHelp{ .groups = &.{
+        &.{ .{ .key = "up", .label = "back" }, .{ .key = "down", .label = "on" } },
+        &.{ .{ .key = "tab", .label = "take" }, .{ .key = "esc", .label = "leave" } },
+    }, .ellipsis = "\u{2026}" }).draw(below.child(.{ .row = 1 }));
 }
 
 fn drawInput(win: visor.Window) !void {
