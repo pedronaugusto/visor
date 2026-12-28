@@ -15,6 +15,7 @@ const corpus = @import("shakedown").corpus;
 const visor = @import("base.zig");
 
 const canvas_mod = @import("canvas.zig");
+const layout = @import("layout.zig");
 const Canvas = canvas_mod.Canvas;
 const Marker = canvas_mod.Marker;
 const Style = visor.Style;
@@ -73,8 +74,22 @@ pub const Chart = struct {
     x: Axis = .{},
     /// The side up the left.
     y: Axis = .{},
-    /// Whether the dataset names are listed in the top-right corner.
+    /// Whether the dataset names are listed, over the plot.
     legend: bool = true,
+    /// Where on the plot they are.
+    legend_place: LegendPlace = .top_right,
+
+    /// A corner of the plot, or the middle of one of its sides.
+    pub const LegendPlace = enum {
+        top_left,
+        top,
+        top_right,
+        right,
+        bottom_right,
+        bottom,
+        bottom_left,
+        left,
+    };
 
     /// Draws the axes, the labels, the datasets and the legend.
     pub fn draw(c: Chart, win: visor.Window) visor.DrawError!void {
@@ -201,7 +216,7 @@ pub const Chart = struct {
         }
     }
 
-    /// The dataset names, in the plot's top-right corner.
+    /// The dataset names, in a box on the plot.
     fn drawLegend(c: Chart, plot: visor.Window) visor.DrawError!void {
         var widest: u16 = 0;
         var named: u16 = 0;
@@ -212,11 +227,22 @@ pub const Chart = struct {
             named += 1;
         }
         if (named == 0) return;
+        const across: layout.Align = switch (c.legend_place) {
+            .top_left, .left, .bottom_left => .left,
+            .top, .bottom => .center,
+            .top_right, .right, .bottom_right => .right,
+        };
+        const down: layout.Align = switch (c.legend_place) {
+            .top_left, .top, .top_right => .left,
+            .left, .right => .center,
+            .bottom_left, .bottom, .bottom_right => .right,
+        };
+        const size: visor.Size = .{ .cols = widest + 2, .rows = named + 2 };
         const box = plot.child(.{
-            .col = plot.cols() - widest - 2,
-            .row = 0,
-            .cols = widest + 2,
-            .rows = named + 2,
+            .col = layout.offset(plot.cols(), size.cols, across),
+            .row = layout.offset(plot.rows(), size.rows, down),
+            .cols = size.cols,
+            .rows = size.rows,
             .border = .{ .where = .all },
         });
         var row: u16 = 0;
@@ -427,4 +453,19 @@ test "chart labels reserve their margins before narrowing the width" {
     @memset(datasets, .{ .name = "x", .points = &.{} });
     try (Chart{ .datasets = datasets }).draw(h.window());
     _ = try h.frame();
+}
+
+test "the legend goes where it is told" {
+    var h: Harness = try .init(testing.allocator, 8, 6);
+    defer h.deinit();
+    const Case = struct { Chart.LegendPlace, []const u8 };
+    for ([_]Case{
+        .{ .top_left, "│┌─┐\n││a│\n│└─┘\n│\n│\n└───────\n" },
+        .{ .bottom, "│\n│\n│  ┌─┐\n│  │a│\n│  └─┘\n└───────\n" },
+        .{ .right, "│\n│    ┌─┐\n│    │a│\n│    └─┘\n│\n└───────\n" },
+    }) |case| {
+        h.screen.clear();
+        try (Chart{ .datasets = &.{.{ .name = "a", .points = &.{} }}, .legend_place = case[0] }).draw(h.window());
+        try h.expectFrame(case[1]);
+    }
 }

@@ -22,6 +22,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `widgets.Keys.ellipsis`: keys that do not fit are left out whole, from the last, and it is drawn after the ones that do.
 - `widgets.KeyHelp`, every key in columns, a group a column, dropped to fit in the same way.
 - `Markdown.highlighter`, a function of the program's that gives the styled spans of a run of code from its text and its fence's info string. `Markdown.Document.Block.code` is the run a line of code is in.
+- `widgets.Chart.legend_place`, the corner or the side of the plot the legend is on.
 
 ### Changed
 
