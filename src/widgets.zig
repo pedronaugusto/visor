@@ -91,6 +91,8 @@ pub const Spinner = @import("widgets/spinner.zig").Spinner;
 pub const Scroll = @import("widgets/scroll.zig").Scroll;
 /// The keys that work here, each beside what it does.
 pub const Keys = @import("widgets/keys.zig").Keys;
+/// Every key that works here, a group a column.
+pub const KeyHelp = @import("widgets/keys.zig").KeyHelp;
 /// A line across a window or down it.
 pub const Rule = @import("widgets/rule.zig").Rule;
 /// A picture drawn in cells, two by three pixels a cell.

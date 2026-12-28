@@ -80,6 +80,12 @@ test "text widgets draw any text under every width method" {
                 .suggestion = text,
             }).draw(h.window(), &line_state);
             _ = try h.frame();
+
+            h.screen.clear();
+            const key: widgets.Keys.Key = .{ .key = text[0..@min(b, text.len)], .label = text };
+            try (widgets.Keys{ .keys = &.{ key, key }, .ellipsis = text }).draw(h.window());
+            try (widgets.KeyHelp{ .groups = &.{ &.{ key, key }, &.{key} }, .ellipsis = text }).draw(h.window());
+            _ = try h.frame();
         }
     }
 }

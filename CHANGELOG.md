@@ -19,6 +19,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `widgets.Spinner`, a mark that turns while something is under way. The program gives the step, so it has no clock; the frames are `Spinner.dots`, `Spinner.line` or the program's own.
 - `widgets.List.margin`, `widgets.Table.margin` and `widgets.Tree.margin`, rows kept in view on both sides of the selection.
 - `widgets.List.from_bottom`, a list whose first item is on the window's last row, the others going up from it.
+- `widgets.Keys.ellipsis`: keys that do not fit are left out whole, from the last, and it is drawn after the ones that do.
+- `widgets.KeyHelp`, every key in columns, a group a column, dropped to fit in the same way.
 
 ### Breaking
 
