@@ -447,7 +447,8 @@ test "a sequence after the last row is not text when the rows before it are read
     // time once the end of the text was seen.
     const text = corpus.repeat("ab", 32) ++ "\x1b[0m";
     var rows = EscapedText.init(text).rows(2, .grapheme, .unicode);
-    for (0..32) |_| try testing.expectEqualStrings("ab", rows.next().?.bytes);
+    var buffer: [8]u8 = undefined;
+    for (0..32) |_| try testing.expectEqualStrings("ab", try written(rows.next().?, &buffer));
     try testing.expect(rows.next() == null);
 }
 
@@ -528,18 +529,18 @@ test "what a stranger's text writes is its styles and links and nothing else" {
 fn expectOnlyLook(t: EscapedText, measure: Measure) !void {
     var buffer: [4096]u8 = undefined;
     const out = try written(t, &buffer);
-    var i: usize = 0;
-    while (i < out.len) {
-        if (out[i] != esc) {
-            try testing.expect(out[i] == '\n' or (out[i] >= 0x20 and out[i] != 0x7f));
-            i += 1;
-        } else if (morse.parseCsi(out[i..])) |csi| {
+    var rest = out;
+    while (rest.len > 0) {
+        if (rest[0] != esc) {
+            try testing.expect(rest[0] == '\n' or (rest[0] >= 0x20 and rest[0] != 0x7f));
+            rest = rest[1..];
+        } else if (morse.parseCsi(rest)) |csi| {
             try expect.equal(@as(u8, 'm'), csi.final);
-            i += csi.len.raw();
+            rest = rest[csi.len.raw()..];
         } else {
-            const string = morse.parseControlString(out[i..]).?;
+            const string = morse.parseControlString(rest).?;
             try testing.expect(string.terminated and morse.parseHyperlink(string.body) != null);
-            i += string.len.raw();
+            rest = rest[string.len.raw()..];
         }
     }
     const again: EscapedText = .init(out);

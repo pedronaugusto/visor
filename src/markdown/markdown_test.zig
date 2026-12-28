@@ -376,6 +376,7 @@ test "code has the styles of the program's highlighter, across its lines" {
     h.screen.clear();
     words.asked = 0;
     try md.draw(h.window());
+    try h.expectFrame("│ x   b\n│\n│ var\n\nvar\nx\n");
     try t.expect(h.styleAt(2, 0).bold);
     try expect.equal(@as(usize, 2), words.asked);
     try t.expectEqualStrings("var\nx", words.code);

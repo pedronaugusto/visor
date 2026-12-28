@@ -35,6 +35,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Breaking
 
 - `widgets.Paragraph.Rows` holds the base's row iterator in one private field, `own_rows`, in place of the private fields `widgets.Paragraph.Rows.own_text`, `widgets.Paragraph.Rows.cols`, `widgets.Paragraph.Rows.mode`, `widgets.Paragraph.Rows.measure`, `widgets.Paragraph.Rows.base`, `widgets.Paragraph.Rows.buf`, `widgets.Paragraph.Rows.have`, `widgets.Paragraph.Rows.own_at` and `widgets.Paragraph.Rows.last`. `init` and `next` are as they were.
+- `Terminal`, which `Terminal.open` makes, holds two more private fields, `Terminal.own_mode` and `Terminal.held`; the second is in place of the private field `Terminal.left`.
 
 ## [0.7.1] - 2026-12-27
 
