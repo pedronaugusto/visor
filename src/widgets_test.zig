@@ -24,6 +24,7 @@ test {
     _ = @import("testing/widget_harness.zig");
     _ = @import("widgets/text_input.zig");
     _ = @import("widgets/line_input.zig");
+    _ = @import("widgets/spinner.zig");
     _ = @import("widgets/scroll.zig");
     _ = @import("widgets/keys.zig");
     _ = @import("widgets/rule.zig");

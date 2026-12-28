@@ -17,6 +17,7 @@ const draws = [_]struct { name: []const u8, draw: *const fn (visor.Window) visor
     .{ .name = "scrollbar", .draw = &scrollbar },
     .{ .name = "gauges", .draw = &gauges },
     .{ .name = "sparkline", .draw = &sparkline },
+    .{ .name = "spinner", .draw = &spinner },
     .{ .name = "bar charts", .draw = &barCharts },
     .{ .name = "chart", .draw = &chart },
     .{ .name = "marks", .draw = &marks },
@@ -57,6 +58,12 @@ fn gauges(win: visor.Window) visor.DrawError!void {
 fn sparkline(win: visor.Window) visor.DrawError!void {
     try (widgets.Sparkline{ .data = &.{ 0, 1, 2, 3, 4, 5, 6, 7, 8 } }).draw(win.child(.{ .rows = 1 }));
     try (widgets.Sparkline{ .data = &.{ 0, 1, 2, 3, 4, 5, 6, 7, 8 }, .mode = .level }).draw(win.child(.{ .row = 2 }));
+}
+
+fn spinner(win: visor.Window) visor.DrawError!void {
+    for (widgets.Spinner.dots, 0..) |_, step| {
+        try (widgets.Spinner{ .step = step }).draw(win.child(.{ .col = @intCast(step) }));
+    }
 }
 
 fn barCharts(win: visor.Window) visor.DrawError!void {

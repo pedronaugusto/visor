@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `RowsOf`, `TextClusters` and `Cluster`, the rows of a wrap one at a time over a source of clusters.
 - `widgets.LineInput`, a `TextInput` on one row that scrolls sideways to keep the cursor in it, with a `mask` for a password, a `placeholder` while it is empty and a `suggestion` past its end. `at` gives the byte offset under a click.
 - `Terminal.lend` gives the terminal to another program, such as an editor, as this one found it, and `Terminal.takeBack` takes it again: raw, the screen and the modes last asked for, what the other program left on turned off, the next frame drawn whole at the size it has by then. `Terminal.stop` is the two around SIGTSTP, for Ctrl+Z.
+- `widgets.Spinner`, a mark that turns while something is under way. The program gives the step, so it has no clock; the frames are `Spinner.dots`, `Spinner.line` or the program's own.
 
 ### Breaking
 
