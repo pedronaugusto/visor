@@ -574,6 +574,24 @@ test "a terminal is lent as it was found and taken back whole" {
     try expectMode(before, &pair);
 }
 
+test "keys typed before the terminal was lent and not read are gone when it is back" {
+    if (is_windows) return error.SkipZigTest;
+    var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
+    defer pair.close(testing.io);
+    // One that came while `open` waited for the probe's last answer.
+    const parts = [_][]const u8{"a\x1b[?62;4c"};
+    var answering = try testing.io.concurrent(answer, .{ &pair, &parts });
+    defer if (answering.cancel(testing.io)) |_| {} else |_| {};
+    const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = .{ .timeout = .fromSeconds(10) } });
+    defer terminal.close(testing.io);
+    try answering.await(testing.io);
+    try terminal.lend(testing.io);
+    try terminal.takeBack(testing.io);
+    try drain(&pair);
+    try typed(&pair, "k");
+    try testing.expect((try terminal.next(testing.io, patient)).?.key.matches(.{ .char = 'k' }, .{}));
+}
+
 test "nothing is written to a terminal that is lent" {
     if (is_windows) return error.SkipZigTest;
     var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});

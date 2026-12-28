@@ -367,7 +367,8 @@ pub const Terminal = struct {
     /// Nothing is taken as the other program found it. Reports it left on are
     /// turned off, its scrolling region is undone, and what was typed and not
     /// read is thrown away. The mode `close` puts back is still the one `open`
-    /// found. Pictures went with the screen, so they are sent again.
+    /// found. The pictures went with the screen and `layers` holds none: the
+    /// program transmits them again.
     ///
     /// After an error the terminal is still lent, and this may be tried again.
     pub fn takeBack(t: *Terminal, io: Io) TakeBackError!void {
@@ -382,6 +383,10 @@ pub const Terminal = struct {
             t.dropUnsent();
         }
         input_mod.internal.forget(&t.own_input);
+        // What came while `open` waited, and what `next` could not fold in,
+        // was typed before the terminal was lent.
+        t.early_read = t.early.items.len;
+        t.unhandled = null;
         const w = &t.own_out.writer;
         undoStranger(w) catch return error.OutOfMemory;
         // A size it will not tell leaves the last one, as `open` does.
@@ -406,7 +411,9 @@ pub const Terminal = struct {
     ///
     /// Where no shell is there to continue it the system does not stop it, and
     /// the terminal is taken back at once. On Windows it is
-    /// `error.Unsupported`, and nothing was done.
+    /// `error.Unsupported`, and nothing was done. After any other error the
+    /// terminal is lent, as after one of `lend` or `takeBack`, and `takeBack`
+    /// is what may be called next.
     pub fn stop(t: *Terminal, io: Io) StopError!void {
         if (builtin.target.os.tag == .windows) return error.Unsupported;
         try t.lend(io);

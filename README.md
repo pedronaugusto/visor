@@ -776,8 +776,8 @@ _ = try terminal.present(io);
 `stop(io)` is the same around SIGTSTP, for a program whose key map has Ctrl+Z:
 it returns once the shell continues the program. While the terminal is lent no
 task may be reading it, and a program that ends or panics then writes nothing to
-it. Pictures go with the screen and are sent again. The mode `close` puts back is
-always the one `open` found.
+it. Pictures go with the screen, so the program transmits them again. The mode
+`close` puts back is always the one `open` found.
 
 `Tty` is the terminal's file, its saved mode and the resize watcher, for a
 program that enters the screen itself, with `Session.enter` and
