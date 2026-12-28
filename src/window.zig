@@ -17,6 +17,7 @@ const morse = @import("dependencies.zig").morse;
 const aegis = @import("dependencies.zig").aegis;
 const cellmod = @import("cell.zig");
 const geom = @import("geom.zig");
+const joins = @import("joins.zig");
 const textmod = @import("text.zig");
 const Target = @import("pool.zig").Target;
 
@@ -222,6 +223,13 @@ pub fn WindowApi(comptime screen_module: type) type {
                 glyphs: Glyphs = .single,
                 /// The style they are drawn in.
                 style: Style = .{},
+                /// Whether the lines join the box-drawing lines they are drawn
+                /// over: boxes that overlap by a row or a column share it, and
+                /// a corner on another's side is a tee. What was drawn there
+                /// before is what they join, so a frame whose boxes move is
+                /// cleared first. A cell two boxes share is in the style of the
+                /// later one. A window of one row or one column joins nothing.
+                join: bool = false,
 
                 /// Which sides of a window carry a line.
                 pub const Where = packed struct(u4) {
@@ -716,6 +724,7 @@ pub fn WindowApi(comptime screen_module: type) type {
                 const last_col = w.own_rect.cols -| 1;
                 const last_row = w.own_rect.rows -| 1;
                 const glyphs = internal.borderGlyphs(border.glyphs, w.own_screen.measure);
+                if (border.join and last_col != 0 and last_row != 0) return w.joinBorder(b, glyphs, border.style);
 
                 const line = if (b.top or b.bottom) w.borderCell(glyphs.horizontal, border.style) else null;
                 const side = if (b.left or b.right) w.borderCell(glyphs.vertical, border.style) else null;
@@ -728,6 +737,40 @@ pub fn WindowApi(comptime screen_module: type) type {
                 if (b.top and b.right) w.put(last_col, 0, w.borderCell(glyphs.top_right, border.style));
                 if (b.bottom and b.left) w.put(0, last_row, w.borderCell(glyphs.bottom_left, border.style));
                 if (b.bottom and b.right) w.put(last_col, last_row, w.borderCell(glyphs.bottom_right, border.style));
+            }
+
+            /// A border whose every cell is what it makes with the cell it goes
+            /// on, so each is drawn once: a corner is no line crossing another.
+            fn joinBorder(w: Window, b: Border.Where, glyphs: Border.Glyphs, style: Style) void {
+                const last_col = w.own_rect.cols - 1;
+                const last_row = w.own_rect.rows - 1;
+                for (0..w.own_rect.cols) |i| {
+                    // safe: a column of the window
+                    const col: u16 = @intCast(i);
+                    const corner = (col == 0 and b.left) or (col == last_col and b.right);
+                    if (corner) continue;
+                    if (b.top) w.putJoined(col, 0, glyphs.horizontal, style);
+                    if (b.bottom) w.putJoined(col, last_row, glyphs.horizontal, style);
+                }
+                for (0..w.own_rect.rows) |i| {
+                    // safe: a row of the window
+                    const row: u16 = @intCast(i);
+                    const corner = (row == 0 and b.top) or (row == last_row and b.bottom);
+                    if (corner) continue;
+                    if (b.left) w.putJoined(0, row, glyphs.vertical, style);
+                    if (b.right) w.putJoined(last_col, row, glyphs.vertical, style);
+                }
+                if (b.top and b.left) w.putJoined(0, 0, glyphs.top_left, style);
+                if (b.top and b.right) w.putJoined(last_col, 0, glyphs.top_right, style);
+                if (b.bottom and b.left) w.putJoined(0, last_row, glyphs.bottom_left, style);
+                if (b.bottom and b.right) w.putJoined(last_col, last_row, glyphs.bottom_right, style);
+            }
+
+            /// A border's glyph, joined with the one at its place.
+            fn putJoined(w: Window, col: u16, row: u16, glyph: []const u8, style: Style) void {
+                const there = w.readCell(col, row) orelse return;
+                const under = there.text.inlineSlice() orelse "";
+                w.put(col, row, w.borderCell(joins.join(under, glyph), style));
             }
 
             /// A row of one cell.

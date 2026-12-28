@@ -8,6 +8,7 @@ const std = @import("std");
 const visor = @import("base.zig");
 
 const layout = @import("layout.zig");
+const runs = @import("runs.zig");
 const Align = layout.Align;
 const Padding = layout.Padding;
 const Style = visor.Style;
@@ -20,10 +21,21 @@ pub const Block = struct {
     glyphs: visor.Window.Border.Glyphs = .single,
     /// The style the frame is drawn in.
     border_style: Style = .{},
+    /// Whether the frame joins the lines it is drawn over, as
+    /// `Window.Border.join` says: blocks that overlap by a row or a column
+    /// share it.
+    join: bool = false,
     /// A title on the top row.
     title: ?Title = null,
+    /// More titles on the top row. Those of one alignment stand side by side
+    /// in order, `title` first, a column between them; where there is no room
+    /// for all three alignments, the middle is drawn over the left and the
+    /// right over both.
+    titles: []const Title = &.{},
     /// A title on the bottom row.
     title_bottom: ?Title = null,
+    /// More titles on the bottom row, as `titles` is of the top.
+    titles_bottom: []const Title = &.{},
     /// Cells taken off the inside of the frame.
     padding: Padding = .{},
     /// A style every cell inside the frame, the frame included, is blanked
@@ -51,12 +63,27 @@ pub const Block = struct {
 
     /// Text on one of the frame's rows.
     pub const Title = struct {
-        /// The text, drawn on one row and cut where it does not fit.
-        text: []const u8,
-        /// The style it is drawn in.
+        /// The text, drawn on one row and cut where it does not fit. Ignored
+        /// when `segments` has any.
+        text: []const u8 = "",
+        /// The style `text` is drawn in.
         style: Style = .{},
+        /// The title as runs in styles and links of their own, in place of
+        /// `text`.
+        segments: []const visor.Window.Segment = &.{},
         /// Where along the row it sits.
         where: Align = .left,
+
+        fn widthWithin(t: *const Title, most: u16, measure: visor.Measure) u16 {
+            if (t.segments.len != 0) return runs.widthWithin(t.segments, most, measure);
+            return visor.widthWithin(t.text, most, measure);
+        }
+
+        /// Draws it from `col`, and returns the column after it.
+        fn draw(t: *const Title, line: visor.Window, col: u16) visor.DrawError!u16 {
+            if (t.segments.len != 0) return runs.drawAcross(t.segments, line, col, 0, null);
+            return runs.drawAcross(&.{.{ .text = t.text, .style = t.style }}, line, col, 0, null);
+        }
     };
 
     /// Draws the frame and gives back the window inside it.
@@ -73,6 +100,7 @@ pub const Block = struct {
             .where = b.borders,
             .glyphs = b.glyphs,
             .style = b.border_style,
+            .join = b.join,
         } });
 
         if (win.cols() >= 2 and win.rows() >= 2) {
@@ -85,8 +113,8 @@ pub const Block = struct {
             if (b.corners.bottom_right) try win.write(right, bottom, glyphs.bottom_right, b.border_style, .none);
         }
 
-        if (b.title) |t| try b.drawTitle(win, 0, t);
-        if (b.title_bottom) |t| try b.drawTitle(win, win.rows() -| 1, t);
+        try b.drawTitles(win, 0, b.title, b.titles);
+        try b.drawTitles(win, win.rows() - 1, b.title_bottom, b.titles_bottom);
 
         return inner.child(.{
             .col = b.padding.left,
@@ -96,18 +124,32 @@ pub const Block = struct {
         });
     }
 
-    /// One title, between the two vertical sides of the frame.
-    fn drawTitle(b: Block, win: visor.Window, row: u16, t: Title) visor.DrawError!void {
+    /// The titles of one row, between the two vertical sides of the frame.
+    fn drawTitles(b: Block, win: visor.Window, row: u16, first: ?Title, more: []const Title) visor.DrawError!void {
+        if (first == null and more.len == 0) return;
         const left: u16 = if (b.borders.left) 1 else 0;
         const right: u16 = if (b.borders.right) 1 else 0;
         const room = win.cols() -| left -| right;
-        if (room == 0 or row >= win.rows()) return;
-        const taken = visor.widthWithin(t.text, room, win.screen().measure);
-        const title = win.child(.{ .col = left, .row = row, .cols = room, .rows = 1 });
-        _ = try title.printSegment(
-            .{ .text = t.text, .style = t.style },
-            .{ .col = layout.offset(room, taken, t.where), .wrap = .none },
-        );
+        if (room == 0) return;
+        const line = win.child(.{ .col = left, .row = row, .cols = room, .rows = 1 });
+        const measure = win.screen().measure;
+        const alone: []const Title = if (first) |*t| t[0..1] else &.{};
+        for ([_]Align{ .left, .center, .right }) |where| {
+            var taken: u16 = 0;
+            var some = false;
+            for ([_][]const Title{ alone, more }) |titles| for (titles) |*t| {
+                if (t.where != where) continue;
+                if (some) taken = @min(taken +| 1, room);
+                taken += t.widthWithin(room - taken, measure);
+                some = true;
+            };
+            if (!some) continue;
+            var col = layout.offset(room, taken, where);
+            for ([_][]const Title{ alone, more }) |titles| for (titles) |*t| {
+                if (t.where != where) continue;
+                col = try t.draw(line, col) +| 1;
+            };
+        }
     }
 };
 
@@ -251,4 +293,91 @@ test "corners mark a frame without drawing it, and take no room from the inside"
         \\
         \\
     );
+}
+
+test "blocks that overlap share the line between them, and one on another's side is a tee" {
+    var h: Harness = try .init(testing.allocator, 9, 5);
+    defer h.deinit();
+    const block: Block = .{ .borders = .all, .join = true, .glyphs = .rounded };
+    const win = h.window();
+    _ = try block.draw(win.child(.{ .cols = 5 }));
+    _ = try block.draw(win.child(.{ .col = 4, .rows = 3 }));
+    _ = try block.draw(win.child(.{ .col = 4, .row = 2 }));
+    try h.expectFrame(
+        \\╭───┬───╮
+        \\│   │   │
+        \\│   ├───┤
+        \\│   │   │
+        \\╰───┴───╯
+        \\
+    );
+    // The same boxes again are the same frame.
+    _ = try block.draw(win.child(.{ .cols = 5 }));
+    _ = try block.draw(win.child(.{ .col = 4, .rows = 3 }));
+    _ = try block.draw(win.child(.{ .col = 4, .row = 2 }));
+    try h.expectFrame(
+        \\╭───┬───╮
+        \\│   │   │
+        \\│   ├───┤
+        \\│   │   │
+        \\╰───┴───╯
+        \\
+    );
+    // And without the option a corner is a corner.
+    _ = try (Block{ .borders = .all }).draw(win.child(.{ .col = 4, .rows = 3 }));
+    try testing.expectEqualStrings("\u{250c}", h.screen.textAt(4, 0));
+}
+
+test "a line joins where a block has only some of its sides" {
+    var h: Harness = try .init(testing.allocator, 5, 3);
+    defer h.deinit();
+    _ = try (Block{ .borders = .all }).draw(h.window());
+    _ = try (Block{ .borders = .{ .top = true }, .glyphs = .heavy, .join = true }).draw(h.window().child(.{ .row = 1, .rows = 2 }));
+    // The line goes to both edges of its window, over the sides it joins.
+    try h.expectFrame("┌───┐\n┿━━━┿\n└───┘\n");
+    // A window of one row is drawn as it always is.
+    h.screen.clear();
+    _ = try (Block{ .borders = .all, .join = true }).draw(h.window().child(.{ .rows = 1 }));
+    var plain: Harness = try .init(testing.allocator, 5, 3);
+    defer plain.deinit();
+    _ = try (Block{ .borders = .all }).draw(plain.window().child(.{ .rows = 1 }));
+    try visor.expectScreensEqual(&plain.screen, &h.screen);
+}
+
+test "borders join in ASCII where that is what they are drawn in" {
+    var h: Harness = try .initMeasured(testing.allocator, 5, 3, .{ .method = .unicode, .ambiguous = .wide });
+    defer h.deinit();
+    _ = try (Block{ .borders = .all, .join = true }).draw(h.window().child(.{ .cols = 3 }));
+    _ = try (Block{ .borders = .all, .join = true }).draw(h.window().child(.{ .col = 2 }));
+    try h.expectFrame("+-+-+\n| | |\n+-+-+\n");
+}
+
+test "several titles stand side by side, and one can be runs" {
+    var h: Harness = try .init(testing.allocator, 18, 3);
+    defer h.deinit();
+    const block: Block = .{
+        .borders = .all,
+        .title = .{ .text = "a" },
+        .titles = &.{
+            .{ .text = "x", .where = .right },
+            .{ .segments = &.{ .{ .text = "b", .style = .{ .bold = true } }, .{ .text = "c" } }, .text = "unread" },
+            .{ .text = "yz", .where = .right },
+        },
+        .titles_bottom = &.{ .{ .text = "mid", .where = .center }, .{ .text = "dle\nx", .where = .center } },
+    };
+    _ = try block.draw(h.window());
+    // 16 between the sides: `x yz` ends at the last of them, and `mid dle` is
+    // measured with what its line break hides.
+    try h.expectFrame(
+        \\┌a─bc────────x─yz┐
+        \\│                │
+        \\└────mid─dle─────┘
+        \\
+    );
+    try testing.expect(h.styleAt(3, 0).bold);
+    try testing.expect(!h.styleAt(4, 0).bold);
+    // Cut at the frame, where they do not fit.
+    h.screen.clear();
+    _ = try block.draw(h.window().child(.{ .cols = 5, .rows = 2 }));
+    try h.expectFrame("┌x─y┐\n└mid┘\n\n");
 }

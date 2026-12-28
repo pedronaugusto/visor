@@ -286,6 +286,7 @@ test {
     _ = damage_mod;
     _ = escaped_mod;
     _ = geom_mod;
+    _ = @import("joins.zig");
     _ = input_mod;
     _ = layer_mod;
     _ = palette_mod;

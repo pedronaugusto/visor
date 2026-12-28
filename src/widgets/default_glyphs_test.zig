@@ -35,6 +35,7 @@ fn border(win: visor.Window) visor.DrawError!void {
 fn block(win: visor.Window) visor.DrawError!void {
     _ = try (widgets.Block{ .corners = .all, .glyphs = .rounded }).draw(win.child(.{ .cols = 6 }));
     _ = try (widgets.Block{ .borders = .all, .glyphs = .heavy }).draw(win.child(.{ .col = 6 }));
+    _ = try (widgets.Block{ .borders = .all, .join = true }).draw(win.child(.{ .col = 8 }));
 }
 
 fn rules(win: visor.Window) visor.DrawError!void {
