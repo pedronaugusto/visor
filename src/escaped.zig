@@ -433,9 +433,7 @@ test "the width, the fit and the rows are those of the text without its sequence
         const count = textmod.wrap(fox_text, @intCast(cols), mode, .unicode, &want);
         var it = t.rows(@intCast(cols), mode, .unicode);
         for (want[0..count]) |row| {
-            var plain: Writer = .fixed(&buffer);
-            try morse.strip(&plain, it.next().?.bytes);
-            try testing.expectEqualStrings(fox_text[row.start..row.end], plain.buffered());
+            try testing.expectEqualStrings(fox_text[row.start..row.end], try morse.strip(&buffer, it.next().?.bytes));
         }
         try testing.expect(it.next() == null);
     };
