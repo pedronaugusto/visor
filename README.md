@@ -930,7 +930,7 @@ which input they go to, are the program's.
 
 | | |
 |---|---|
-| The widget | `Markdown` (owned `Document` with its `cells` and `alignments`, and `Document.InitError`, caller `Theme`, `Rows` iterator with `columns`, `TableLine`, `Quoted` line iterator, wrap, scroll, code scrolling, GitHub Flavored Markdown read by datapad). |
+| The widget | `Markdown` (owned `Document` with its `cells` and `alignments`, and `Document.InitError`, caller `Theme`, `Rows` iterator with `columns`, `TableLine`, `Quoted` line iterator, `Highlighter` and `CodeSpan`, wrap, scroll, code scrolling, GitHub Flavored Markdown read by datapad). |
 
 ### `visor.pictures`
 
@@ -1041,6 +1041,23 @@ const markdown: Markdown = .{
 };
 try markdown.draw(window);
 const rows = markdown.rowCount(window.cols(), screen.measure);
+```
+
+Code is drawn in the theme's `code` style. For a language's colours, give it a
+`highlighter`: a function that is handed a whole run of code and its fence's info
+string, and returns the spans that have a style of their own.
+
+```zig
+fn colours(context: ?*anyopaque, code: []const u8, info: []const u8) []const Markdown.CodeSpan {
+    const mine: *Highlighting = @ptrCast(@alignCast(context.?));
+    return mine.spansOf(code, info); // kept between frames
+}
+
+const markdown: Markdown = .{
+    .document = &document,
+    .theme = .{},
+    .highlighter = .{ .context = &highlighting, .spans = &colours },
+};
 ```
 
 The document is GitHub Flavored Markdown as datapad reads it: CommonMark,

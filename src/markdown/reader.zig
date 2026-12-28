@@ -38,9 +38,17 @@ pub const Block = struct {
     end: usize = 0,
     first_span: usize = 0,
     end_span: usize = 0,
+    /// For a line of code, which is a block of its own: the whole of the code
+    /// it is in.
+    code: ?Code = null,
 };
 
+/// A run of code, as a range of `Document.text()`: its lines, a newline between
+/// one and the next.
+pub const Code = struct { start: usize, end: usize };
+
 const documentBlock = Block;
+const documentCode = Code;
 const documentSpan = Span;
 const documentFence = Fence;
 const documentAlign = Align;
@@ -53,6 +61,7 @@ pub const Document = struct {
     pub const Block = documentBlock;
     pub const Span = documentSpan;
     pub const Fence = documentFence;
+    pub const Code = documentCode;
     pub const Align = documentAlign;
     pub const TableCell = documentTableCell;
     pub const Table = documentTable;
@@ -83,7 +92,8 @@ pub const Document = struct {
     pub fn source(d: *const Document) []const u8 {
         return d.own_source;
     }
-    /// Rendered bytes; block and span ranges index this slice. Borrowed until deinit.
+    /// Rendered bytes; block and span ranges index this slice. A newline follows
+    /// each line of code, in no block and no span. Borrowed until deinit.
     pub fn text(d: *const Document) []const u8 {
         return d.own_text.items;
     }
@@ -169,7 +179,7 @@ const Reader = struct {
     code_span: ?datapad.Span = null,
     html_span: ?datapad.Span = null,
     /// The code block being read, whose lines are blocks of their own.
-    code: ?struct { fence: ?Fence } = null,
+    code: ?struct { fence: ?Fence, first_block: usize } = null,
     /// Columns of a tab the containers took part of, before the next line of code.
     spaces: u16 = 0,
     /// The table being read.
@@ -263,11 +273,14 @@ const Reader = struct {
             },
             .code_block => |c| {
                 try r.blanks(span.start.raw());
-                r.code = .{ .fence = if (c.fenced) fenceAt(src, span.start.raw(), c.info.of(src)) else null };
+                r.code = .{
+                    .fence = if (c.fenced) fenceAt(src, span.start.raw(), c.info.of(src)) else null,
+                    .first_block = r.d.own_blocks.items.len,
+                };
             },
             .html_block, .front_matter => {
                 try r.blanks(span.start.raw());
-                r.code = .{ .fence = null };
+                r.code = .{ .fence = null, .first_block = r.d.own_blocks.items.len };
             },
             .table => {
                 try r.blanks(span.start.raw());
@@ -309,7 +322,7 @@ const Reader = struct {
                 _ = r.items.pop();
             },
             .code_block, .html_block, .front_matter => {
-                r.code = null;
+                r.endCode();
                 r.spaces = 0;
                 r.last_end = span.end.raw();
             },
@@ -464,6 +477,16 @@ const Reader = struct {
         b.end = d.own_text.items.len;
         b.end_span = d.own_spans.items.len;
         r.open = null;
+        try d.own_text.append(d.gpa, '\n');
+    }
+
+    /// Tells every line of the code that ends here what the whole of it is.
+    fn endCode(r: *Reader) void {
+        const lines = r.d.own_blocks.items[r.code.?.first_block..];
+        r.code = null;
+        if (lines.len == 0) return;
+        const whole: Code = .{ .start = lines[0].start, .end = lines[lines.len - 1].end };
+        for (lines) |*b| b.code = whole;
     }
 
     /// A hard line break: the rest of the paragraph is a block of its own, under the text of

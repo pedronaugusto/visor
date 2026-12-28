@@ -330,3 +330,73 @@ test "markdown's own lines take one column, narrow and wide" {
         try h.expectFrame(want);
     }
 }
+
+/// A highlighter that knows one word, and counts what it is asked.
+const Words = struct {
+    asked: usize = 0,
+    code: []const u8 = "",
+    info: []const u8 = "",
+    spans: [8]widgets.Markdown.CodeSpan = undefined,
+
+    fn find(context: ?*anyopaque, code: []const u8, info: []const u8) []const widgets.Markdown.CodeSpan {
+        const w: *Words = @ptrCast(@alignCast(context.?)); // safe: `context` is the `Words` the test gave
+        w.asked += 1;
+        w.code = code;
+        w.info = info;
+        var n: usize = 0;
+        var at: usize = 0;
+        while (std.mem.findPos(u8, code, at, "var\nx")) |found| : (n += 1) {
+            at = found + 5;
+            w.spans[n] = .{ .start = found, .end = at, .style = .{ .bold = true } };
+        }
+        return w.spans[0..n];
+    }
+};
+
+test "code has the styles of the program's highlighter, across its lines" {
+    var doc = try widgets.Markdown.Document.init(t.allocator, "var\nx\n\n> ```zig one\n> a var\n> x\tb\n>\n> var\n> ```\n\n    var\n    x");
+    defer doc.deinit();
+    var words: Words = .{};
+    var md: widgets.Markdown = .{ .document = &doc, .theme = .{ .code = .{ .dim = true } }, .highlighter = .{ .context = &words, .spans = &Words.find } };
+    var h = try Harness.init(t.allocator, 10, 6);
+    defer h.deinit();
+    try md.draw(h.window());
+    try h.expectFrame("var x\n\n│ a var\n│ x   b\n│\n│ var\n");
+    // Asked once for the run, with all of it, and not for prose.
+    try expect.equal(@as(usize, 1), words.asked);
+    try t.expectEqualStrings("a var\nx\tb\n\nvar", words.code);
+    try t.expectEqualStrings("zig one", words.info);
+    // `var`, then `x`, over the theme's own style and nothing else.
+    for ([_]bool{ false, false, false, false, true, true, true }, 0..) |want, col| try expect.equal(want, h.styleAt(@intCast(col), 2).bold);
+    for ([_]bool{ false, false, true, false, false }, 0..) |want, col| try expect.equal(want, h.styleAt(@intCast(col), 3).bold);
+    try t.expect(h.styleAt(2, 3).dim and !h.styleAt(2, 5).bold);
+
+    // From part way down a run, and on to the next.
+    md.scroll = 3;
+    h.screen.clear();
+    words.asked = 0;
+    try md.draw(h.window());
+    try t.expect(h.styleAt(2, 0).bold);
+    try expect.equal(@as(usize, 2), words.asked);
+    try t.expectEqualStrings("var\nx", words.code);
+    try t.expectEqualStrings("", words.info);
+}
+
+test "spans out of a highlighter's own order or past the code do no harm" {
+    var doc = try widgets.Markdown.Document.init(t.allocator, "```\nabc\nd\n```");
+    defer doc.deinit();
+    const Wrong = struct {
+        const spans = [_]widgets.Markdown.CodeSpan{
+            .{ .start = 90, .end = 99, .style = .{ .bold = true } },
+            .{ .start = 3, .end = 1, .style = .{ .bold = true } },
+            .{ .start = 0, .end = std.math.maxInt(usize), .style = .{ .bold = true } },
+        };
+        fn all(_: ?*anyopaque, _: []const u8, _: []const u8) []const widgets.Markdown.CodeSpan {
+            return &spans;
+        }
+    };
+    var h = try Harness.init(t.allocator, 4, 2);
+    defer h.deinit();
+    try (widgets.Markdown{ .document = &doc, .theme = .{}, .highlighter = .{ .spans = &Wrong.all } }).draw(h.window());
+    try h.expectFrame("abc\nd\n");
+}

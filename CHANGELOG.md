@@ -21,6 +21,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `widgets.List.from_bottom`, a list whose first item is on the window's last row, the others going up from it.
 - `widgets.Keys.ellipsis`: keys that do not fit are left out whole, from the last, and it is drawn after the ones that do.
 - `widgets.KeyHelp`, every key in columns, a group a column, dropped to fit in the same way.
+- `Markdown.highlighter`, a function of the program's that gives the styled spans of a run of code from its text and its fence's info string. `Markdown.Document.Block.code` is the run a line of code is in.
+
+### Changed
+
+- `Markdown.Document.text()` has a newline after each line of code, outside every block and span, so that a run of code is one range of it.
 
 ### Breaking
 

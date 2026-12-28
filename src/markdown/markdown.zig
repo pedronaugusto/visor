@@ -45,8 +45,33 @@ pub const Markdown = struct {
         /// The lines between a table's columns and under its header.
         table_border: visor.Style = .{},
     };
+    /// Styles for code, from a highlighter the program has.
+    pub const Highlighter = struct {
+        /// What `spans` is given first: the program's own.
+        context: ?*anyopaque = null,
+        /// The spans of one run of code that have a style, in order, none over
+        /// another. `code` is the whole of it, its lines joined by newlines,
+        /// and `info` the fence's info string, whose first word names the
+        /// language by custom; it is empty for indented code and for HTML.
+        ///
+        /// `draw` calls it once for each run of code with a line in the window,
+        /// every time, so a slow highlighter keeps its answers. What it returns
+        /// is read until it is called again or `draw` returns. One that fails
+        /// returns what it has.
+        spans: *const fn (context: ?*anyopaque, code: []const u8, info: []const u8) []const CodeSpan,
+    };
+    /// A run of code in a style, laid over the theme's `code`.
+    pub const CodeSpan = struct {
+        /// Where it starts in the code it was given for.
+        start: usize,
+        /// Where it ends.
+        end: usize,
+        style: visor.Style,
+    };
     document: *const Document,
     theme: Theme,
+    /// Styles for code blocks, or null for the theme's `code` alone.
+    highlighter: ?Highlighter = null,
     scroll: usize = 0,
     /// Horizontal scrolling applies only to verbatim code rows.
     scroll_columns: u16 = 0,
@@ -71,6 +96,7 @@ pub const Markdown = struct {
         while (skipped < m.scroll) : (skipped += 1) _ = rows.next() orelse return;
         // Where the table row being drawn is in each of its cells.
         var reading: [table_columns]cells.Lines = undefined;
+        var verbatim: Verbatim = .{};
         var y: u16 = 0;
         while (y < win.rows()) : (y += 1) {
             const row = rows.next() orelse return;
@@ -100,9 +126,18 @@ pub const Markdown = struct {
                 try m.drawTableLine(win, y, x, row, line, rows.columns(), lines, &reading);
                 continue;
             }
-            _ = try m.drawText(win, x, y, win.cols(), row.text, row.start, row.spans, style, block.kind == .code);
+            if (m.highlighter) |given| if (block.code) |code| {
+                if (verbatim.of == null or verbatim.of.?.start != code.start) verbatim = .{
+                    .of = code,
+                    .spans = given.spans(given.context, m.document.text()[code.start..code.end], if (block.fence) |fence| fence.info else ""),
+                };
+            };
+            _ = try m.drawText(win, x, y, win.cols(), row.text, row.start, row.spans, style, if (block.kind == .code) &verbatim else null);
         }
     }
+
+    /// The code a row is a line of, and the styles it was given.
+    const Verbatim = struct { of: ?reader.Code = null, spans: []const CodeSpan = &.{} };
 
     /// One row of a table, from column `from`: its cells' lines side by side,
     /// or the rule under the header. `reading` is where the row before it left
@@ -144,7 +179,7 @@ pub const Markdown = struct {
                 const at = x + layout.offset(w, @intCast(@min(part.columns, w)), where);
                 const base = if (line.row == 0) overlay(m.theme.prose, m.theme.table_header) else m.theme.prose;
                 const limit: u32 = @min(x + w, win.cols());
-                _ = try m.drawText(win, at, y, limit, content, cell.start + part.start, doc.spans()[cell.first_span..cell.end_span], base, false);
+                _ = try m.drawText(win, at, y, limit, content, cell.start + part.start, doc.spans()[cell.first_span..cell.end_span], base, null);
             }
             x += w;
             if (!last) {
@@ -157,8 +192,9 @@ pub const Markdown = struct {
 
     /// Clusters of `text`, which starts at `start` in the document's text,
     /// from column `x` up to `limit`, styled by the spans over them. Code
-    /// draws tabs to four-column stops and scrolls by `scroll_columns`.
-    fn drawText(m: Markdown, win: visor.Window, x0: u32, y: u16, limit: u32, text: []const u8, start: usize, spans: []const reader.Span, style: visor.Style, code: bool) visor.DrawError!u32 {
+    /// draws tabs to four-column stops, scrolls by `scroll_columns` and has
+    /// the highlighter's styles.
+    fn drawText(m: Markdown, win: visor.Window, x0: u32, y: u16, limit: u32, text: []const u8, start: usize, spans: []const reader.Span, style: visor.Style, code: ?*const Verbatim) visor.DrawError!u32 {
         var x = x0;
         var it: visor.Graphemes = .init(text);
         var low: usize = 0;
@@ -168,16 +204,26 @@ pub const Markdown = struct {
             if (spans[middle].end <= start) low = middle + 1 else high = middle;
         }
         var span_index = low;
+        const coloured: []const CodeSpan = if (code) |c| c.spans else &.{};
+        // The text starts here in the code the spans are counted in.
+        const line_start = if (coloured.len != 0) start - code.?.of.?.start else 0;
+        low = 0;
+        high = coloured.len;
+        while (low < high) {
+            const middle = low + (high - low) / 2;
+            if (coloured[middle].end <= line_start) low = middle + 1 else high = middle;
+        }
+        var colour_index = low;
         // The link of the span last linked, interned once for all its clusters.
         var linked: ?usize = null;
         var span_link: visor.Link = .none;
         var skipped_columns: u32 = 0;
         var code_column: u32 = 0;
         while (it.nextAt()) |g| {
-            const tab = code and std.mem.eql(u8, g.bytes, "\t");
+            const tab = code != null and std.mem.eql(u8, g.bytes, "\t");
             const w: u32 = if (tab) 4 - code_column % 4 else visor.graphemeWidth(g.bytes, win.screen().measure);
             code_column += w;
-            if (code and skipped_columns < m.scroll_columns) {
+            if (code != null and skipped_columns < m.scroll_columns) {
                 skipped_columns += w;
                 continue;
             }
@@ -204,6 +250,9 @@ pub const Markdown = struct {
                     link = span_link;
                 }
             }
+            const inside = line_start + g.start;
+            while (colour_index < coloured.len and coloured[colour_index].end <= inside) colour_index += 1;
+            if (colour_index < coloured.len and coloured[colour_index].start <= inside) ink = overlay(ink, coloured[colour_index].style);
             if (tab) {
                 for (0..w) |offset| try win.write(@intCast(x + offset), y, " ", ink, .none);
             } else try win.write(@intCast(x), y, g.bytes, ink, link);
