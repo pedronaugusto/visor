@@ -301,6 +301,10 @@ pub const Renderer = struct {
     style: Style = .{},
     /// Private: the link the terminal has open.
     link: Link = .none,
+    /// Private: whether a link was begun since the terminal was last known to
+    /// have everything written, so that a cut may have left it open whatever
+    /// the capabilities say of links by then (`endCut`).
+    linked: bool = false,
     /// Private: where the terminal's cursor is, or null when the renderer does not
     /// know — after a scroll, after a repaint, after a row whose width the
     /// terminal may have disagreed about, and after a write into the last
@@ -565,11 +569,11 @@ pub const Renderer = struct {
     fn endCut(r: *Renderer, w: *Writer) Writer.Error!void {
         if (!r.cut) return;
         try w.writeAll(layer_internal.string_end);
-        if (r.caps.osc8) {
+        if (r.caps.osc8 or r.linked) {
             try morse.hyperlinkEnd(w);
             r.link = .none;
         }
-        if (r.switched and r.caps.width_method == .unicode) try morse.unicodeCore.set(w, true);
+        if (r.switched) try morse.unicodeCore.set(w, true);
         r.switched = false;
         if (r.wrapping != .on) {
             try morse.autoWrap.set(w, true);
@@ -2212,6 +2216,7 @@ pub const Renderer = struct {
                 stats.links += 1;
                 return;
             };
+            r.linked = true;
             try morse.hyperlinkStart(out, t.uri, if (t.params.len == 0) null else t.params);
         }
         r.link = to;
@@ -2586,6 +2591,7 @@ pub const internal = struct {
     pub fn sent(r: *Renderer) void {
         r.unsent = .{};
         if (r.wrapping == .unsent) r.wrapping = .on;
+        if (!r.cut) r.linked = false;
     }
 
     /// The terminal may have got a part of something this renderer did not
@@ -5990,6 +5996,50 @@ test "leaving past a cut frame ends its string and its link first" {
         const first: []const u8 = if (osc8) "\x1b\\\x1b]8;;\x1b\\\x1b[?2026l" else "\x1b\\\x1b[?2026l";
         try testing.expect(std.mem.startsWith(u8, f.written(), first));
     };
+}
+
+test "what a cut frame left open is ended under the capabilities of any later one" {
+    const link_end = "\x1b\\\x1b]8;;\x1b\\";
+    for ([_]bool{ true, false }) |leaving| {
+        var f: Fixture = try .init(testing.allocator, 8, 2);
+        defer f.deinit();
+        try f.screen.write(0, 0, "z", .{}, try f.screen.link("https://ziglang.org", ""));
+        var some: [16]u8 = undefined;
+        var cut: Writer = .fixed(&some);
+        try expect.failure(error.WriteFailed, f.renderer.draw(&cut, &f.screen, null));
+        var caps = f.renderer.capabilities();
+        caps.osc8 = false;
+        try f.renderer.setCaps(&f.out.writer, caps);
+        try expect.equal(@as(usize, 0), f.written().len);
+        if (leaving) try f.renderer.leave(&f.out.writer) else _ = try f.draw();
+        try testing.expect(std.mem.startsWith(u8, f.written(), link_end));
+        try expect.equal(@as(usize, 1), std.mem.count(u8, f.written(), "\x1b]8;"));
+    }
+    // A frame the terminal may not have got, and then once it has it all.
+    for ([_]bool{ false, true }) |sent| {
+        var f: Fixture = try .init(testing.allocator, 8, 2);
+        defer f.deinit();
+        try f.renderer.enter(&f.out.writer, .alt, .{});
+        try f.screen.write(0, 0, "z", .{}, try f.screen.link("https://ziglang.org", ""));
+        _ = try f.draw();
+        if (sent) internal.sent(&f.renderer);
+        var caps = f.renderer.capabilities();
+        caps.osc8 = false;
+        try f.renderer.setCaps(&f.out.writer, caps);
+        f.out.clearRetainingCapacity();
+        try internal.leaveUnsent(&f.renderer, &f.out.writer);
+        try expect.equal(!sent, std.mem.startsWith(u8, f.written(), link_end));
+    }
+    // Mode 2027 goes back on where the frame had it off.
+    var f: Fixture = try .init(testing.allocator, 8, 2);
+    defer f.deinit();
+    f.renderer.switched = true;
+    internal.noteCut(&f.renderer);
+    var caps = f.renderer.capabilities();
+    caps.width_method = .wcwidth;
+    try f.renderer.setCaps(&f.out.writer, caps);
+    try f.renderer.leave(&f.out.writer);
+    try expect.equal(@as(usize, 1), std.mem.count(u8, f.written(), "\x1b[?2027h"));
 }
 
 test "renderer terminal state stays behind its owner" {
