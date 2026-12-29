@@ -331,6 +331,9 @@ pub const Renderer = struct {
     /// Private: whether the terminal may have got a part of a frame, or of
     /// the way out, that ended anywhere, in a control string too (`endCut`).
     cut: bool = false,
+    /// Private: whether the last frame turned mode 2027 off around a cluster
+    /// (`writeByCodepoint`), so that one cut may have left it off.
+    switched: bool = false,
     /// Private: whether a complete frame has been written through this renderer.
     drawn: bool = false,
     /// Private: in inline mode, how many rows of the terminal are the screen's,
@@ -554,7 +557,8 @@ pub const Renderer = struct {
     /// of: a control string, such as a picture's, and a link. A terminal
     /// reads whatever follows an unfinished string as more of it, up to the
     /// string's end, so that comes before anything else. Where no string is
-    /// open the end of one does nothing. After no failure it writes nothing.
+    /// open the end of one does nothing. Mode 2027 goes back on where the
+    /// frame may have ended with it off. After no failure it writes nothing.
     fn endCut(r: *Renderer, w: *Writer) Writer.Error!void {
         if (!r.cut) return;
         try w.writeAll(layer_internal.string_end);
@@ -562,6 +566,8 @@ pub const Renderer = struct {
             try morse.hyperlinkEnd(w);
             r.link = .none;
         }
+        if (r.switched and r.caps.width_method == .unicode) try morse.unicodeCore.set(w, true);
+        r.switched = false;
         r.cut = false;
     }
 
@@ -622,6 +628,7 @@ pub const Renderer = struct {
         // Ahead of the frame's own bracket, and counted with it.
         var ending: Frame = .init(w, &.{}, false);
         try r.endCut(&ending.writer);
+        r.switched = false;
 
         // The text pass is compiled once per colour profile, so a terminal
         // with direct colour runs exactly the pass it ran before colours
@@ -728,8 +735,12 @@ pub const Renderer = struct {
     /// Re-entering after leave repaints every row and picture on its next
     /// draw if a frame was drawn. The modes the capabilities call for go on
     /// with it; `setCaps` changes them, before entering or in place.
+    ///
+    /// After a frame that failed, drawn without entering, what it may have
+    /// been cut in is ended first. When that fails nothing was entered.
     pub fn enter(r: *Renderer, w: *Writer, mode: Mode, modes: Modes) Error!void {
         if (r.own_entered != null) return error.AlreadyEntered;
+        try r.endCut(w);
         // Record every mode before it may have reached a partially failing
         // writer. Disabling a mode that never arrived is harmless; omitting
         // one that did arrive leaves the caller's terminal changed.
@@ -789,11 +800,13 @@ pub const Renderer = struct {
     /// pictures under them, and needs a screen measured by their `measure`.
     ///
     /// Before entering it writes nothing. While entered it writes the
-    /// differences in modes 2048, 2027 and 8452. When that fails the
+    /// differences in modes 2048, 2027 and 8452, after the end of what a
+    /// frame that failed may have been cut in. When that fails the
     /// capabilities stay as they were, the same call again writes what is
     /// missing, and `leave` remembers every mode that may remain enabled.
     pub fn setCaps(r: *Renderer, w: *Writer, caps: Caps) Writer.Error!void {
         if (r.own_entered) |*now| {
+            try r.endCut(w);
             now.in_band_resize = caps.in_band_resize;
             now.unicode_core = caps.width_method == .unicode;
             errdefer r.repaint();
@@ -818,10 +831,12 @@ pub const Renderer = struct {
         }
     }
 
-    /// Changes the requested input modes and writes commands not yet accepted.
+    /// Changes the requested input modes and writes commands not yet accepted,
+    /// after the end of what a frame that failed may have been cut in.
     /// Leave remembers every mode that may remain enabled after a failed write.
     pub fn setModes(r: *Renderer, w: *Writer, modes: Modes) ModesError!void {
         if (r.own_entered == null) return error.NotEntered;
+        try r.endCut(w);
         r.own_entered.?.modes = modes;
         try r.writeModes(w, modes);
     }
@@ -935,6 +950,7 @@ pub const Renderer = struct {
         r.region = null;
         r.own_entered = null;
         r.own_written = .{};
+        r.switched = false;
     }
 
     /// In inline mode, makes the rows from the cursor's row the screen's,
@@ -1811,11 +1827,7 @@ pub const Renderer = struct {
             } else switch (r.landing(fit, s, row, col, c, text, caps)) {
                 .plain => try out.writeAll(text),
                 .blank => try out.writeByte(' '),
-                .by_codepoint => {
-                    try morse.unicodeCore.set(out, false);
-                    try out.writeAll(text);
-                    try morse.unicodeCore.set(out, true);
-                },
+                .by_codepoint => try r.writeByCodepoint(out, text),
                 .apart_from => |left| try r.writeApart(fit, out, s, row, left, col, c, text, stats),
                 .pushed => |at| {
                     try r.writePushed(fit, out, s, row, at, col, stats);
@@ -1838,6 +1850,14 @@ pub const Renderer = struct {
             }
             r.advance(col, row);
         }
+    }
+
+    /// A cluster with mode 2027 off around it (`Landing.by_codepoint`).
+    fn writeByCodepoint(r: *Renderer, out: *Writer, text: []const u8) Error!void {
+        r.switched = true;
+        try morse.unicodeCore.set(out, false);
+        try out.writeAll(text);
+        try morse.unicodeCore.set(out, true);
     }
 
     /// A cluster a terminal measuring clusters would join to the cell on
@@ -1867,9 +1887,7 @@ pub const Renderer = struct {
         try r.setStyle(out, lc.style, stats);
         try r.setLink(out, s, lc.link, stats);
         if (joinsApart(fit, s, row, left, lc, held, caps)) {
-            try morse.unicodeCore.set(out, false);
-            try out.writeAll(held);
-            try morse.unicodeCore.set(out, true);
+            try r.writeByCodepoint(out, held);
         } else try out.writeAll(held);
         r.advance(col, row);
         if (col + c.width() < r.dimensions().cols) try r.moveTo(out, col + c.width(), row, stats) else r.own_cursor = null;
@@ -5451,6 +5469,116 @@ test "leaving after a frame or a leave that failed ends what they were cut in" {
     f.out.clearRetainingCapacity();
     try f.renderer.leave(&f.out.writer);
     try testing.expect(std.mem.startsWith(u8, f.written(), "\x1b[?2026l"));
+}
+
+/// Two halves of a flag drawn apart, which a terminal measuring clusters
+/// keeps so only with mode 2027 off around the second.
+fn drawApart(f: *Fixture) !void {
+    try f.screen.write(0, 0, "\u{1f1e6}", .{}, .none);
+    try f.screen.write(2, 0, "\u{1f1e7}", .{}, .none);
+}
+
+test "after a frame cut anywhere, mode 2027 is on for the next one and as it was found after leaving" {
+    for ([_]bool{ true, false }) |entered| {
+        var whole: Fixture = try .init(testing.allocator, 6, 1);
+        defer whole.deinit();
+        if (entered) try whole.renderer.enter(&whole.out.writer, .alt, .{});
+        try drawApart(&whole);
+        _ = try whole.draw();
+        try testing.expect(std.mem.find(u8, whole.written(), "\x1b[?2027l") != null);
+        for (0..whole.written().len) |prefix| for ([_]bool{ true, false }) |leaving| {
+            var f: Fixture = try .init(testing.allocator, 6, 1);
+            defer f.deinit();
+            var t: Term = try .init(testing.allocator, f.screen.dimensions());
+            defer t.deinit();
+            t.setMeasure(.unicode);
+            if (entered) try f.renderer.enter(&f.out.writer, .alt, .{});
+            try t.feed(f.written());
+            try drawApart(&f);
+            var bytes: [256]u8 = undefined;
+            var blocked: Writer = .fixed(bytes[0..prefix]);
+            try expect.failure(error.WriteFailed, f.renderer.draw(&blocked, &f.screen, null));
+            try expect.equal(prefix, blocked.end);
+            try t.feed(blocked.buffered());
+            f.out.clearRetainingCapacity();
+            if (leaving) {
+                try f.renderer.leave(&f.out.writer);
+                try t.feed(f.written());
+                // One the renderer turned on goes off, and one that was on
+                // without it stays.
+                try expect.equal(entered, t.clusters_off);
+                continue;
+            }
+            const stats = try f.draw();
+            try expect.equal(f.written().len, stats.bytes);
+            try t.feed(f.written());
+            try testing.expect(!t.clusters_off);
+            try term_mod.expectScreensEqual(&f.screen, t.screen());
+        };
+    }
+}
+
+test "a frame kept in memory and cut on its way out leaves mode 2027 on as well" {
+    var f: Fixture = try .init(testing.allocator, 6, 1);
+    defer f.deinit();
+    try drawApart(&f);
+    _ = try f.draw();
+    internal.noteCut(&f.renderer);
+    f.out.clearRetainingCapacity();
+    try internal.endUnfinished(&f.renderer, &f.out.writer);
+    try testing.expectEqualStrings("\x1b\\\x1b]8;;\x1b\\\x1b[?2027h", f.written());
+    // A frame that left the mode alone cannot have left it off.
+    f.screen.clear();
+    _ = try f.draw();
+    internal.noteCut(&f.renderer);
+    f.out.clearRetainingCapacity();
+    try internal.endUnfinished(&f.renderer, &f.out.writer);
+    try testing.expectEqualStrings("\x1b\\\x1b]8;;\x1b\\", f.written());
+}
+
+test "what comes after a frame that failed ends what it was cut in, whatever that is" {
+    const ended = "\x1b\\\x1b]8;;\x1b\\";
+    const After = enum { enter, modes, caps };
+    for ([_]After{ .enter, .modes, .caps }) |after| {
+        var f: Fixture = try .init(testing.allocator, 4, 1);
+        defer f.deinit();
+        if (after != .enter) try f.renderer.enter(&f.out.writer, .alt, .{});
+        f.screen.pointer = .pointer;
+        // The pointer's name is half written.
+        var frame: [6]u8 = undefined;
+        var blocked: Writer = .fixed(&frame);
+        try expect.failure(error.WriteFailed, f.renderer.draw(&blocked, &f.screen, null));
+        try testing.expectEqualStrings("\x1b]22;p", blocked.buffered());
+        // Refused, it is still to be ended.
+        var refused: Writer = .fixed(&.{});
+        for ([_]*Writer{ &refused, &f.out.writer }) |w| {
+            f.out.clearRetainingCapacity();
+            const result = switch (after) {
+                .enter => f.renderer.enter(w, .alt, .{}),
+                .modes => f.renderer.setModes(w, .{ .paste = true }),
+                .caps => caps: {
+                    var caps = f.renderer.capabilities();
+                    caps.in_band_resize = true;
+                    break :caps f.renderer.setCaps(w, caps);
+                },
+            };
+            if (w == &refused) {
+                try expect.failure(error.WriteFailed, result);
+                try expect.equal(after == .enter, f.renderer.entered() == null);
+            } else try result;
+        }
+        const next = switch (after) {
+            .enter => "\x1b[?1049h",
+            .modes => "\x1b[?2004h",
+            .caps => "\x1b[?2048h",
+        };
+        try testing.expect(std.mem.startsWith(u8, f.written(), ended));
+        try testing.expect(std.mem.startsWith(u8, f.written()[ended.len..], next));
+        // Once.
+        f.out.clearRetainingCapacity();
+        _ = try f.draw();
+        try testing.expect(!std.mem.startsWith(u8, f.written(), ended));
+    }
 }
 
 test "leaving past a cut frame ends its string and its link first" {

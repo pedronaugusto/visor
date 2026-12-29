@@ -38,14 +38,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `widgets.Paragraph.Rows` holds the base's row iterator in one private field, `own_rows`, in place of the private fields `widgets.Paragraph.Rows.own_text`, `widgets.Paragraph.Rows.cols`, `widgets.Paragraph.Rows.mode`, `widgets.Paragraph.Rows.measure`, `widgets.Paragraph.Rows.base`, `widgets.Paragraph.Rows.buf`, `widgets.Paragraph.Rows.have`, `widgets.Paragraph.Rows.own_at` and `widgets.Paragraph.Rows.last`. `init` and `next` are as they were.
 - `Terminal`, which `Terminal.open` makes, holds two more private fields, `Terminal.own_mode` and `Terminal.held`; the second is in place of the private field `Terminal.left`.
 - `Layers`, which `Layers.init` makes, holds two more private fields, `Layers.departed` and `Layers.cut`.
-- `Renderer`, which `Renderer.init` makes, holds one more private field, `Renderer.cut`.
+- `Renderer`, which `Renderer.init` makes, holds two more private fields, `Renderer.cut` and `Renderer.switched`.
 - `Term`, which `Term.init` makes, holds one more private field, `Term.text_open`.
 
 ### Fixed
 
 - `restoreGlobal`, `Panic`, `Tty.restore`, and `Terminal.leave`, `lend` and `close` after a write that failed give the screen and the input back when the terminal got only a part of a picture or another control string: the string is ended first, and a link that was open is closed.
 - `Terminal.takeBack` ends a control string and closes a link that the other program left unfinished.
-- `Renderer.leave`, `Session.leave` and the next frame, after a frame or a `leave` whose write failed, first end the control string and the link it may have been cut in. After a picture whose write failed, the next command or frame ends that.
+- `Renderer.leave`, `Session.leave` and the next frame, after a frame or a `leave` whose write failed, first end the control string and the link it may have been cut in. After a picture whose write failed, the next command or frame ends that. So do `Renderer.enter`, `setModes` and `setCaps`, and those of `Session`.
+- Mode 2027, which is off around some clusters while they are written, is on again for the next frame after one whose write failed there, and after `Renderer.leave` as it was found.
 - A frame, a picture sent and a picture freed that find no memory leave nothing of themselves in the writer when it is an `Io.Writer.Allocating`, as `Terminal.writer` is. A frame that failed so takes no rows for an inline screen and prints none above it.
 - A character of two columns with the text selector, such as U+231A U+FE0E, is drawn in its one column on a terminal that prints codepoint by codepoint: in the last column it does not wrap to the next row, and anywhere else the cell on its right stays. In a row that is nothing but such characters, or on a screen one column wide, the terminal has no room to narrow the last one, and its column is blank.
 - Text fed to a `Term` in pieces leaves the screen and the cursor it leaves fed whole, wherever it is cut, under every width method: a mark, a joiner, a selector or the second half of a flag that arrives later goes into the cell of the cluster it goes on from.

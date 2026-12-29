@@ -172,6 +172,7 @@ pub const Session = struct {
     /// over a blank to its right if it needs one, and becomes a blank if not.
     pub fn setCaps(s: *Session, w: *Writer, caps: Caps) Error!bool {
         const changed = !std.meta.eql(s.capabilities(), caps);
+        if (s.own_renderer.entered() != null) try s.endUnfinished(w);
         try s.own_renderer.setCaps(w, caps);
         // A successful explicit policy also supersedes a queued probe change.
         s.pending_caps = null;
@@ -198,6 +199,7 @@ pub const Session = struct {
     /// the unit included.
     pub fn enter(s: *Session, w: *Writer, input: ?*Input, mode: render.Mode, modes: render.Modes) Error!void {
         if (s.own_renderer.entered() != null) return error.AlreadyEntered;
+        try s.endUnfinished(w);
         const had = s.fitted(modes);
         if (input) |in| input_mod.internal.setMousePixels(in, pixelMouse(had));
         try s.own_renderer.enter(w, mode, had);
@@ -210,6 +212,7 @@ pub const Session = struct {
     /// call again writes what is missing.
     pub fn setModes(s: *Session, w: *Writer, input: ?*Input, modes: render.Modes) Renderer.ModesError!void {
         if (s.own_renderer.entered() == null) return error.NotEntered;
+        try s.endUnfinished(w);
         const had = s.fitted(modes);
         if (input) |in| input_mod.internal.setMousePixels(in, pixelMouse(had));
         try s.own_renderer.setModes(w, had);
@@ -275,12 +278,16 @@ pub const Session = struct {
         return .{ .cols = terminal.cols, .rows = @min(asked, terminal.rows) };
     }
 
-    /// Frees pictures and gives the screen back. Raw mode is the caller's.
-    pub fn leave(s: *Session, w: *Writer) Error!void {
-        // Before the pictures' own commands: a frame that failed may have
-        // ended in the middle of one.
+    /// Ends what a frame or a picture whose write failed may have been cut
+    /// in, ahead of any other command: it would be read as more of that.
+    fn endUnfinished(s: *Session, w: *Writer) Writer.Error!void {
         try render.internal.endUnfinished(&s.own_renderer, w);
         try layer_mod.internal.endCut(&s.own_layers, w);
+    }
+
+    /// Frees pictures and gives the screen back. Raw mode is the caller's.
+    pub fn leave(s: *Session, w: *Writer) Error!void {
+        try s.endUnfinished(w);
         try s.own_layers.deleteAll(w);
         try s.own_renderer.leave(w);
     }
@@ -545,6 +552,32 @@ test "leaving ends a picture that was cut before it frees it" {
     out.clearRetainingCapacity();
     try s.leave(&out.writer);
     try testing.expect(std.mem.startsWith(u8, out.written(), "\x1b\\"));
+}
+
+test "a picture that was cut is ended before the modes change" {
+    for (0..3) |after| {
+        var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 4, .rows = 2 } }, .{ .graphics_id = try morse.graphics.QueryImageId.fromRaw(1) });
+        defer s.deinit();
+        var out: Writer.Allocating = .init(testing.allocator);
+        defer out.deinit();
+        var caps = s.capabilities();
+        caps.kitty_graphics = true;
+        _ = try s.setCaps(&out.writer, caps);
+        if (after != 0) try s.enter(&out.writer, null, .alt, .{});
+        var sent: [20]u8 = undefined;
+        var blocked: Writer = .fixed(&sent);
+        try expect.failure(error.WriteFailed, s.layers().transmit(&blocked, .fromRaw(7), "pixels", .{ .compress = false }));
+        out.clearRetainingCapacity();
+        caps.in_band_resize = true;
+        switch (after) {
+            0 => try s.enter(&out.writer, null, .alt, .{}),
+            1 => try s.setModes(&out.writer, null, .{ .paste = true }),
+            else => _ = try s.setCaps(&out.writer, caps),
+        }
+        const next = ([_][]const u8{ "\x1b[?1049h", "\x1b[?2004h", "\x1b[?2048h" })[after];
+        try testing.expect(std.mem.startsWith(u8, out.written(), "\x1b\\"));
+        try testing.expect(std.mem.startsWith(u8, out.written()[2..], next));
+    }
 }
 
 test "a second session entry leaves the mouse unit as it was" {
