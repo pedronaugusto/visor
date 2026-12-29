@@ -67,6 +67,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Layers.clear` takes pictures off by the protocol they were placed with, where the capabilities it is given have changed since.
 - A picture on the screen under an id whose next picture could not be sent, by `Layers.transmit` or `transmitPrepared`, is deleted by the next frame when it is no longer declared, and placed again when it is.
 - `Layers.deleteImage` before the terminal has answered for the picture: the answer, when it comes, says nothing about a picture sent since under the same id, nor about shared memory. Each picture is settled by its own.
+- Every motion of a `TextInput.Buffer` lands on a cluster boundary, also from a cursor that an edit left inside a cluster: after a space between two halves of a flag is deleted, a step right goes to the end of that flag, and `delete(.right)` takes nothing of the next one. A step off a selection does so too. `TextInput.next` and `wordEnd` read the clusters from the line's start, as `prev` and `wordStart` do, and `lineEnd` from between a carriage return and its newline is before both.
 
 ## [0.7.1] - 2026-12-27
 

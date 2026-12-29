@@ -18,8 +18,9 @@
 //! the row beside the one before it.
 //!
 //! `Buffer` owns text being edited: insertion, deletion by the same motions
-//! the cursor moves by, a selection, and edits to undo and redo, every one of
-//! them on whole clusters.
+//! the cursor moves by, a selection, and edits to undo and redo. A motion
+//! goes by whole clusters and ends where one does, also from a cursor that an
+//! edit left inside one.
 //!
 //! What this file will never hold: key handling. Which key moves the cursor
 //! where, or deletes what, is the program's; this says where "up a row" or
@@ -189,24 +190,34 @@ pub const TextInput = struct {
         return if (r.hard or r.to == text.len) r.to else last;
     }
 
-    /// The start of the cluster before `cursor`.
+    /// The start of the cluster before `cursor`, or of the one it is inside.
     pub fn prev(text: []const u8, cursor: usize) usize {
         const c = @min(cursor, text.len);
         if (c == 0) return 0;
         // Clusters never cross a newline, so the search starts at the line.
         const from = lineStart(text, c - 1);
-        var g: visor.Graphemes = .init(text[from..c]);
+        var g: visor.Graphemes = .init(text[from..]);
         var last: usize = from;
-        while (g.nextAt()) |found| last = from + found.start;
+        while (g.nextAt()) |found| {
+            if (from + found.start >= c) break;
+            last = from + found.start;
+        }
         return last;
     }
 
-    /// The end of the cluster at `cursor`.
+    /// The end of the cluster at `cursor`, or of the one it is inside.
     pub fn next(text: []const u8, cursor: usize) usize {
         const c = @min(cursor, text.len);
-        var g: visor.Graphemes = .init(text[c..]);
-        const found = g.next() orelse return text.len;
-        return c + found.len;
+        if (c == text.len) return c;
+        // From the line's start: read from inside a cluster, what follows
+        // would be cut into others than the text has.
+        const from = lineStart(text, c);
+        var g: visor.Graphemes = .init(text[from..]);
+        while (g.nextAt()) |found| {
+            const end = from + found.start + found.bytes.len;
+            if (end > c) return end;
+        }
+        return text.len;
     }
 
     /// The start of the word before `cursor`: spaces and newlines skipped,
@@ -241,11 +252,14 @@ pub const TextInput = struct {
     /// the word. Where a word forward lands, and where erasing one stops.
     pub fn wordEnd(text: []const u8, cursor: usize) usize {
         const c = @min(cursor, text.len);
-        var it: visor.Graphemes = .init(text[c..]);
+        // From the line's start, as `next` reads.
+        const from = lineStart(text, c);
+        var it: visor.Graphemes = .init(text[from..]);
         var in_word = false;
         while (it.nextAt()) |g| {
+            if (from + g.start + g.bytes.len <= c) continue;
             const space = spaceCluster(g.bytes);
-            if (in_word and space) return c + g.start;
+            if (in_word and space) return from + g.start;
             if (!space) in_word = true;
         }
         return text.len;
@@ -267,7 +281,7 @@ pub const TextInput = struct {
     pub fn lineEnd(text: []const u8, cursor: usize) usize {
         const c = @min(cursor, text.len);
         const nl = std.mem.findScalarPos(u8, text, c, '\n') orelse return text.len;
-        return if (nl > c and text[nl - 1] == '\r') nl - 1 else nl;
+        return if (nl > 0 and text[nl - 1] == '\r') nl - 1 else nl;
     }
 
     fn isSpace(b: u8) bool {
@@ -342,11 +356,14 @@ pub const TextInput = struct {
     /// undo and redo. Every operation is one a program maps a key to; none
     /// is mapped here.
     ///
-    /// The cursor lands on cluster boundaries: every motion moves by whole
-    /// clusters, and deleting by a motion removes whole clusters. Inserted
-    /// bytes are taken as given and the cursor put after them, which is
-    /// inside a cluster only when they were a letter typed before a mark
-    /// already there.
+    /// Every motion lands on a cluster boundary, and deleting by one from a
+    /// boundary removes whole clusters. An edit leaves the cursor where it
+    /// was made: after the bytes inserted, which are taken as given, or where
+    /// the deleted ones stood. It can join what is then on both sides, as a
+    /// letter typed before a mark does, or a space deleted between the halves
+    /// of a flag. The cursor is inside that cluster until it moves: what is
+    /// typed goes there, and `delete` takes the cluster's part on the side it
+    /// goes to.
     ///
     /// Undo goes back an edit at a time, and typing is one edit a word:
     /// clusters typed one after another join the edit before them until a
@@ -380,9 +397,11 @@ pub const TextInput = struct {
         /// Where a motion takes the cursor, by the same rules as the
         /// functions of `TextInput` that name it.
         pub const Motion = enum {
-            /// One cluster back.
+            /// One cluster back, or to the start of the one the cursor is
+            /// inside.
             left,
-            /// One cluster forward.
+            /// One cluster forward, or to the end of the one the cursor is
+            /// inside.
             right,
             /// To the start of the word before the cursor.
             word_left,
@@ -481,11 +500,14 @@ pub const TextInput = struct {
         /// Moves the cursor. With `extend`, the selection runs from where it
         /// started, or from the cursor, to where the cursor lands; without,
         /// the selection goes, and a step left or right from one lands on
-        /// its own edge.
+        /// its own edge, or past the cluster that edge is inside.
         pub fn move(b: *Buffer, motion: Motion, extend: bool) void {
             if (!extend) if (b.selection()) |sel| switch (motion) {
                 .left, .right => {
-                    b.land(if (motion == .left) sel.start else sel.end, false);
+                    // The start of the cluster its first byte is in, or the
+                    // end of the one its last is in: its edge, on a boundary.
+                    const t = b.own_text.items;
+                    b.land(if (motion == .left) TextInput.prev(t, sel.start + 1) else TextInput.next(t, sel.end - 1), false);
                     return;
                 },
                 else => {},
@@ -960,8 +982,12 @@ test "a carriage return and newline end a row together" {
     try expect.equal(@as(usize, 2), TextInput.lineEnd(text, 0));
     try expect.equal(@as(usize, 2), TextInput.prev(text, 4));
     try expect.equal(@as(usize, 4), TextInput.next(text, 2));
-    // A cursor left between the two is on the first row's end.
+    // A cursor left between the two is on the first row's end, and every
+    // motion from there leaves them whole.
     try expect.equal(TextInput.Place{ .row = 0, .col = 2 }, TextInput.place(text, 10, .unicode, 3));
+    try expect.equal(@as(usize, 2), TextInput.lineEnd(text, 3));
+    try expect.equal(@as(usize, 2), TextInput.prev(text, 3));
+    try expect.equal(@as(usize, 4), TextInput.next(text, 3));
 }
 
 /// Pieces of typed and pasted text: words, spaces, newlines both ways, wide
@@ -1173,6 +1199,8 @@ test "a word forward ends after the word, past the spaces before it" {
     // Back across a line break to the word before it.
     try expect.equal(@as(usize, 5), TextInput.wordStart(text, 9));
     try expect.equal(@as(usize, 0), TextInput.wordStart("  \n ", 4));
+    // From inside a space with a mark on it, the spaces go on.
+    try expect.equal(@as(usize, 5), TextInput.wordEnd(" \u{301} x", 1));
     // A wide cluster and a family are words of one cluster each.
     const wide = "\u{4e2d} \u{1f469}\u{200d}\u{1f469}\u{200d}\u{1f467}";
     try expect.equal(@as(usize, 3), TextInput.wordEnd(wide, 0));
@@ -1474,8 +1502,19 @@ test "undoing a whole replacement puts the selection back" {
     try testing.expectEqualStrings("two", b.selectedText());
 }
 
+/// `pieces`, and parts that join what is beside them into one cluster.
+const joining = pieces ++ [_][]const u8{ "\u{1f1eb}", "\u{301}", "\u{200d}", "\u{1f680}" };
+
+/// Whether `offset` is where a cluster of `text` starts, or its end.
+fn onBoundary(text: []const u8, offset: usize) bool {
+    var it: visor.Graphemes = .init(text);
+    var at: usize = 0;
+    while (at < offset) at += (it.next() orelse return false).len;
+    return at == offset;
+}
+
 /// Edits of every kind, at random, held to what undo and redo must give
-/// back.
+/// back, and every move to a cluster boundary.
 fn bufferHolds(gpa: std.mem.Allocator, src: *Source) !void {
     var b: Edited = .init(gpa);
     defer b.deinit();
@@ -1489,10 +1528,16 @@ fn bufferHolds(gpa: std.mem.Allocator, src: *Source) !void {
     const motions = std.enums.values(Edited.Motion);
     for (0..gen.intRange(src, u8, 0, 60)) |_| {
         switch (gen.intRange(src, u8, 0, 5)) {
-            0, 1 => try b.insert(pieces[gen.intRange(src, usize, 0, pieces.len - 1)]),
+            0, 1 => try b.insert(joining[gen.intRange(src, usize, 0, joining.len - 1)]),
             2 => try b.delete(motions[gen.intRange(src, usize, 0, motions.len - 1)]),
-            3 => b.move(motions[gen.intRange(src, usize, 0, motions.len - 1)], gen.boolean(src)),
-            4 => b.moveRows(@as(isize, gen.intRange(src, u8, 0, 4)) - 2, gen.intRange(src, u16, 1, 12), .unicode, gen.boolean(src)),
+            3 => {
+                b.move(motions[gen.intRange(src, usize, 0, motions.len - 1)], gen.boolean(src));
+                try testing.expect(onBoundary(b.text(), b.cursor()));
+            },
+            4 => {
+                b.moveRows(@as(isize, gen.intRange(src, u8, 0, 4)) - 2, gen.intRange(src, u16, 1, 12), .unicode, gen.boolean(src));
+                try testing.expect(onBoundary(b.text(), b.cursor()));
+            },
             else => b.seal(),
         }
         const t = b.text();
@@ -1527,6 +1572,48 @@ test "whatever is typed, moved and deleted, undo walks back and redo forward to 
             try bufferHolds(testing.allocator, case.source);
         }
     }.body, .{});
+}
+
+test "from inside a cluster an edit joined, every motion lands on a boundary" {
+    // F, a space, R D G E: with the space gone, the flags FR and DG, and E.
+    const apart = "\u{1f1eb} \u{1f1f7}\u{1f1e9}\u{1f1ec}\u{1f1ea}";
+    const Step = struct { Edited.Motion, bool };
+    for ([_]struct { []const Step, usize }{
+        .{ &.{.{ .left, false }}, 0 },
+        .{ &.{.{ .right, false }}, 8 },
+        .{ &.{ .{ .right, false }, .{ .right, false } }, 16 },
+        .{ &.{.{ .word_left, false }}, 0 },
+        .{ &.{.{ .word_right, false }}, 20 },
+        .{ &.{.{ .line_start, false }}, 0 },
+        .{ &.{.{ .line_end, false }}, 20 },
+        // Off a selection whose one edge is where the edit left the cursor.
+        .{ &.{ .{ .right, true }, .{ .left, false } }, 0 },
+        .{ &.{ .{ .left, true }, .{ .right, false } }, 8 },
+    }) |case| {
+        var b: Edited = try .initText(testing.allocator, apart);
+        defer b.deinit();
+        b.moveTo(5, false);
+        try b.delete(.left);
+        try expect.equal(@as(usize, 4), b.cursor());
+        for (case[0]) |step| b.move(step[0], step[1]);
+        try expect.equal(case[1], b.cursor());
+    }
+    for ([_]isize{ -1, 0, 1 }) |by| {
+        var b: Edited = try .initText(testing.allocator, apart);
+        defer b.deinit();
+        b.moveTo(5, false);
+        try b.delete(.left);
+        b.moveRows(by, 4, .unicode, false);
+        try testing.expect(onBoundary(b.text(), b.cursor()));
+    }
+    // A deletion forward takes the rest of the flag the cursor is inside, and
+    // nothing of the next.
+    var b: Edited = try .initText(testing.allocator, apart);
+    defer b.deinit();
+    b.moveTo(5, false);
+    try b.delete(.left);
+    try b.delete(.right);
+    try testing.expectEqualStrings("\u{1f1eb}\u{1f1e9}\u{1f1ec}\u{1f1ea}", b.text());
 }
 
 test "from a cluster boundary, every motion lands on one" {
