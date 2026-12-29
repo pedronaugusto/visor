@@ -167,10 +167,12 @@ pub const TextInput = struct {
     }
 
     /// The byte offset at a row and a column: the cluster there, or the
-    /// row's end when the row is shorter. The end of a row that ends on a
-    /// soft break is the next row's start, so past such a row it is the
-    /// row's last cluster: the answer is always a place in the row. A row
-    /// past the last is the last.
+    /// row's end when the row is shorter. Clusters that take no columns stand
+    /// at the column of the one drawn after them, and the answer is the first
+    /// of them: in `a`, a tab and `b`, column 1 is the tab. The end of a row
+    /// that ends on a soft break is the next row's start, so past such a row
+    /// it is the row's last cluster: the answer is always a place in the row.
+    /// A row past the last is the last.
     pub fn at(text: []const u8, cols: u16, measure: visor.Measure, row: usize, col: usize) usize {
         var it = rows(text, cols, measure);
         var r = it.next().?;
@@ -928,8 +930,13 @@ test "a combining mark moves with the letter it sits on" {
 
 test "a cluster that takes no columns is still a place the cursor can be" {
     const text = "a\tb";
-    const p = TextInput.place(text, 8, .unicode, 1);
-    try expect.equal(@as(usize, 1), TextInput.at(text, 8, .unicode, p.row, p.col));
+    // The tab and the letter after it are at one column, whose place is the
+    // first of the two.
+    for ([_]usize{ 1, 2 }) |cursor| {
+        const p = TextInput.place(text, 8, .unicode, cursor);
+        try expect.equal(TextInput.Place{ .row = 0, .col = 1 }, p);
+        try expect.equal(@as(usize, 1), TextInput.at(text, 8, .unicode, p.row, p.col));
+    }
     try expect.equal(@as(usize, 0), TextInput.at("\t", 8, .unicode, 0, 0));
 }
 
@@ -1067,7 +1074,8 @@ fn layoutHolds(gpa: std.mem.Allocator, src: *Source, tally: ?*Tally) !void {
     try expect.equal(t.len, owned);
     try expect.equal(count, TextInput.rowCount(t, cols, measure));
 
-    // Every cluster boundary has a place, and the place leads back to it.
+    // Every cluster boundary has a place, and the place leads back to it, or
+    // to the first of the clusters before it that take no columns.
     var boundaries: visor.Graphemes = .init(t);
     var c: usize = 0;
     while (true) {
