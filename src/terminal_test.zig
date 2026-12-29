@@ -692,6 +692,31 @@ test "a size that changed while the terminal was lent is the next frame's" {
     }
 }
 
+test "a cancel that comes while a terminal closes is still its task's to see" {
+    if (is_windows) return error.SkipZigTest;
+    var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
+    defer pair.close(testing.io);
+    const before = try attributesOf(&pair);
+    const Closing = struct {
+        fn run(terminal: *Terminal, io: Io) anyerror!void {
+            // The cancel has come, and nothing has taken it yet.
+            io.sleep(.fromSeconds(60), .awake) catch |err| switch (err) {
+                error.Canceled => io.recancel(),
+            };
+            terminal.close(io);
+            try expect.failure(error.Canceled, io.checkCancel());
+        }
+    };
+    const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = null });
+    var closing = testing.io.concurrent(Closing.run, .{ terminal, testing.io }) catch |err| {
+        terminal.close(testing.io);
+        return err;
+    };
+    try closing.cancel(testing.io);
+    try expectMode(before, &pair);
+    try drain(&pair);
+}
+
 test "a program on Windows is not stopped by its terminal" {
     if (!is_windows) return error.SkipZigTest;
     // Refused before the terminal is looked at.

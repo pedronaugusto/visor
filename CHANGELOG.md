@@ -44,6 +44,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - `restoreGlobal`, `Panic`, `Tty.restore`, and `Terminal.leave`, `lend` and `close` after a write that failed give the screen and the input back when the terminal got only a part of a picture or another control string: the string is ended first, and a link that was open is closed.
+- `Terminal.close` leaves a cancel that comes while it writes to its task, which sees it at its next wait.
 - `Terminal.takeBack` ends a control string and closes a link that the other program left unfinished.
 - `Renderer.leave`, `Session.leave` and the next frame, after a frame or a `leave` whose write failed, first end the control string and the link it may have been cut in. After a picture whose write failed, the next command or frame ends that. So do `Renderer.enter`, `setModes` and `setCaps`, and those of `Session`.
 - Mode 2027, which is off around some clusters while they are written, is on again for the next frame after one whose write failed there, and after `Renderer.leave` as it was found.

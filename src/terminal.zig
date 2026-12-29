@@ -286,14 +286,16 @@ pub const Terminal = struct {
 
     /// Leaves the screen, gives the terminal its mode back, closes it and
     /// frees everything. Never fails: a program that wants to know what went
-    /// wrong calls `leave` first.
+    /// wrong calls `leave` first. A cancel that comes meanwhile is still the
+    /// task's to see, at its next wait.
     pub fn close(t: *Terminal, io: Io) void {
-        if (t.held == .ours) {
-            // Whatever failed, the mode and the screen were put back as far as
-            // the terminal took it.
-            // glint-ignore: Z026 -- `close` never fails: `leave` is there for who asks what went wrong
-            if (t.leave(io)) |_| {} else |_| {}
-        }
+        // Whatever failed, the mode and the screen were put back as far as the
+        // terminal took it.
+        if (t.held == .ours) t.leave(io) catch |err| switch (err) {
+            error.Canceled => io.recancel(),
+            // Told by `leave`, to who asks.
+            else => {},
+        };
         t.own_tty.close(io);
         t.own_session.deinit();
         t.own_out.deinit();
