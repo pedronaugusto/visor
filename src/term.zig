@@ -353,7 +353,8 @@ pub const Term = struct {
     ///
     /// Measuring clusters, the cell takes the width of what it now holds, and
     /// the cursor goes just past it; a codepoint that would make it too wide
-    /// for the row where nothing wraps is drawn nowhere. Measuring by
+    /// for the row where nothing wraps is drawn nowhere, and the one after it
+    /// is asked again. Measuring by
     /// codepoint, which is also mode 2027 off, only codepoints that take no
     /// column join, and the cell keeps its width. Where the terminal is told
     /// its widths, text joins the cell it goes on from and no other: not one
@@ -391,7 +392,7 @@ pub const Term = struct {
         if (measure.method == .explicit and
             textmod.graphemeWidth(held, .{ .method = .unicode, .ambiguous = measure.ambiguous }) == 0) return 0;
         const w = found.cols;
-        if (@as(u32, at) + w > cols and (!t.autowrap or w > cols)) return found.len;
+        if (@as(u32, at) + w > cols and (!t.autowrap or w > cols)) return xenoglyph.utf8.decode(rest).len;
 
         const more = screen_internal.sanitized(rest[0..found.len]) orelse return 0;
         var short: [64]u8 = undefined;

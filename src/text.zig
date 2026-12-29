@@ -154,7 +154,8 @@ pub const Graphemes = struct {
 /// Measured whole, a cluster that cannot stand alone (`standsAlone`) --
 /// one that begins with a combining mark, the start of a segment cut from
 /// the text it combined with -- takes none: a terminal measuring clusters
-/// puts it in the cell to its left, whatever that cell holds.
+/// puts it in the cell to its left, whatever that cell holds. So does one
+/// that begins with a lone Hangul vowel or final, which takes no column.
 ///
 /// An ambiguous character takes the columns `measure.ambiguous` gives it,
 /// whichever way the cluster is measured.
@@ -189,8 +190,14 @@ fn codepointsWidth(grapheme: []const u8, ambiguous: Ambiguous) u16 {
 /// codepoint, and that keeps the cluster in its cell only when nothing
 /// after its first codepoint takes a column and the width comes out the
 /// same. A lone combining mark is neither: measured by codepoint it takes
-/// nothing, and it lands in the cell to its left on every such terminal.
+/// nothing, and it lands in the cell to its left on every such terminal. Nor
+/// is a Hangul vowel or final with a spacing mark after it: no rule joins the
+/// vowel to a blank, but it takes no column, so no cell begins with it, and
+/// the mark goes on to the cell to the left.
 fn standsAlone(grapheme: []const u8, whole: u16, ambiguous: Ambiguous) bool {
+    var it: Utf8 = .init(grapheme);
+    const first = it.next() orelse return true;
+    if (codepointWidth(first, ambiguous) == 0) return false;
     if (!joinsCellByRules(" ", grapheme)) return true;
     return combinesOnly(grapheme) and codepointsWidth(grapheme, ambiguous) == whole;
 }
@@ -311,7 +318,7 @@ pub fn joinedRun(
     var it: Utf8 = .init(next);
     while (it.next()) |cp| {
         if (cp < 0x20 or (cp >= 0x7f and cp <= 0x9f)) break;
-        if (breaker.next(cp) or it.offset().raw() > room) break;
+        if (breaker.next(cp) or it.offset().compare(.fromRaw(room)) == .gt) break;
         const cols = switch (by) {
             .cluster => grownColumns(found.cols, last, cp, ambiguous),
             .codepoint => if (codepointWidth(cp, ambiguous) == 0) found.cols else break,
@@ -843,6 +850,19 @@ test "measured per codepoint, a mark, a selector and a joiner take no column" {
     // a skin tone is an emoji of its own to wcwidth(3)
     try expect.equal(@as(u16, 2), graphemeWidth("\u{1f3fd}", .wcwidth));
     try expect.equal(@as(u16, 4), graphemeWidth("\u{1f44b}\u{1f3fd}", .wcwidth));
+}
+
+test "a cluster that begins with a codepoint of no column takes none where clusters are measured" {
+    for ([_][]const u8{ "\u{1161}\u{903}", "\u{11a8}\u{903}", "\u{301}\u{903}" }) |cluster| {
+        try expect.equal(@as(u16, 0), graphemeWidth(cluster, .unicode));
+        // Told a width, a terminal draws all of it in the columns it was told.
+        try testing.expect(graphemeWidth(cluster, .explicit) != 0);
+        // By codepoint the mark is in a cell of its own, and what is before it in none.
+        try expect.equal(@as(u16, 1), graphemeWidth(cluster, .wcwidth));
+    }
+    // A syllable begins with its consonant, and a prepended mark has a column.
+    try expect.equal(@as(u16, 2), graphemeWidth("\u{1100}\u{1161}", .unicode));
+    try expect.equal(@as(u16, 1), graphemeWidth("\u{903}", .unicode));
 }
 
 test "the clusters come out whole" {
