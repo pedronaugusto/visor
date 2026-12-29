@@ -182,7 +182,8 @@ pub fn WindowApi(comptime screen_module: type) type {
                 col: u16 = 0,
                 /// The row it stopped on.
                 row: u16 = 0,
-                /// Whether something did not fit.
+                /// Whether something did not fit: text past the last row, the rest
+                /// of a line under `.none`, or a cluster wider than the window.
                 overflow: bool = false,
             };
 
@@ -515,7 +516,9 @@ pub fn WindowApi(comptime screen_module: type) type {
             /// breaks at the join. Spaces that begin a line are printed: they are
             /// its indentation. Under `.none` the rest of a line that does not fit
             /// is dropped, in the segments after it too, up to the newline that
-            /// begins the next row.
+            /// begins the next row. Under the other two a cluster wider than the
+            /// window has a row of its own, the one `text.wrap` gives it, left as
+            /// it was, and `overflow` is true.
             pub fn print(w: Window, segments: []const Segment, options: PrintOptions) Screen.DrawError!Print {
                 var run: PrintRun = .{ .at = .{ .col = options.col, .row = options.row } };
                 if (w.own_rect.isEmpty()) {
@@ -688,7 +691,9 @@ pub fn WindowApi(comptime screen_module: type) type {
                                 it = .init(segment.text[base..]);
                                 continue;
                             },
-                            .grapheme, .word => {
+                            // At the start of a row there is no better row
+                            // to go to.
+                            .grapheme, .word => if (at.col != 0) {
                                 at.col = 0;
                                 at.row += 1;
                                 if (at.row >= w.own_rect.rows) {
@@ -697,6 +702,13 @@ pub fn WindowApi(comptime screen_module: type) type {
                                 }
                             },
                         }
+                    }
+                    // Wider than any row: it has one of its own, as in `wrap`,
+                    // with nothing drawn on it.
+                    if (cluster > w.own_rect.cols) {
+                        at.overflow = true;
+                        at.col = w.own_rect.cols;
+                        continue;
                     }
                     if (options.commit) try w.writeCluster(at.col, at.row, g, cluster, segment.style, segment.link);
                     at.col += cluster;

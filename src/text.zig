@@ -573,8 +573,9 @@ pub fn wrapClusters(clusters: anytype, from: usize, cols: u16, mode: Wrap, measu
                 continue;
             }
             // A cluster wider than the whole row takes a row of its own
-            // rather than leave an empty one before it.
-            if (row.end == row.start) {
+            // rather than leave an empty one before it. A row of clusters
+            // that take no column is as empty.
+            if (row.columns == 0) {
                 row.columns = w;
                 row.end = at + g.len;
                 continue;
@@ -968,6 +969,11 @@ test "a cluster wider than the row takes a row of its own" {
         try testing.expectEqualStrings("\u{1f680}", str[rows[0].start..rows[0].end]);
         try expect.equal(@as(u16, 2), rows[0].columns);
         try testing.expectEqualStrings("\u{1f680}", str[rows[1].start..rows[1].end]);
+        // What takes no column before it is on that row too.
+        const after = "\u{200b}\u{1f680}a";
+        try expect.equal(@as(usize, 2), wrap(after, 1, mode, .unicode, &rows));
+        try testing.expectEqualStrings("\u{200b}\u{1f680}", after[rows[0].start..rows[0].end]);
+        try testing.expectEqualStrings("a", after[rows[1].start..rows[1].end]);
     }
 }
 

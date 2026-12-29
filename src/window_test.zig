@@ -199,6 +199,39 @@ test "print by word fills the rows wrap measures, at every width that holds the 
     }
 }
 
+test "a cluster wider than the window has the row wrap gives it, and overflow says it was not drawn" {
+    const Case = struct { cols: u16, measure: textmod.Measure = .unicode, text: []const u8, rows: []const []const u8 };
+    const family = "\u{1f469}\u{200d}\u{1f469}"; // four columns by codepoint
+    const cases = [_]Case{
+        .{ .cols = 1, .text = "\u{4e2d}a", .rows = &.{ "", "a" } },
+        .{ .cols = 1, .text = "b\u{4e2d}a", .rows = &.{ "b", "", "a" } },
+        .{ .cols = 1, .text = "\u{4e2d}\u{6587}", .rows = &.{ "", "" } },
+        .{ .cols = 1, .text = "\u{4e2d}\na", .rows = &.{ "", "a" } },
+        .{ .cols = 1, .text = "\u{200b}\u{4e2d}a", .rows = &.{ "", "a" } },
+        .{ .cols = 3, .measure = .wcwidth, .text = "ab " ++ family ++ "cd", .rows = &.{ "ab", "", "cd" } },
+    };
+    var rows: [8]textmod.Row = undefined;
+    var buf: [64]u8 = undefined;
+    for (cases) |case| for ([_]textmod.Wrap{ .grapheme, .word }) |mode| for ([_]bool{ true, false }) |commit| {
+        var s = try made(case.cols, 4);
+        defer s.deinit();
+        s.measure = case.measure;
+        const at = try s.window().printSegment(.{ .text = case.text }, .{ .wrap = mode, .commit = commit });
+        try testing.expect(at.overflow);
+        const n = textmod.wrap(case.text, case.cols, mode, case.measure, &rows);
+        try expect.equal(case.rows.len, n);
+        try expect.equal(n, @as(usize, at.row) + 1);
+        if (!commit) continue;
+        for (case.rows, 0..) |want, row| try testing.expectEqualStrings(want, std.mem.trimEnd(u8, rowText(&s, @intCast(row), &buf), " "));
+    };
+    // Cut in two segments it is the same.
+    var s = try made(1, 2);
+    defer s.deinit();
+    const at = try s.window().print(&.{ .{ .text = "\u{4e2d}" }, .{ .text = "a" } }, .{});
+    try expect.equal(Window.Print{ .col = 1, .row = 1, .overflow = true }, at);
+    try testing.expectEqualStrings("a", s.textAt(0, 1));
+}
+
 test "print not wrapping drops what does not fit and says so" {
     var s = try made(4, 2);
     defer s.deinit();

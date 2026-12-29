@@ -48,6 +48,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A frame, a picture sent and a picture freed that find no memory leave nothing of themselves in the writer when it is an `Io.Writer.Allocating`, as `Terminal.writer` is. A frame that failed so takes no rows for an inline screen and prints none above it.
 - Text fed to a `Term` in pieces leaves the screen and the cursor it leaves fed whole, wherever it is cut, under every width method: a mark, a joiner, a selector or the second half of a flag that arrives later goes into the cell of the cluster it goes on from.
 - `Term` prints codepoint by codepoint, as terminals do. A flag printed beside a cell that holds one regional indicator gives that cell its first half and keeps the second in a cell of its own, and a mark after bytes that are not UTF-8 stays with the replacement character.
+- `Window.print` gives a cluster wider than the window the row `wrap` gives it, with no empty row before it, and `overflow` is true. In `wrap`, characters that take no column before such a cluster are on its row.
 - `Layers.deleteImage` before the terminal has answered for the picture: the answer, when it comes, says nothing about a picture sent since under the same id, nor about shared memory. Each picture is settled by its own.
 
 ## [0.7.1] - 2026-12-27
