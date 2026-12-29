@@ -169,26 +169,31 @@ test "a word that ends at the window's edge breaks at the space after it, which 
     try testing.expect((try s.window().printSegment(.{ .text = "hello  w" }, .{ .wrap = .word })).overflow);
 }
 
-test "print by word fills the rows wrap measures, at every width that holds the words" {
-    // The text, and the columns of its longest word.
-    const Case = struct { []const u8, usize };
-    const cases = [_]Case{
-        .{ "hello world! foo bar  baz qux", 6 },
+test "print by word fills the rows wrap measures, at every width" {
+    const cases = [_][]const u8{
+        "hello world! foo bar  baz qux",
         // Indentation is a line's own, and stays.
-        .{ "  indented words", 8 },
-        .{ "a\n  b\n    cd", 2 },
+        "  indented words",
+        "a\n  b\n    cd",
         // Spaces that end a line begin no row.
-        .{ "hello \nworld  ", 5 },
-        .{ "abc  \n\n de ", 3 },
+        "hello \nworld  ",
+        "abc  \n\n de ",
+        // A word longer than the row, first, last and between others.
+        "a bcdefgh ij",
+        "abcdefgh i jklmnopq",
+        "a  bcdefgh\n  ijklmnop q",
+        // A space with a mark on it is part of a word.
+        "ab c \u{301}defg h",
+        "a\u{301}b cde\u{301}fgh i",
     };
     var rows: [32]textmod.Row = undefined;
     var buf: [64]u8 = undefined;
-    for (cases) |case| {
-        const text, const longest = case;
-        for (longest..text.len + 2) |cols| {
-            var s = try made(@intCast(cols), 8);
+    for (cases) |text| {
+        for (1..text.len + 2) |cols| {
+            var s = try made(@intCast(cols), rows.len);
             defer s.deinit();
             const at = try s.window().printSegment(.{ .text = text }, .{ .wrap = .word });
+            try testing.expect(!at.overflow);
             const n = textmod.wrap(text, @intCast(cols), .word, .unicode, &rows);
             try expect.equal(n, @as(usize, at.row) + 1);
             for (rows[0..n], 0..) |row, i| {

@@ -51,7 +51,8 @@ pub const Paragraph = struct {
     ///
     /// A break swallows the spaces it broke at. Indentation is spaces like
     /// any others: wider than the window, it is a row of the spaces that
-    /// fit, and the line's first word starts the row after. A cluster
+    /// fit, and the line's first word starts the row after. A word longer than
+    /// the window begins where it stands and goes on in the rows after. A cluster
     /// wider than the window is a row on its own, clipped where it is drawn.
     wrap: visor.Wrap = .none,
     /// Where each row sits in the window's width.

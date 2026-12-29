@@ -14,10 +14,10 @@ test "markdown wrapping keeps nested quote bars and list hanging indents" {
     var h = try Harness.init(t.allocator, 12, 10);
     defer h.deinit();
     try md.draw(h.window());
-    try h.expectFrame("│ one two\n│ three\n│ │ four\n│ │ five six\n\n- alpha beta\n  gamma\n  continuati\n  on\n  - nested\n");
-    try expect.equal(@as(usize, 11), md.rowCount(12, .unicode));
+    try h.expectFrame("│ one two\n│ three\n│ │ four\n│ │ five six\n\n- alpha beta\n  gamma cont\n  inuation\n  - nested\n    item\n");
+    try expect.equal(@as(usize, 10), md.rowCount(12, .unicode));
     h.screen.clear();
-    try (widgets.Markdown{ .document = &doc, .theme = .{}, .scroll = 9 }).draw(h.window());
+    try (widgets.Markdown{ .document = &doc, .theme = .{}, .scroll = 8 }).draw(h.window());
     try t.expectEqualStrings("  - nested", std.mem.trimEnd(u8, (try h.frame())[0..12], " "));
 }
 

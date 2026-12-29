@@ -30,6 +30,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `wrap` by word, and with it `wrapClusters`, `RowsOf`, `EscapedText.rows`, `widgets.Paragraph` and `Markdown`, begins a word longer than the whole row where it stands, beside the word before it, as `Window.print` does: `a bcdef` in four columns is `a bc` and `def`, where it was `a`, `bcde` and `f`. This changes what is drawn for such text, in as many rows or fewer. The rows `wrap` counts are the rows `Window.print` fills at every width of at least one column.
 - `Markdown.Document.text()` has a newline after each line of code, outside every block and span, so that a run of code is one range of it.
 
 ### Breaking

@@ -513,8 +513,11 @@ pub fn WindowApi(comptime screen_module: type) type {
             /// longer than six bytes, by the same rule as `Screen.write`. A newline
             /// always ends a row; a word break swallows the spaces it broke at, and
             /// looks ahead within one segment, so a word split across two segments
-            /// breaks at the join. Spaces that begin a line are printed: they are
-            /// its indentation. Under `.none` the rest of a line that does not fit
+            /// breaks at the join. A word longer than a whole row begins where it
+            /// stands and goes on in the rows after, as in `wrap`: the rows `wrap`
+            /// counts are the rows filled here, at every width. Spaces that begin
+            /// a line are printed: they are its indentation. Under `.none` the
+            /// rest of a line that does not fit
             /// is dropped, in the segments after it too, up to the newline that
             /// begins the next row. Under the other two a cluster wider than the
             /// window has a row of its own, the one `wrap` gives it, left as
@@ -649,11 +652,14 @@ pub fn WindowApi(comptime screen_module: type) type {
                     base = std.mem.findScalar(u8, segment.text, '\n') orelse return;
                     run.cut = false;
                 }
+                // Whether the next cluster that is not a space begins a word.
+                var between = true;
                 var it: textmod.Graphemes = .init(segment.text[base..]);
                 while (it.nextAt()) |found| {
                     const g = found.bytes;
                     const start = base + found.start;
                     if (textmod.isLineBreak(g)) {
+                        between = true;
                         at.col = 0;
                         at.row += 1;
                         if (at.row >= w.own_rect.rows) {
@@ -666,9 +672,14 @@ pub fn WindowApi(comptime screen_module: type) type {
                     // `wrap`: it takes no cell. The row ends when something
                     // else does not fit in it, so no row a break began starts
                     // with the spaces broken at.
-                    if (options.wrap == .word and g.len == 1 and g[0] == ' ' and at.col >= w.own_rect.cols) continue;
-                    if (options.wrap == .word and atWordStart(segment.text, start)) {
-                        const word = wordWidth(w, segment.text, start);
+                    const space = g.len == 1 and g[0] == ' ';
+                    const begins = between and !space;
+                    between = space;
+                    if (options.wrap == .word and space and at.col >= w.own_rect.cols) continue;
+                    // A word longer than any row is cut wherever it begins, so
+                    // it begins here.
+                    if (options.wrap == .word and begins) {
+                        const word = wordWidth(w, segment.text[start..]);
                         if (@as(u32, at.col) + word > w.own_rect.cols and word <= w.own_rect.cols) {
                             at.col = 0;
                             at.row += 1;
@@ -715,19 +726,17 @@ pub fn WindowApi(comptime screen_module: type) type {
                 }
             }
 
-            /// Whether the cluster at `i` begins a word, for the word wrap.
-            fn atWordStart(text: []const u8, i: usize) bool {
-                if (i == 0) return true;
-                const before = text[i - 1];
-                if (before == ' ' or before == '\n') return text[i] != ' ' and text[i] != '\n';
-                return false;
-            }
-
-            /// How wide the word starting at `i` is.
-            fn wordWidth(w: Window, text: []const u8, i: usize) u16 {
-                var end = i;
-                while (end < text.len and text[end] != ' ' and text[end] != '\n') end += 1;
-                return textmod.width(text[i..end], w.own_screen.measure);
+            /// How wide the word `text` begins with is, read no further than says
+            /// that it is wider than the window.
+            fn wordWidth(w: Window, text: []const u8) u32 {
+                var columns: u32 = 0;
+                var it: textmod.Graphemes = .init(text);
+                while (columns <= w.own_rect.cols) {
+                    const g = it.next() orelse break;
+                    if (textmod.isLineBreak(g) or (g.len == 1 and g[0] == ' ')) break;
+                    columns += textmod.graphemeWidth(g, w.own_screen.measure);
+                }
+                return columns;
             }
 
             /// The lines and corners a bordered child is framed with.

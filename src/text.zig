@@ -64,7 +64,9 @@ pub const Wrap = enum {
     none,
     /// Anywhere between two grapheme clusters.
     grapheme,
-    /// At a space where there is one, and between clusters where there is not.
+    /// Before a word that does not fit in what is left of the row, at the
+    /// space there, and between the clusters of a word longer than a row,
+    /// which begins where it stands.
     word,
 };
 
@@ -469,6 +471,12 @@ pub const Row = struct {
 /// it ended. A break swallows the spaces it broke at, so they are in no row,
 /// and neither is a newline that follows them, or the end of the string: the
 /// row they came after has ended already.
+///
+/// Under `.word` a word that does not fit beside the ones before it begins the
+/// next row. One longer than a whole row, which has to be cut wherever it
+/// begins, goes on from where it stands, so no row is left short for it:
+/// `a bcdef` in four columns is `a bc` and `def`. `Window.print` fills the
+/// same rows.
 /// Leading spaces are spaces like any others: under `.word` a line's
 /// indentation is where its first word may break, and an indentation wider
 /// than the row is a row of the spaces that fit, the rest swallowed by the
@@ -581,13 +589,19 @@ pub fn wrapClusters(clusters: anytype, from: usize, cols: u16, mode: Wrap, measu
                 continue;
             }
             // A space that crosses the edge is itself the break: the word
-            // before it filled the row exactly.
-            if (mode == .word and g.len == 1 and g[0] == ' ') {
-                break_at = at;
-                break_columns = row.columns;
-            }
-            const cut = if (mode == .word) break_at orelse at else at;
-            const cut_columns = if (mode == .word and break_at != null) break_columns else row.columns;
+            // before it filled the row exactly. A word that does is cut here
+            // when it is longer than a row, and goes whole to the next one
+            // when it is not.
+            var cut = at;
+            var cut_columns = row.columns;
+            const space = g.len == 1 and g[0] == ' ';
+            if (!space) if (break_at) |before| {
+                const begun = row.columns - break_columns - 1;
+                if (begun == 0 or !wordOutruns(clusters, @as(u32, begun) + w, cols, measure)) {
+                    cut = before;
+                    cut_columns = break_columns;
+                }
+            };
             rows_out[written] = .{ .start = row.start, .end = cut, .columns = cut_columns };
             written += 1;
             if (written == rows_out.len) return written;
@@ -611,6 +625,18 @@ pub fn wrapClusters(clusters: anytype, from: usize, cols: u16, mode: Wrap, measu
     if (swallowing) return written;
     rows_out[written] = .{ .start = row.start, .end = clusters.end(), .columns = row.columns };
     return written + 1;
+}
+
+/// Whether the word `clusters` is in the middle of, `have` columns of it
+/// read, is wider than `cols`. Reads on only as far as says so.
+fn wordOutruns(clusters: anytype, have: u32, cols: u16, measure: Measure) bool {
+    var columns = have;
+    while (columns <= cols) {
+        const g = (clusters.next() orelse return false).bytes;
+        if (isLineBreak(g) or (g.len == 1 and g[0] == ' ')) return false;
+        columns += graphemeWidth(g, measure);
+    }
+    return true;
 }
 
 /// The rows `wrapClusters` breaks a source into, one at a time.
@@ -988,15 +1014,52 @@ test "a word longer than the row is cut anyway" {
 }
 
 test "word wrapping measures the prefix consumed past the previous break" {
-    const str = "a abcdef";
+    const str = "a abcde f";
     var rows: [8]Row = undefined;
     const n = wrap(str, 5, .word, .unicode, &rows);
     try expect.equal(@as(usize, 3), n);
     try testing.expectEqualStrings("a", str[rows[0].start..rows[0].end]);
+    try expect.equal(@as(u16, 1), rows[0].columns);
     try testing.expectEqualStrings("abcde", str[rows[1].start..rows[1].end]);
     try expect.equal(@as(u16, 5), rows[1].columns);
     try testing.expectEqualStrings("f", str[rows[2].start..rows[2].end]);
     try expect.equal(@as(u16, 1), rows[2].columns);
+}
+
+test "a word longer than the row begins where it stands" {
+    const Case = struct { text: []const u8, cols: u16, rows: []const []const u8 };
+    const cases = [_]Case{
+        .{ .text = "a bcdef", .cols = 4, .rows = &.{ "a bc", "def" } },
+        .{ .text = "a bcdef g", .cols = 4, .rows = &.{ "a bc", "def", "g" } },
+        // One column narrower than the word, and exactly as wide.
+        .{ .text = "ab cdefg", .cols = 5, .rows = &.{ "ab", "cdefg" } },
+        .{ .text = "ab cdefgh", .cols = 5, .rows = &.{ "ab cd", "efgh" } },
+        // None of it fits beside the space: the row ends before the space.
+        .{ .text = "abc defgh", .cols = 4, .rows = &.{ "abc", "defg", "h" } },
+        .{ .text = "a \u{4e2d}\u{6587}", .cols = 3, .rows = &.{ "a", "\u{4e2d}", "\u{6587}" } },
+        .{ .text = "  abcdef", .cols = 4, .rows = &.{ "  ab", "cdef" } },
+        .{ .text = "a bcdef\ng", .cols = 4, .rows = &.{ "a bc", "def", "g" } },
+        .{ .text = "a bcd\nefghi", .cols = 4, .rows = &.{ "a", "bcd", "efgh", "i" } },
+    };
+    var rows: [8]Row = undefined;
+    for (cases) |case| {
+        const n = wrap(case.text, case.cols, .word, .unicode, &rows);
+        try expect.equal(case.rows.len, n);
+        for (case.rows, rows[0..n]) |want, row| {
+            try testing.expectEqualStrings(want, case.text[row.start..row.end]);
+            try expect.equal(width(want, .unicode), row.columns);
+        }
+    }
+}
+
+test "a word is read ahead no further than a row is wide" {
+    const long = "a " ++ corpus.repeat("b", 4096);
+    var rows: [1]Row = undefined;
+    const before = test_access.reads();
+    try expect.equal(@as(usize, 1), wrap(long, 8, .word, .unicode, &rows));
+    try testing.expectEqualStrings("a bbbbbb", long[rows[0].start..rows[0].end]);
+    // Nine to the edge, and two more before the word is nine columns.
+    try expect.equal(@as(usize, 11), test_access.since(before).steps);
 }
 
 test "a newline ends a row in every mode" {

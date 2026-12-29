@@ -12,7 +12,10 @@
 //! the width, and are not drawn. Every byte belongs to exactly one row — the
 //! spaces a break falls after and the newline a row ends on included — so a
 //! cursor anywhere in the text has a row and a column. That is why this is not
-//! `visor.wrap`, which swallows the spaces at a break.
+//! `visor.wrap`, which swallows the spaces at a break. Nor does a word move
+//! back up while it is typed: one that crossed the width stays at the start of
+//! its row when it outgrows that, where `visor.wrap` begins a word longer than
+//! the row beside the one before it.
 //!
 //! `Buffer` owns text being edited: insertion, deletion by the same motions
 //! the cursor moves by, a selection, and edits to undo and redo, every one of
