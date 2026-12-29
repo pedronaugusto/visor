@@ -33,6 +33,12 @@ the screen are restored before the renderer they need is freed. An adopted file
 is the terminal's from the moment `open` succeeds, and stays the caller's
 otherwise.
 
+A panic, or a write that fails for good, can leave the terminal in the middle of
+anything: a control string, whose reader takes all that follows for more of it, or
+a link. So the way back begins with the string terminator, which does nothing
+outside a string, and closes the link where the terminal has links. `leave` on a
+terminal that takes its bytes needs neither.
+
 No `std.Io` is kept, and an `Io.File.Writer` would keep one, so output collects in
 an `Io.Writer.Allocating` and `flush` sends it. A `WriteFailed` from that memory is
 a failed allocation and is returned as `OutOfMemory`. `flush` removes exactly what
@@ -93,7 +99,8 @@ asked for, the capabilities learned, the size read again. Three things differ.
 The mode to go back to at the end stays the one `open` found, since the other
 program may have died and left its own. The modes such a program can leave on that
 this one did not ask for (the mouse, focus, paste, the colour scheme, a scrolling
-region) are turned off first. And what was half read of a sequence is
+region) are turned off first, after the end of a control string and of a link it
+may have died in. And what was half read of a sequence is
 forgotten, since the rest of it was thrown away with the unread input. The renderer
 forgets its last frame when it enters again, so the next one is drawn whole.
 Pictures are deleted, as leaving deletes them.

@@ -417,7 +417,8 @@ fn modeError(err: terminal.RawModeError) Tty.ModeError {
 /// Puts every registered terminal back: the modes a `Terminal` entered
 /// undone — keyboard flags popped, mouse, paste, focus and
 /// colour-scheme reports off, the alternate screen left, the cursor shown —
-/// and the terminal's own mode. POSIX restores raw mode first.
+/// and the terminal's own mode. POSIX restores raw mode first. Output that
+/// was cut anywhere, inside a picture or a link too, is ended before that.
 ///
 /// Allocates nothing, fails at nothing, and is safe from a panic handler or
 /// an atexit hook. A terminal that was never put in raw mode is left alone.
@@ -449,8 +450,13 @@ fn closeFile(file: *Io.File, io: Io) void {
     file.close(io);
 }
 
-/// The way back, from whatever remembered it: the modes a renderer entered,
-/// undone through a buffer on the stack and output that may fail. On POSIX,
+/// Room for the longest way back: every mode, every shape, a string and a link
+/// ended, from an inline screen as tall as one can be.
+const way_back_bytes = 512;
+
+/// The way back, from whatever remembered it: the string and the link a cut
+/// write may have left open ended, and the modes a renderer entered undone,
+/// through a buffer on the stack and output that may fail. On POSIX,
 /// raw mode comes back first and the output never waits for space.
 fn restoreSaved(was: Saved, renderer: ?*Renderer) Tty.Restored {
     // A mode is saved only once raw mode was had from the system, through an
@@ -464,7 +470,7 @@ fn restoreSaved(was: Saved, renderer: ?*Renderer) Tty.Restored {
     var done: Tty.Restored = .{};
     if (!is_windows) done.mode = succeeded(terminal.restore(system_io, was.handle, was.mode));
     if (renderer) |r| {
-        var buffer: [512]u8 = undefined;
+        var buffer: [way_back_bytes]u8 = undefined;
         var out: Writer = .fixed(&buffer);
         // A full buffer still holds the sequences that fit, which are written.
         const whole = succeeded(render.internal.leaveUnsent(r, &out));
@@ -630,6 +636,29 @@ test "an armed renderer is undone on the panic path, exactly as it was entered" 
     try expect.equal(before.iflag, after.iflag);
     try testing.expect(t.saved == null);
     _ = t.restore();
+}
+
+test "the longest way back fits the memory a panic has for it" {
+    for ([_]render.Mode{ .alt, .@"inline" }) |mode| {
+        var r: Renderer = try .init(testing.allocator, .{ .cols = 1, .rows = 1 }, .{ .osc8 = true });
+        defer r.deinit();
+        r.own_entered = .{ .mode = mode, .in_band_resize = true, .unicode_core = true };
+        r.region = if (mode == .@"inline") std.math.maxInt(u16) else null;
+        // Everything a way out can owe, more than any program has on at once.
+        inline for (@typeInfo(render.ModeCleanup).@"struct".field_names) |name| {
+            const owed = &@field(r.cleanup, name);
+            owed.* = if (@TypeOf(owed.*) == bool) true else .full;
+        }
+        var buffer: [way_back_bytes]u8 = undefined;
+        var out: Writer = .fixed(&buffer);
+        try render.internal.leaveUnsent(&r, &out);
+        const last: []const u8 = if (mode == .alt) "\x1b[?1049l" else "\x1b8\x1b[65534B\n\r";
+        try testing.expect(std.mem.endsWith(u8, out.buffered(), last));
+        inline for (@typeInfo(render.ModeCleanup).@"struct".field_names) |name| {
+            const owed = @field(r.cleanup, name);
+            try testing.expect(if (@TypeOf(owed) == bool) !owed else owed.count() == 0);
+        }
+    }
 }
 
 test "this program's terminal opens as a value that moves until its first use, and fails cleanly without one" {

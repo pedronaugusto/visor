@@ -17,9 +17,9 @@
 //! row holding a grapheme the terminal might measure differently is never
 //! diffed at all.
 //!
-//! Every sequence written here comes from `morse`. There is no string
-//! literal of escape bytes in this file, and a reviewer can check that with
-//! `grep`.
+//! Every sequence written here comes from `morse`. The code has one string
+//! literal of escape bytes, `string_end`, which ends a sequence and is none
+//! itself, and a reviewer can check that with `grep`.
 //!
 //! The writer belongs to the caller. Between frames, one-off sequences
 //! must not paint, move the cursor, change SGR or a link, or change tracked
@@ -220,6 +220,11 @@ pub const ModeWrites = struct {
 /// screen. No row of a screen is ever equal to it or blank beside it, so a
 /// row of it is always written whole, blanks erased rather than skipped.
 const unknown: Cell = .{ .text = .{ .buf = @splat(0), .len = 0 }, .style = .{}, .link = .none, .shape = .{} };
+
+/// `ST`, the end of a control string (ECMA-48, 8.3.143), in its two-byte
+/// form. morse ends the strings it writes with it and has no writer for the
+/// end alone.
+const string_end = "\x1b\\";
 
 /// The frame size at or below which the synchronised-output bracket is not
 /// worth its sixteen bytes.
@@ -2317,12 +2322,25 @@ pub const internal = struct {
         r.unsent = .{};
     }
 
-    /// `Renderer.leave` past what was collected and never sent: it undoes
+    /// Ends what the terminal may have been given the first half of: a
+    /// control string, such as a picture's, and a link. A terminal reads
+    /// whatever follows an unfinished string as more of it, up to the string's
+    /// end, so that comes before anything else. Where no string is open the
+    /// end of one does nothing.
+    pub fn endCut(out: *Writer, caps: Caps) Writer.Error!void {
+        try out.writeAll(string_end);
+        if (caps.osc8) try morse.hyperlinkEnd(out);
+    }
+
+    /// `Renderer.leave` for a terminal that may have got only a part of what
+    /// was written, cut anywhere. It ends what was cut (`endCut`), and undoes
     /// what the terminal may have on, whether or not the command that turned
     /// it off was written since `hold`.
     pub fn leaveUnsent(r: *Renderer, out: *Writer) Renderer.Error!void {
         r.cleanup.add(r.unsent);
         r.unsent = .{};
+        try endCut(out, r.caps);
+        if (r.caps.osc8) r.link = .none;
         return r.leave(out);
     }
 
@@ -5067,6 +5085,27 @@ test "retrying a partial leave does not pop the keyboard stack twice" {
         const cleanup = std.mem.count(u8, f.written(), "\x1b[<u");
         try expect.equal(@as(usize, 1), accepted + cleanup);
     }
+}
+
+test "leaving past a cut frame ends its string and its link first" {
+    for ([_]Mode{ .alt, .@"inline" }) |mode| for ([_]bool{ true, false }) |osc8| {
+        var f: Fixture = try .init(testing.allocator, 8, 2);
+        defer f.deinit();
+        try f.renderer.setCaps(&f.out.writer, .{ .osc8 = osc8 });
+        f.screen.measure = f.renderer.capabilities().measure();
+        try f.renderer.enter(&f.out.writer, mode, .{});
+        // The frame closes its link, in bytes the terminal may never get.
+        try f.screen.write(0, 0, "z", .{}, try f.screen.link("https://ziglang.org", ""));
+        f.out.clearRetainingCapacity();
+        _ = try f.renderer.draw(&f.out.writer, &f.screen, null);
+        try expect.equal(osc8, std.mem.endsWith(u8, f.written(), "\x1b]8;;\x1b\\"));
+        try testing.expect(f.renderer.link == .none);
+        internal.hold(&f.renderer);
+        f.out.clearRetainingCapacity();
+        try internal.leaveUnsent(&f.renderer, &f.out.writer);
+        const first: []const u8 = if (osc8) "\x1b\\\x1b]8;;\x1b\\\x1b[?2026l" else "\x1b\\\x1b[?2026l";
+        try testing.expect(std.mem.startsWith(u8, f.written(), first));
+    };
 }
 
 test "renderer terminal state stays behind its owner" {

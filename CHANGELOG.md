@@ -40,6 +40,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `restoreGlobal`, `Panic`, `Tty.restore`, and `Terminal.leave`, `lend` and `close` after a write that failed give the screen and the input back when the terminal got only a part of a picture or another control string: the string is ended first, and a link that was open is closed.
+- `Terminal.takeBack` ends a control string and closes a link that the other program left unfinished.
 - `Layers.deleteImage` before the terminal has answered for the picture: the answer, when it comes, says nothing about a picture sent since under the same id, nor about shared memory. Each picture is settled by its own.
 
 ## [0.7.1] - 2026-12-27

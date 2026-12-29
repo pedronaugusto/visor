@@ -761,7 +761,8 @@ reports are a mode of their own. A screen `Terminal.open` took is given back by
 installed with `pub const panic = visor.Panic;`, give back every registered
 terminal from a buffer on the stack. The way back is in place before the first
 byte of entering is written, so a program that dies leaves the shell with its
-keyboard, its mouse and its cursor.
+keyboard, its mouse and its cursor. It begins by ending what a cut write may have
+left open, a picture's data or a link.
 
 **The terminal can be lent and taken back.** `lend` gives it to an editor or a
 shell as this program found it; `takeBack` makes it raw again, turns off the

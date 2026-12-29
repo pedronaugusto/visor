@@ -433,6 +433,30 @@ test "modes turned off and not yet sent are undone by a panic and by a leave tha
     try testing.expect(std.mem.find(u8, try sent(&pair, &seen, "\x1b[?1049l"), "\x1b[?1004l") == null);
 }
 
+test "a picture that went out half is ended before anything of the way back" {
+    if (is_windows) return error.SkipZigTest;
+    for ([_]bool{ true, false }) |panics| {
+        var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
+        defer pair.close(testing.io);
+        const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = null });
+        defer terminal.close(testing.io);
+        const half = "\x1b_Gi=1,m=1;AAAA";
+        try terminal.writer().writeAll(half);
+        try terminal.flush(testing.io);
+        var seen: [4096]u8 = undefined;
+        try testing.expect(std.mem.endsWith(u8, try sent(&pair, &seen, half), half));
+        if (panics) {
+            tty_mod.restoreGlobal();
+        } else {
+            try terminal.writer().writeAll("BBBB\x1b\\");
+            try expect.failure(error.InputOutput, terminal.leave(Writes.planned(.fail)));
+        }
+        const undone = try sent(&pair, &seen, "\x1b[?1049l");
+        try testing.expect(std.mem.startsWith(u8, undone, "\x1b\\"));
+        try drain(&pair);
+    }
+}
+
 test "an event that found no memory comes again" {
     if (is_windows) return error.SkipZigTest;
     var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
@@ -554,12 +578,17 @@ test "a terminal is lent as it was found and taken back whole" {
         try expectMode(before, &pair);
         try drain(&pair);
 
-        // The other program: it leaves the terminal raw, and keys unread.
+        // The other program: it leaves the terminal raw, keys unread and a
+        // title half written.
         _ = try conduit_tty.rawMode(testing.io, pair.slaveFile().handle);
+        const cut = "\x1b]2;edi";
+        try pair.slaveFile().writeStreamingAll(testing.io, cut);
+        try testing.expectEqualStrings(cut, try sent(&pair, &seen, cut));
         try terminal.takeBack(testing.io);
-        // What it may have left on is off, and only then the screen and the
-        // modes that were asked for.
+        // Its title is ended, what it may have left on is off, and only then
+        // the screen and the modes that were asked for.
         const taken = try sent(&pair, &seen, "\x1b[?25l");
+        try testing.expect(std.mem.startsWith(u8, taken, "\x1b\\"));
         try expectInOrder(taken, &.{ "\x1b[?1000l", "\x1b[?2004l", "\x1b7\x1b[r\x1b8", "\x1b[?1049h", "\x1b[?2004h", "\x1b[?25l" });
         try testing.expect(std.mem.find(u8, taken, "\x1b[?1004h") != null);
         // Nothing was painted since, and the frame has all of it.

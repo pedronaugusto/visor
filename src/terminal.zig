@@ -365,8 +365,8 @@ pub const Terminal = struct {
     /// and `present`.
     ///
     /// Nothing is taken as the other program found it. Reports it left on are
-    /// turned off, its scrolling region is undone, and what was typed and not
-    /// read is thrown away. The mode `close` puts back is still the one `open`
+    /// turned off, its scrolling region is undone, a sequence or a link it left
+    /// unfinished is ended, and what was typed and not read is thrown away. The mode `close` puts back is still the one `open`
     /// found. The pictures went with the screen and `layers` holds none: the
     /// program transmits them again.
     ///
@@ -388,7 +388,7 @@ pub const Terminal = struct {
         t.early_read = t.early.items.len;
         t.unhandled = null;
         const w = &t.own_out.writer;
-        undoStranger(w) catch return error.OutOfMemory;
+        undoStranger(w, t.own_session.capabilities()) catch return error.OutOfMemory;
         // A size it will not tell leaves the last one, as `open` does.
         const ws = t.own_tty.size(io) catch Winsize{ .cells = .{ .cols = 0, .rows = 0 } };
         if (!ws.cells.isEmpty()) {
@@ -431,7 +431,9 @@ pub const Terminal = struct {
 
     /// Turns off what another program may have left on that would reach this
     /// one's input or move its rows. Modes the renderer turns on itself follow.
-    fn undoStranger(w: *Io.Writer) Io.Writer.Error!void {
+    fn undoStranger(w: *Io.Writer, caps: Caps) Io.Writer.Error!void {
+        // A program that was killed may have been in the middle of a write.
+        try render.internal.endCut(w, caps);
         try morse.mouseOff(w);
         inline for (.{ morse.focusEvents, morse.bracketedPaste, morse.colorScheme }) |mode| try mode.set(w, false);
         try morse.autoWrap.set(w, true);
