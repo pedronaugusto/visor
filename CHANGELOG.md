@@ -15,7 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `EscapedText`, text with escape sequences in it, such as another program's coloured output. It reads SGR and OSC 8 and passes over every other sequence. `width`, `fit`, `skip` and `rows` measure and cut it as the text without its sequences, each part beginning in the style and link the whole has there; `segments` gives its runs for a window; `write` spells it again for a terminal with nothing but styles, links and text.
 - `RowsOf`, `TextClusters` and `Cluster`, the rows of a wrap one at a time over a source of clusters.
 - `widgets.LineInput`, a `TextInput` on one row that scrolls sideways to keep the cursor in it, with a `mask` for a password, a `placeholder` while it is empty and a `suggestion` past its end. `at` gives the byte offset under a click.
-- `Terminal.lend` gives the terminal to another program, such as an editor, as this one found it, and `Terminal.takeBack` takes it again: raw, the screen and the modes last asked for, what the other program left on turned off, the next frame drawn whole at the size it has by then. `Terminal.stop` is the two around SIGTSTP, for Ctrl+Z.
+- `Terminal.lend` gives the terminal to another program, such as an editor, as this one found it, and `Terminal.takeBack` takes it again: raw, the screen and the modes last asked for, what the other program left on turned off, the next frame drawn whole at the size it has by then. `Terminal.stop` is the two around SIGTSTP, for Ctrl+Z; it is `error.Unexpected` where the system refuses the signal and the program was not stopped.
 - `widgets.Spinner`, a mark that turns while something is under way. The program gives the step, so it has no clock; the frames are `Spinner.dots`, `Spinner.line` or the program's own.
 - `widgets.List.margin`, `widgets.Table.margin` and `widgets.Tree.margin`, rows kept in view on both sides of the selection.
 - `widgets.List.from_bottom`, a list whose first item is on the window's last row, the others going up from it.
@@ -37,6 +37,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `widgets.Paragraph.Rows` holds the base's row iterator in one private field, `own_rows`, in place of the private fields `widgets.Paragraph.Rows.own_text`, `widgets.Paragraph.Rows.cols`, `widgets.Paragraph.Rows.mode`, `widgets.Paragraph.Rows.measure`, `widgets.Paragraph.Rows.base`, `widgets.Paragraph.Rows.buf`, `widgets.Paragraph.Rows.have`, `widgets.Paragraph.Rows.own_at` and `widgets.Paragraph.Rows.last`. `init` and `next` are as they were.
 - `Terminal`, which `Terminal.open` makes, holds two more private fields, `Terminal.own_mode` and `Terminal.held`; the second is in place of the private field `Terminal.left`.
+- `Terminal.Options.file` is gone: a terminal that is open already is given to `Terminal.adopt(gpa, io, file, options)`, which is `Terminal.open` for it. It is owned from the moment `adopt` succeeds, and still the caller's when it fails, as before.
 - `Layers`, which `Layers.init` makes, holds two more private fields, `Layers.departed` and `Layers.cut`.
 - `Renderer`, which `Renderer.init` makes, holds two more private fields, `Renderer.cut` and `Renderer.switched`.
 - `Term`, which `Term.init` makes, holds one more private field, `Term.text_open`.

@@ -29,9 +29,9 @@ panic undoes, and the panic registrations hold the `Tty`. No function takes a
 
 Arming the way back is internal to `src/tty.zig` and comes before the first byte
 of entering. Each step of `open` has its undo, in the reverse order; the mode and
-the screen are restored before the renderer they need is freed. An adopted file
-is the terminal's from the moment `open` succeeds, and stays the caller's
-otherwise.
+the screen are restored before the renderer they need is freed. The file given
+to `adopt` is the terminal's from the moment that succeeds, and stays the
+caller's otherwise.
 
 A panic, or a write that fails for good, can leave the terminal in the middle of
 anything: a control string, whose reader takes all that follows for more of it, or

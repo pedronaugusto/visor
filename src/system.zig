@@ -62,21 +62,23 @@ pub fn writeOnce(handle: Handle, bytes: []const u8) Wrote {
 /// Ctrl+Z (POSIX.1-2024, 11.1.9: SIGTSTP to the foreground process group), and returns once it is
 /// continued. At once where nothing would continue it: the system discards the signal for a group
 /// with no shell above it (2.4.3). Whatever handler the program has for the signal is not called and
-/// is there again afterwards.
-pub fn stopJob() void {
+/// is there again afterwards. `error.Unexpected` is a system that refuses the signal, to the group or
+/// to this process, which then was not stopped.
+pub fn stopJob() error{Unexpected}!void {
     const posix = std.posix;
     var action: posix.Sigaction = .{ .handler = .{ .handler = posix.SIG.IGN }, .mask = posix.sigemptyset(), .flags = 0 };
     var found: posix.Sigaction = undefined;
     // Ignored here while the others are told, so that this thread is the one that stops, below, and
     // knows when it goes on.
     posix.sigaction(.TSTP, &action, &found);
-    // glint-ignore: Z026 -- a group that is not told goes on running, and this process stops all the same
-    posix.kill(0, .TSTP) catch {};
+    defer posix.sigaction(.TSTP, &found, null);
+    posix.kill(0, .TSTP) catch |err| return switch (err) {
+        // The group holds this process, which may signal itself: each is the system's refusal.
+        error.PermissionDenied, error.ProcessNotFound, error.Unexpected => error.Unexpected,
+    };
     action.handler = .{ .handler = posix.SIG.DFL };
     posix.sigaction(.TSTP, &action, null);
-    // glint-ignore: Z026 -- a process that cannot stop goes on, which is what the caller does next
-    posix.raise(.TSTP) catch {};
-    posix.sigaction(.TSTP, &found, null);
+    try posix.raise(.TSTP);
 }
 
 /// A pipe: its read end, then its write end.
@@ -105,7 +107,7 @@ test "a job stops, is continued, and keeps the handler it had" {
         // A group of its own, so that the tests' is not stopped with it.
         if (c.setpgid(0, 0) != 0) c._exit(1);
         std.posix.sigaction(.TSTP, &theirs, null);
-        stopJob();
+        stopJob() catch c._exit(3);
         var after: std.posix.Sigaction = undefined;
         std.posix.sigaction(.TSTP, null, &after);
         c._exit(if (after.handler.handler == std.posix.SIG.IGN) 0 else 2);

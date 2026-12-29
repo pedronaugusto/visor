@@ -91,7 +91,7 @@ pub const Terminal = struct {
     /// Private: whose the terminal is now.
     held: enum { ours, lent, given_back },
 
-    /// What `open` takes. Every field has a default a full-screen program
+    /// What `open` and `adopt` take. Every field has a default a full-screen program
     /// can live with.
     pub const Options = struct {
         /// The alternate screen, or rows at the prompt.
@@ -117,12 +117,6 @@ pub const Terminal = struct {
         /// as long as what was copied. Below `morse.KeyParser.min_buffer` it
         /// is that.
         reply_bytes: usize = 8192,
-        /// A terminal already open, such as the far end of a pseudo-terminal.
-        /// It is owned, and closed by `close`, from the moment `open`
-        /// succeeds; it stays the caller's when `open` fails. Null opens the
-        /// program's controlling terminal.
-        // glint-ignore: A015 -- the caller's until `open` succeeds, and then the terminal's `Tty`, which closes it: this names it on the way
-        file: ?Io.File = null,
         /// The most cells a size may have to be taken; the terminal stays at
         /// its last size when it reports more. `Session.setMaxCells` says
         /// what they cost.
@@ -169,8 +163,8 @@ pub const Terminal = struct {
     /// program is not stopped by its terminal.
     pub const StopError = LeaveError || TakeBackError;
 
-    /// Takes the terminal: raw mode, the screen, the input modes, and what
-    /// the terminal said it can do.
+    /// Takes the program's controlling terminal: raw mode, the screen, the
+    /// input modes, and what the terminal said it can do.
     ///
     /// It waits for the probe's answers, at most `Options.Probe.timeout`. An
     /// event that arrives meanwhile is kept, and `read` and `next` give those
@@ -184,6 +178,19 @@ pub const Terminal = struct {
     /// A failure undoes what was done: the terminal is in the mode it was
     /// found in, off the screen, with nothing left allocated.
     pub fn open(gpa: Allocator, io: Io, options: Options) OpenError!*Terminal {
+        return take(gpa, io, null, options);
+    }
+
+    /// `open` for a terminal the program already has open, such as the far
+    /// end of a pseudo-terminal. `file` is this terminal's, and closed by
+    /// `close`, from the moment `adopt` succeeds; after an error it is still
+    /// the caller's, and open.
+    pub fn adopt(gpa: Allocator, io: Io, file: Io.File, options: Options) OpenError!*Terminal {
+        return take(gpa, io, file, options);
+    }
+
+    /// `adopt`, and with no `file` `open`.
+    fn take(gpa: Allocator, io: Io, given: ?Io.File, options: Options) OpenError!*Terminal {
         const asking = options.probe orelse Options.Probe{};
         const t = try gpa.create(Terminal);
         errdefer gpa.destroy(t);
@@ -192,7 +199,7 @@ pub const Terminal = struct {
         const read_buffer = try gpa.alloc(u8, read_bytes);
         errdefer gpa.free(read_buffer);
 
-        t.own_tty = if (options.file) |file| .adopt(file) else try .open(io);
+        t.own_tty = if (given) |file| .adopt(file) else try .open(io);
         errdefer tty_mod.internal.giveBack(&t.own_tty, io);
         t.own_session = try .init(gpa, startSize(t.own_tty.size(io), options.max_cells), asking.questions);
         errdefer t.own_session.deinit();
@@ -229,7 +236,7 @@ pub const Terminal = struct {
         return t;
     }
 
-    /// The size `open` starts the grid at.
+    /// The size the grid starts at.
     fn startSize(told: Tty.SizeError!Winsize, max_cells: usize) Winsize {
         // One it will not tell is corrected by the probe's answer; a file that
         // is no terminal is refused by raw mode, next.
@@ -416,11 +423,12 @@ pub const Terminal = struct {
     /// the terminal is taken back at once. On Windows it is
     /// `error.Unsupported`, and nothing was done. After any other error the
     /// terminal is lent, as after one of `lend` or `takeBack`, and `takeBack`
-    /// is what may be called next.
+    /// is what may be called next: `error.Unexpected` is also a system that
+    /// refused the signal, and then the program was not stopped.
     pub fn stop(t: *Terminal, io: Io) StopError!void {
         if (builtin.target.os.tag == .windows) return error.Unsupported;
         try t.lend(io);
-        system.stopJob();
+        try system.stopJob();
         try t.takeBack(io);
     }
 

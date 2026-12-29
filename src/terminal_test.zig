@@ -186,7 +186,7 @@ test "a panic between entering and the first frame restores a pseudo-terminal" {
     const before = try attributesOf(&pair);
     var seen: [4096]u8 = undefined;
     {
-        const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = null });
+        const terminal = try Terminal.adopt(testing.allocator, testing.io, try nearEnd(&pair), .{ .probe = null });
         defer terminal.close(testing.io);
         _ = try sent(&pair, &seen, "\x1b[?2004h");
         // What the panic handler does: no argument, no allocation, no failure.
@@ -199,7 +199,7 @@ test "a panic between entering and the first frame restores a pseudo-terminal" {
     // The way back is there before the first byte is.
     const file = try nearEnd(&pair);
     defer system.close(file.handle);
-    try expect.failure(error.InputOutput, Terminal.open(testing.allocator, Writes.planned(.panic), .{ .file = file, .probe = null }));
+    try expect.failure(error.InputOutput, Terminal.adopt(testing.allocator, Writes.planned(.panic), file, .{ .probe = null }));
     _ = try sent(&pair, &seen, "\x1b[?1049l");
     try expectMode(before, &pair);
 }
@@ -215,7 +215,7 @@ test "open fails at each step and the terminal is as it was" {
     var fail_index: usize = 0;
     while (true) : (fail_index += 1) {
         var failing: testing.FailingAllocator = .init(testing.allocator, .{ .fail_index = fail_index, .resize_fail_index = 0 });
-        const opened = Terminal.open(failing.allocator(), testing.io, .{ .file = file, .probe = .{ .timeout = .zero } });
+        const opened = Terminal.adopt(failing.allocator(), testing.io, file, .{ .probe = .{ .timeout = .zero } });
         if (opened) |terminal| {
             terminal.close(testing.io);
             try expectMode(before, &pair);
@@ -234,18 +234,18 @@ test "open fails at each step and the terminal is as it was" {
     // The first write.
     const again = try nearEnd(&pair);
     defer system.close(again.handle);
-    try expect.failure(error.InputOutput, Terminal.open(testing.allocator, Writes.planned(.fail), .{ .file = again }));
+    try expect.failure(error.InputOutput, Terminal.adopt(testing.allocator, Writes.planned(.fail), again, .{}));
     try expectMode(before, &pair);
 
     // Raw mode, on a file that is no terminal.
     const pipe = try system.pipe();
     defer for (pipe) |end| system.close(end);
-    try expect.failure(error.NotATerminal, Terminal.open(testing.allocator, testing.io, .{ .file = .{ .handle = pipe[0], .flags = .{ .nonblocking = false } } }));
+    try expect.failure(error.NotATerminal, Terminal.adopt(testing.allocator, testing.io, .{ .handle = pipe[0], .flags = .{ .nonblocking = false } }, .{}));
     try testing.expect(system.statusFlags(pipe[0]) != null);
 
     // A terminal whose far end has gone.
     pair.closeMaster(testing.io);
-    if (Terminal.open(testing.allocator, testing.io, .{ .file = again })) |terminal| {
+    if (Terminal.adopt(testing.allocator, testing.io, again, .{})) |terminal| {
         terminal.close(testing.io);
         return error.TestUnexpectedResult;
     } else |_| {}
@@ -259,8 +259,7 @@ test "keys typed while the probe waits come first, in order" {
     const parts = [_][]const u8{ "a\x1b[Ohi\x1b[?62;4c", "\x1b[I" };
     var answering = try testing.io.concurrent(answer, .{ &pair, &parts });
     defer if (answering.cancel(testing.io)) |_| {} else |_| {};
-    const terminal = try Terminal.open(testing.allocator, testing.io, .{
-        .file = try nearEnd(&pair),
+    const terminal = try Terminal.adopt(testing.allocator, testing.io, try nearEnd(&pair), .{
         .probe = .{ .timeout = .fromSeconds(10), .quiet = .fromMilliseconds(300) },
     });
     defer terminal.close(testing.io);
@@ -284,13 +283,13 @@ test "the modes are fitted to what the probe learned, and to what is learned lat
         const parts = [_][]const u8{"\x1b[?0u\x1b[?62;4c"};
         var answering = try testing.io.concurrent(answer, .{ &pair, &parts });
         defer if (answering.cancel(testing.io)) |_| {} else |_| {};
-        const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = .{ .timeout = .fromSeconds(10) } });
+        const terminal = try Terminal.adopt(testing.allocator, testing.io, try nearEnd(&pair), .{ .probe = .{ .timeout = .fromSeconds(10) } });
         defer terminal.close(testing.io);
         try answering.await(testing.io);
         _ = try sent(&pair, &seen, "\x1b[>1u");
     }
     try drain(&pair);
-    const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = .{ .timeout = .zero } });
+    const terminal = try Terminal.adopt(testing.allocator, testing.io, try nearEnd(&pair), .{ .probe = .{ .timeout = .zero } });
     defer terminal.close(testing.io);
     const asked = try sent(&pair, &seen, "\x1b[c");
     try testing.expect(std.mem.find(u8, asked, "\x1b[>1u") == null);
@@ -305,7 +304,7 @@ test "an answer after the timeout still changes the next frame" {
     if (is_windows) return error.SkipZigTest;
     var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
     defer pair.close(testing.io);
-    const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = .{ .timeout = .zero } });
+    const terminal = try Terminal.adopt(testing.allocator, testing.io, try nearEnd(&pair), .{ .probe = .{ .timeout = .zero } });
     defer terminal.close(testing.io);
     var seen: [4096]u8 = undefined;
     _ = try sent(&pair, &seen, "\x1b[c");
@@ -328,7 +327,7 @@ test "a write that fails half way continues where it stopped" {
     if (is_windows) return error.SkipZigTest;
     var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
     defer pair.close(testing.io);
-    const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = null });
+    const terminal = try Terminal.adopt(testing.allocator, testing.io, try nearEnd(&pair), .{ .probe = null });
     defer terminal.close(testing.io);
     var seen: [4096]u8 = undefined;
     try terminal.writer().writeAll("<open>");
@@ -353,7 +352,7 @@ test "leaving gives the screen and the mode back, and closing after it writes no
     var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
     defer pair.close(testing.io);
     const before = try attributesOf(&pair);
-    const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = null });
+    const terminal = try Terminal.adopt(testing.allocator, testing.io, try nearEnd(&pair), .{ .probe = null });
     var seen: [4096]u8 = undefined;
     {
         defer terminal.close(testing.io);
@@ -374,7 +373,7 @@ test "a leave whose write fails still restores the screen and the mode" {
     var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
     defer pair.close(testing.io);
     const before = try attributesOf(&pair);
-    const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = null });
+    const terminal = try Terminal.adopt(testing.allocator, testing.io, try nearEnd(&pair), .{ .probe = null });
     defer terminal.close(testing.io);
     var seen: [4096]u8 = undefined;
     _ = try sent(&pair, &seen, "\x1b[?2004h");
@@ -390,8 +389,7 @@ test "modes turned off and not yet sent are undone by a panic and by a leave tha
     for ([_]bool{ true, false }) |panics| for ([_]@import("render.zig").Mode{ .alt, .@"inline" }) |mode| {
         var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
         defer pair.close(testing.io);
-        const terminal = try Terminal.open(testing.allocator, testing.io, .{
-            .file = try nearEnd(&pair),
+        const terminal = try Terminal.adopt(testing.allocator, testing.io, try nearEnd(&pair), .{
             .probe = null,
             .mode = mode,
             .caps = .{ .kitty_keyboard = true },
@@ -422,7 +420,7 @@ test "modes turned off and not yet sent are undone by a panic and by a leave tha
 
     var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
     defer pair.close(testing.io);
-    const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = null, .modes = .{ .focus = true } });
+    const terminal = try Terminal.adopt(testing.allocator, testing.io, try nearEnd(&pair), .{ .probe = null, .modes = .{ .focus = true } });
     defer terminal.close(testing.io);
     try terminal.setModes(.{});
     try terminal.writer().writeAll("<off>");
@@ -438,7 +436,7 @@ test "a picture that went out half is ended before anything of the way back" {
     for ([_]bool{ true, false }) |panics| {
         var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
         defer pair.close(testing.io);
-        const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = null });
+        const terminal = try Terminal.adopt(testing.allocator, testing.io, try nearEnd(&pair), .{ .probe = null });
         defer terminal.close(testing.io);
         const half = "\x1b_Gi=1,m=1;AAAA";
         try terminal.writer().writeAll(half);
@@ -462,7 +460,7 @@ test "an event that found no memory comes again" {
     var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
     defer pair.close(testing.io);
     var failing: testing.FailingAllocator = .init(testing.allocator, .{});
-    const terminal = try Terminal.open(failing.allocator(), testing.io, .{ .file = try nearEnd(&pair), .probe = .{ .timeout = .zero } });
+    const terminal = try Terminal.adopt(failing.allocator(), testing.io, try nearEnd(&pair), .{ .probe = .{ .timeout = .zero } });
     defer terminal.close(testing.io);
     var seen: [4096]u8 = undefined;
     _ = try sent(&pair, &seen, "\x1b[c");
@@ -484,7 +482,7 @@ test "output over a mebibyte is given back once it is sent" {
     if (is_windows) return error.SkipZigTest;
     var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
     defer pair.close(testing.io);
-    const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = null });
+    const terminal = try Terminal.adopt(testing.allocator, testing.io, try nearEnd(&pair), .{ .probe = null });
     defer terminal.close(testing.io);
     try terminal.writer().splatByteAll(' ', 2 * 1024 * 1024);
     try terminal.flush(Writes.planned(.drop));
@@ -496,7 +494,7 @@ test "a terminal that will not say its size starts at 80 by 24" {
     if (is_windows) return error.SkipZigTest;
     var pair = try conduit.Pty.open(testing.allocator, testing.io, .{ .rows = 0, .cols = 0 });
     defer pair.close(testing.io);
-    const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = null });
+    const terminal = try Terminal.adopt(testing.allocator, testing.io, try nearEnd(&pair), .{ .probe = null });
     defer terminal.close(testing.io);
     try expect.equal(@as(u16, 80), terminal.windowSize().cells.cols);
     try expect.equal(@as(u16, 24), (try terminal.begin()).dimensions().rows);
@@ -507,7 +505,7 @@ test "a terminal of more cells than the program takes starts at 80 by 24" {
     for ([_]usize{ 100 * 40, 100 * 40 - 1 }, [_]u16{ 100, 80 }) |most, cols| {
         var pair = try conduit.Pty.open(testing.allocator, testing.io, .{ .rows = 40, .cols = 100 });
         defer pair.close(testing.io);
-        const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = null, .max_cells = most });
+        const terminal = try Terminal.adopt(testing.allocator, testing.io, try nearEnd(&pair), .{ .probe = null, .max_cells = most });
         defer terminal.close(testing.io);
         try expect.equal(cols, (try terminal.begin()).dimensions().cols);
     }
@@ -517,7 +515,7 @@ test "an inline terminal takes the rows asked for and prints above them" {
     if (is_windows) return error.SkipZigTest;
     var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
     defer pair.close(testing.io);
-    const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = null, .mode = .@"inline", .rows = 3 });
+    const terminal = try Terminal.adopt(testing.allocator, testing.io, try nearEnd(&pair), .{ .probe = null, .mode = .@"inline", .rows = 3 });
     defer terminal.close(testing.io);
     try expect.equal(@as(u16, 3), (try terminal.begin()).dimensions().rows);
     var lines: Screen = try .init(testing.allocator, .{ .cols = 80, .rows = 1 });
@@ -563,8 +561,7 @@ test "a terminal is lent as it was found and taken back whole" {
     const before = try attributesOf(&pair);
     var seen: [8192]u8 = undefined;
     {
-        const terminal = try Terminal.open(testing.allocator, testing.io, .{
-            .file = try nearEnd(&pair),
+        const terminal = try Terminal.adopt(testing.allocator, testing.io, try nearEnd(&pair), .{
             .probe = null,
             .modes = .{ .paste = true, .focus = true },
         });
@@ -611,7 +608,7 @@ test "keys typed before the terminal was lent and not read are gone when it is b
     const parts = [_][]const u8{"a\x1b[?62;4c"};
     var answering = try testing.io.concurrent(answer, .{ &pair, &parts });
     defer if (answering.cancel(testing.io)) |_| {} else |_| {};
-    const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = .{ .timeout = .fromSeconds(10) } });
+    const terminal = try Terminal.adopt(testing.allocator, testing.io, try nearEnd(&pair), .{ .probe = .{ .timeout = .fromSeconds(10) } });
     defer terminal.close(testing.io);
     try answering.await(testing.io);
     try terminal.lend(testing.io);
@@ -627,7 +624,7 @@ test "nothing is written to a terminal that is lent" {
     defer pair.close(testing.io);
     var seen: [4096]u8 = undefined;
     for ([_]bool{ false, true }) |leaves| {
-        const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = null });
+        const terminal = try Terminal.adopt(testing.allocator, testing.io, try nearEnd(&pair), .{ .probe = null });
         try terminal.lend(testing.io);
         _ = try sent(&pair, &seen, "\x1b[?1049l");
         try drain(&pair);
@@ -645,7 +642,7 @@ test "a terminal that fails while it changes hands is lent, and can be taken bac
     var pair = try conduit.Pty.open(testing.allocator, testing.io, .{});
     defer pair.close(testing.io);
     const before = try attributesOf(&pair);
-    const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = null });
+    const terminal = try Terminal.adopt(testing.allocator, testing.io, try nearEnd(&pair), .{ .probe = null });
     defer terminal.close(testing.io);
     var seen: [8192]u8 = undefined;
     _ = try sent(&pair, &seen, "\x1b[?25l");
@@ -671,7 +668,7 @@ test "a size that changed while the terminal was lent is the next frame's" {
         var pair = try conduit.Pty.open(testing.allocator, testing.io, .{ .rows = 10, .cols = 40 });
         defer pair.close(testing.io);
         var failing: testing.FailingAllocator = .init(testing.allocator, .{});
-        const terminal = try Terminal.open(failing.allocator(), testing.io, .{ .file = try nearEnd(&pair), .probe = null, .mode = mode });
+        const terminal = try Terminal.adopt(failing.allocator(), testing.io, try nearEnd(&pair), .{ .probe = null, .mode = mode });
         defer terminal.close(testing.io);
         try expect.equal(@as(u16, 40), (try terminal.begin()).dimensions().cols);
         try terminal.lend(testing.io);
@@ -707,7 +704,7 @@ test "a cancel that comes while a terminal closes is still its task's to see" {
             try expect.failure(error.Canceled, io.checkCancel());
         }
     };
-    const terminal = try Terminal.open(testing.allocator, testing.io, .{ .file = try nearEnd(&pair), .probe = null });
+    const terminal = try Terminal.adopt(testing.allocator, testing.io, try nearEnd(&pair), .{ .probe = null });
     var closing = testing.io.concurrent(Closing.run, .{ terminal, testing.io }) catch |err| {
         terminal.close(testing.io);
         return err;

@@ -421,8 +421,8 @@ only the fields it learned, so overrides such as `osc8` survive it. Input keeps
 its parser, buffers and unread bytes internal.
 
 **`Terminal` puts the parts in order.** `Terminal.open(gpa, io, options)` opens
-the controlling terminal, or takes `options.file`; makes it raw; watches for
-resizes; enters the screen with what the program knows already (`options.caps`);
+the controlling terminal, and `Terminal.adopt(gpa, io, file, options)` takes one
+that is open already; either makes it raw; watches for resizes; enters the screen with what the program knows already (`options.caps`);
 writes the probe's questions; and reads until they are answered, a second at
 most. Then it asks for the modes the terminal turned out to have. A failure at
 any step undoes the ones before it. An event that arrives meanwhile is kept, and
@@ -786,7 +786,8 @@ _ = try terminal.present(io);
 <!-- END GENERATED -->
 
 `stop(io)` is the same around SIGTSTP, for a program whose key map has Ctrl+Z:
-it returns once the shell continues the program. While the terminal is lent no
+it returns once the shell continues the program, and with an error where the
+system refuses to stop it. While the terminal is lent no
 task may be reading it, and a program that ends or panics then writes nothing to
 it. Pictures go with the screen, so the program transmits them again. The mode
 `close` puts back is always the one `open` found.
@@ -866,7 +867,7 @@ its own.
 | The render pass | `Renderer` — `init`, `deinit`, `dimensions`, `capabilities`, `entered`, `resize`, `draw`, `printAbove`, `repaint`, `repaintRow`, `enter`, `setCaps`, `setModes`, `untrustCursor`, `leave`. `Renderer.Stats`, `Renderer.PrintError`, `Mode`, `Modes`. |
 | What the terminal can do | `Caps`, `Caps.measure`, `Caps.Pictures`, `Caps.pictures`, `Caps.termProgram`, `Caps.Probe` — `init`, `questions`, `capabilities`, `hasAnswered`, `lastAnswer`, `write`, `feed`, `complete`, `settled`. |
 | Pictures | `Image`, `Image.State`, `Image.state`, `Layer`, `Layer.Order`, `Layers` — `init`, `deinit`, `images`, `declarations`, `placements`, `hasFrameWork`, `answerPolicy`, `fallbackCount`, `configureSharedMemory`, `configureSize`, `storeSixel`, `storeIterm`, `inlineChanged`, `transmit`, `prepare`, `transmitPrepared`, `discardPrepared`, `ready`, `ack`, `deleteImage`, `deleteAll`, `retire`, `declare`, `undeclare`, `image`, `clear`, `repaint`, `count`, `emit`, `commitFrame` — `Transmit`, `Replacement` — `send`, `prepare`, `sendPrepared`, `Sent`, `settle`, `declare`, `canSend`, `current`, `pending`, `takeDirty`, `retire` — `ImageIds`. |
-| This program's terminal | `Terminal`: `open`, `close`, `leave`, `lend`, `takeBack`, `stop`, `next`, `read`, `handle`, `begin`, `present`, `printAbove`, `setModes`, `setCaps`, `setRows`, `writer`, `flush`, `capabilities`, `windowSize`, `layers`, `session`, `probe_id`. `Terminal.Options`, `Terminal.Options.Probe`, `Terminal.WriteError`, `ReadError`, `OpenError`, `FrameError`, `PrintError`, `LeaveError`, `TakeBackError`, `StopError`. |
+| This program's terminal | `Terminal`: `open`, `adopt`, `close`, `leave`, `lend`, `takeBack`, `stop`, `next`, `read`, `handle`, `begin`, `present`, `printAbove`, `setModes`, `setCaps`, `setRows`, `writer`, `flush`, `capabilities`, `windowSize`, `layers`, `session`, `probe_id`. `Terminal.Options`, `Terminal.Options.Probe`, `Terminal.WriteError`, `ReadError`, `OpenError`, `FrameError`, `PrintError`, `LeaveError`, `TakeBackError`, `StopError`. |
 | Its parts | `Tty` — `open`, `adopt`, `close`, `raw`, `restore`, `size`, `writer`, `read`, `inputFile`, `watchResize`, `unwatchResize`, `resized`, `resizeWake`, `drainResize`. `restoreGlobal`, `Panic`. `Input` — `init`, `next`, `Input.Options`. `Winsize` — `cellSize`, `locate`, `update`, `resized` — `Pixels`, `CellSize`, `MouseLocation`. `Session` — `init`, `deinit`, `screen`, `renderer`, `layers`, `windowSize`, `capabilities`, `probe`, `setCaps`, `enter`, `setModes`, `mousePixels`, `setRows`, `leave`, `handle`, `setMaxCells`, `resize`, `draw`, and `max_cells` — `ProbeWait`. |
 | Testing your own screens | `Term` — `init`, `deinit`, `setMeasure`, `feed`, `screen`, `position`, `savedCursor`, `graphics`, `resize`, `dump`, `dumpStyles`, `DumpStylesError`. `expectScreensEqual`, `dumpScreen` and `DumpOptions`, `dumpScreenStyles`, `firstDifference`. |
 | Everything under it | `visor.morse` and `visor.reactor`, whole. |
