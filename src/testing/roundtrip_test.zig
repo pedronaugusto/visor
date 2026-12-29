@@ -6,7 +6,8 @@
 //!
 //! - **The terminal shows the screen.** Every cell, read by column and
 //!   including the covered column of a wide grapheme, because a dump of the
-//!   grid as a string is exactly where that column goes missing.
+//!   grid as a string is exactly where that column goes missing; and the
+//!   cursor, hidden or shown, in its place and its shape.
 //! - **Drawing again writes nothing.** Then every row damaged by hand and
 //!   drawn a third time, which must also write nothing: the previous frame
 //!   really is what the terminal holds, and not merely what the damage map
@@ -19,8 +20,8 @@
 //!
 //! The first three run again for an inline screen: rows of a taller
 //! terminal taken at a cursor the prompt left somewhere down it, growing and
-//! shrinking between frames, with the rows above it and the cursor below it
-//! at the end checked too.
+//! shrinking between frames, with the rows above it checked after every
+//! frame, and the cursor below it at the end.
 //!
 //! And the first two across resizes: the terminal takes a new size before
 //! the program hears of it and keeps what fitted, frames drawn at the old
@@ -176,10 +177,29 @@ const Harness = struct {
         const stats = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers);
         try expect.equal(h.out.written().len, stats.bytes);
         try t.feed(h.out.written());
-        try term.expectScreensEqual(&h.screen, t.screen());
+        try h.expectShown(t);
         return stats;
     }
+
+    /// The terminal shows the screen, and the cursor where the screen has it.
+    fn expectShown(h: *const Harness, t: *const Term) !void {
+        try term.expectScreensEqual(&h.screen, t.screen());
+        try expectCursor(&h.screen, t, 0);
+    }
 };
+
+/// The terminal's cursor is hidden or shown as the screen's is, and a shown
+/// one is where the screen has it, `origin` rows down, in its shape. A hidden
+/// one may be anywhere.
+fn expectCursor(want: *const Screen, t: *const Term, origin: u16) !void {
+    const cursor = want.cursor;
+    if (t.screen().cursor.visible != cursor.visible) return error.CursorVisibilityDiffers;
+    if (!cursor.visible) return;
+    const at = t.position();
+    if (at.col != @min(cursor.col, want.dimensions().cols - 1)) return error.CursorColumnDiffers;
+    if (at.row != origin + @min(cursor.row, want.dimensions().rows - 1)) return error.CursorRowDiffers;
+    if (t.screen().cursor.shape != cursor.shape) return error.CursorShapeDiffers;
+}
 
 /// Every invariant the grid promises, checked over the whole of it.
 fn checkGrid(s: *const Screen) !void {
@@ -570,6 +590,42 @@ fn expectRegionEqual(want: *const Screen, t: *const Term) !void {
     }
 }
 
+/// What the prompt left on a terminal before an inline screen was taken on it:
+/// a letter on each row, no two alike.
+const Prompt = struct {
+    rows: u16,
+
+    const letters = "abcdefghijklmnop";
+
+    fn write(p: Prompt, t: *Term) !void {
+        for (letters[0..p.rows]) |letter| try t.feed(&.{ letter, '\r', '\n' });
+    }
+
+    /// Every row above `origin` holds what it did, less the rows that were
+    /// scrolled off the top to make room.
+    fn expectAbove(p: Prompt, t: *const Term, origin: u16) !void {
+        const scrolled = p.rows - origin;
+        for (0..origin) |row| {
+            for (0..t.screen().dimensions().cols) |col| {
+                const want: []const u8 = if (col == 0) letters[row + scrolled ..][0..1] else " ";
+                const cell = t.screen().readCell(@intCast(col), @intCast(row)).?;
+                if (!std.mem.eql(u8, want, t.screen().textAt(@intCast(col), @intCast(row))) or
+                    !std.meta.eql(cellmod.Style{}, cell.style) or cell.link != .none) return error.RowAboveChanged;
+            }
+        }
+    }
+};
+
+/// The terminal shows an inline screen: its rows from the origin, which is as
+/// far down as the screen's tallest size so far let it stay, the cursor in
+/// them, and what the prompt left above them.
+fn expectInline(want: *const Screen, t: *const Term, prompt: Prompt, origin: u16) !void {
+    try expect.equal(geom.Point{ .col = 0, .row = origin }, t.savedCursor() orelse return error.NoOrigin);
+    try prompt.expectAbove(t, origin);
+    try expectRegionEqual(want, t);
+    try expectCursor(want, t, origin);
+}
+
 fn linksEqual(want: *const Screen, got: *const Screen, a: cellmod.Link, b: cellmod.Link) bool {
     const ta = want.target(a);
     const tb = got.target(b);
@@ -583,19 +639,19 @@ fn linksEqual(want: *const Screen, got: *const Screen, a: cellmod.Link, b: cellm
 fn roundTripInline(gpa: Allocator, src: *Source, measure: textmod.Measure, tally: ?*Tally) !void {
     const cols = gen.intRange(src, u16, 1, 24);
     const terminal_rows = gen.intRange(src, u16, 2, 16);
-    const prompt = gen.intRange(src, u16, 0, terminal_rows - 1);
+    const prompt: Prompt = .{ .rows = gen.intRange(src, u16, 0, terminal_rows - 1) };
     var size: geom.Size = .{ .cols = cols, .rows = gen.intRange(src, u16, 1, terminal_rows) };
     if (tally) |tl| {
         tl.cols.add(size.cols);
         tl.rows.add(size.rows);
-        tl.prompt.add(prompt);
+        tl.prompt.add(prompt.rows);
     }
 
     var t: Term = try .init(gpa, .{ .cols = cols, .rows = terminal_rows });
     defer t.deinit();
     t.setMeasure(terminalMeasure(measure));
-    var i: u16 = 0;
-    while (i < prompt) : (i += 1) try t.feed("$\r\n");
+    try prompt.write(&t);
+    var origin = @min(prompt.rows, terminal_rows - size.rows);
 
     var h: Harness = try .init(gpa, size, measure);
     defer h.deinit();
@@ -603,6 +659,7 @@ fn roundTripInline(gpa: Allocator, src: *Source, measure: textmod.Measure, tally
     h.renderer.caps.scroll_detection = false;
     try h.renderer.enter(&h.out.writer, .@"inline", .{});
     try t.feed(h.out.written());
+    try prompt.expectAbove(&t, origin);
     try expectRegionEqual(&h.screen, &t);
 
     var frames: usize = 0;
@@ -618,6 +675,7 @@ fn roundTripInline(gpa: Allocator, src: *Source, measure: textmod.Measure, tally
             if (tally) |tl| tl.resizes.add(1);
             try h.screen.resize(size);
             try h.renderer.resize(size);
+            origin = @min(origin, terminal_rows - size.rows);
         }
         var ops: usize = 0;
         const count = gen.intRange(src, u8, 1, 12);
@@ -629,7 +687,7 @@ fn roundTripInline(gpa: Allocator, src: *Source, measure: textmod.Measure, tally
         try expect.equal(h.out.written().len, stats.bytes);
         try expect.equal(@as(u32, 0), stats.scrolled);
         try t.feed(h.out.written());
-        try expectRegionEqual(&h.screen, &t);
+        try expectInline(&h.screen, &t, prompt, origin);
 
         h.out.clearRetainingCapacity();
         try expect.equal(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers)).bytes);
@@ -645,12 +703,11 @@ fn roundTripInline(gpa: Allocator, src: *Source, measure: textmod.Measure, tally
     h.out.clearRetainingCapacity();
     _ = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers);
     try t.feed(h.out.written());
-    try expectRegionEqual(&h.screen, &t);
+    try expectInline(&h.screen, &t, prompt, origin);
     h.out.clearRetainingCapacity();
     try expect.equal(@as(usize, 0), (try h.renderer.draw(&h.out.writer, &h.screen, &h.layers)).bytes);
 
     // And the way out leaves the frame and puts the cursor below it.
-    const origin = t.savedCursor().?.row;
     h.out.clearRetainingCapacity();
     try h.renderer.leave(&h.out.writer);
     try t.feed(h.out.written());
@@ -666,6 +723,67 @@ test "the round trip holds for an inline screen measuring by codepoint" {
 test "the round trip holds for an inline screen measuring by cluster" {
     const cases = checked(roundTripInline, .{textmod.Measure.unicode}, null);
     try shakedown.check(testing.allocator, cases, @TypeOf(cases).run, cases.options());
+}
+
+test "the check after a frame refuses a cursor that is not the screen's" {
+    var h: Harness = try .init(testing.allocator, .{ .cols = 8, .rows = 3 }, .unicode);
+    defer h.deinit();
+    var t: Term = try .init(testing.allocator, h.screen.dimensions());
+    defer t.deinit();
+    t.setMeasure(.unicode);
+    for ([_][]const u8{ "a", "b", "c" }, 0..) |letter, col| try h.screen.write(@intCast(col), 1, letter, .{}, .none);
+    h.screen.cursor = .{ .col = 3, .row = 1, .visible = true, .shape = .bar };
+    _ = try h.frame(&t);
+
+    // Each change alone, and then put back.
+    const cases = [_]struct { bytes: []const u8, back: []const u8, refused: anyerror }{
+        .{ .bytes = "\x1b[1;1H", .back = "\x1b[2;4H", .refused = error.CursorColumnDiffers },
+        .{ .bytes = "\x1b[1;4H", .back = "\x1b[2;4H", .refused = error.CursorRowDiffers },
+        .{ .bytes = "\x1b[?25l", .back = "\x1b[?25h", .refused = error.CursorVisibilityDiffers },
+        .{ .bytes = "\x1b[2 q", .back = "\x1b[6 q", .refused = error.CursorShapeDiffers },
+    };
+    for (cases) |case| {
+        try t.feed(case.bytes);
+        try testing.expectError(case.refused, h.expectShown(&t));
+        try t.feed(case.back);
+        try h.expectShown(&t);
+    }
+    // Where a hidden one is, nobody sees.
+    h.screen.cursor.visible = false;
+    _ = try h.frame(&t);
+    try t.feed("\x1b[1;1H");
+    try h.expectShown(&t);
+}
+
+test "the check after an inline frame refuses a changed row above it and a cursor out of place" {
+    const prompt: Prompt = .{ .rows = 3 };
+    var h: Harness = try .init(testing.allocator, .{ .cols = 6, .rows = 2 }, .unicode);
+    defer h.deinit();
+    var t: Term = try .init(testing.allocator, .{ .cols = 6, .rows = 4 });
+    defer t.deinit();
+    t.setMeasure(.unicode);
+    try prompt.write(&t);
+    h.renderer.caps.scroll_detection = false;
+    try h.renderer.enter(&h.out.writer, .@"inline", .{});
+    try h.screen.write(0, 0, "x", .{}, .none);
+    h.screen.cursor = .{ .col = 1, .row = 1, .visible = true };
+    _ = try h.renderer.draw(&h.out.writer, &h.screen, &h.layers);
+    try t.feed(h.out.written());
+
+    // One row of the three went off the top to make room for the second.
+    try expectInline(&h.screen, &t, prompt, 2);
+    try testing.expectEqualStrings("b", t.screen().textAt(0, 0));
+    try testing.expectError(error.CursorRowDiffers, expectCursor(&h.screen, &t, 1));
+
+    try t.feed("\x1b[1;1H");
+    try testing.expectError(error.CursorColumnDiffers, expectInline(&h.screen, &t, prompt, 2));
+    // A letter over the prompt's, and one beside it.
+    try t.feed("z\x1b[4;2H");
+    try testing.expectError(error.RowAboveChanged, expectInline(&h.screen, &t, prompt, 2));
+    try t.feed("\x1b[1;1Hb\x1b[4;2H");
+    try expectInline(&h.screen, &t, prompt, 2);
+    try t.feed("\x1b[2;6Hz\x1b[4;2H");
+    try testing.expectError(error.RowAboveChanged, expectInline(&h.screen, &t, prompt, 2));
 }
 
 //=========================================================================
@@ -897,7 +1015,7 @@ const PictureRun = struct {
         try term.expectScreensEqual(&h.screen, run.before_graphics.screen());
         try run.before_graphics.feed(bytes[first..]);
         try run.whole.feed(bytes);
-        try term.expectScreensEqual(&h.screen, run.whole.screen());
+        try h.expectShown(&run.whole);
 
         // Every graphics command is counted, and none is written for a
         // terminal without the protocol.

@@ -1238,7 +1238,8 @@ The headline test is a round trip. Random grid operations are drawn, the bytes
 are fed to the emulator this package ships, and the grid it rebuilt is
 compared with the one that was drawn — cell by cell, covered columns included,
 because a grid compared as a string is exactly where a covered column goes
-missing. Four properties come out of the one generator: the terminal shows the
+missing — and the cursor with it, whether it shows, where and in what shape.
+Four properties come out of the one generator: the terminal shows the
 screen, a second draw writes nothing at all, a repaint recovers from a
 previous frame corrupted on purpose, and a terminal given one repaint of the
 final screen agrees with the terminal given every frame. All four run three
@@ -1248,7 +1249,7 @@ because the rule that repaints a drifting row exists for the case where the
 two disagree, and the protocol is the other way to settle it. The first three
 run again for an inline screen, taken at a cursor the prompt left somewhere
 down a taller terminal and growing and shrinking between frames, with the
-rows above it and the cursor below it at the end checked too. And once more
+rows above it checked after every frame and the cursor below it at the end. And once more
 across resizes: the terminal takes a new size first and keeps what fitted,
 frames drawn at the old size land after it, a drag passes through sizes the
 program never hears of, and the next frame at the size the program was told
