@@ -369,10 +369,14 @@ characters are among them, repaints every row. A `Session`'s screen is measured
 again when the measure changes: a grapheme that takes another width there keeps
 its place where it fits, over a blank to its right if it needs one, and is a
 blank otherwise, and nothing beside it moves.
-Under mode 2027 the models agree and the re-anchor is skipped. Where the
-terminal takes the text sizing protocol, the cluster goes out with its width
-stated instead, and the row is diffed like any other; `.explicit` states the
-width of everything but ASCII, and the terminal's own tables stop mattering.
+Under mode 2027 the models agree and the re-anchor is skipped. A character of
+two columns that its text selector narrows to one (a watch and U+FE0E) covers
+the column on its right until the selector is read, so its row is still written
+whole, and in the last column it goes out one column to the left and is pushed
+into place. Where the terminal takes the text sizing protocol, the cluster goes
+out with its width stated instead, and the row is diffed like any other;
+`.explicit` states the width of everything but ASCII, and the terminal's own
+tables stop mattering.
 
 **Wide graphemes are in the grid, not inferred at render time.** A wide
 cluster is a head and a covered column, always adjacent; overwriting either
