@@ -1268,6 +1268,36 @@ test "a picture that finds no memory leaves nothing of itself in it" {
     try testing.expect(fail_index > 2);
 }
 
+test "a picture on screen whose replacement is not sent is deleted by name, or placed again" {
+    for ([_]bool{ true, false }) |in_memory| for ([_]bool{ false, true }) |declared| {
+        var f: Fixture = try .init(testing.allocator, 20, 6);
+        defer f.deinit();
+        var sink: Writer.Discarding = .init(&.{});
+        const at: Layer = .{ .image = .fromRaw(7), .rect = .{ .cols = 2, .rows = 2 } };
+        _ = try f.layers.transmit(&sink.writer, .fromRaw(7), "pixels", .{});
+        try f.layers.declare(at);
+        try expect.equal(@as(u32, 1), (try f.draw()).placements);
+
+        // One writer collects in memory and finds none, the other fails.
+        var failing: testing.FailingAllocator = .init(testing.allocator, .{ .fail_index = 0 });
+        var memory: Writer.Allocating = .init(failing.allocator());
+        defer memory.deinit();
+        var blocked: Writer = .failing;
+        const w = if (in_memory) &memory.writer else &blocked;
+        try expect.failure(error.WriteFailed, f.layers.transmit(w, .fromRaw(7), "pixels", .{}));
+        try expect.equal(Image.State.failed, f.layers.image(.fromRaw(7)).?.state());
+
+        if (declared) try f.layers.declare(at);
+        try expect.equal(@as(u32, 1), (try f.draw()).placements);
+        try expect.equal(@as(usize, @intFromBool(!declared)), std.mem.count(u8, f.written(), "a=d"));
+        try expect.equal(@as(usize, @intFromBool(declared)), std.mem.count(u8, f.written(), "a=p"));
+        try expect.equal(@as(usize, @intFromBool(declared)), f.layers.count());
+        // And that settles it.
+        if (declared) try f.layers.declare(at);
+        try expect.equal(@as(usize, 0), (try f.draw()).bytes);
+    };
+}
+
 test "a frame that finds no memory leaves nothing of itself in it, and the next has all of it" {
     var fail_index: usize = 1;
     while (true) : (fail_index += 1) {

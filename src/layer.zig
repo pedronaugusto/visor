@@ -642,6 +642,7 @@ pub const Layers = struct {
     fn storeInline(l: *Layers, held: InlineImage, metadata: Image) Allocator.Error!void {
         try l.own_inline.ensureUnusedCapacity(l.gpa, 1);
         try l.record(metadata);
+        l.forgetShown(held.id);
         l.own_inline.appendAssumeCapacity(held);
         l.inline_dirty = true;
     }
@@ -872,10 +873,7 @@ pub const Layers = struct {
         });
 
         const before = marked(w);
-        errdefer {
-            l.find(id).?.undelivered();
-            l.unwritten(w, before);
-        }
+        errdefer l.undelivered(w, id, before);
         try l.endCut(w);
         try morse.graphics.transmit(w, .{
             .image = .{ .id = id },
@@ -885,11 +883,25 @@ pub const Layers = struct {
             .compressed = compressed,
             .quiet = if (how.answer) .answers else .silent,
         }, payload);
+        l.forgetShown(id);
         return payload.len;
     }
 
-    /// The record of an image sent, replacing the one under its id; the
-    /// terminal takes that image's placements down while it lands.
+    /// The command that sends `id` failed; it began at `before`. The image is
+    /// refused. A placement the terminal has under the id may stand or may be
+    /// gone, so its record is kept: the next frame places it again, or
+    /// deletes it when it is no longer declared.
+    fn undelivered(l: *Layers, w: *Writer, id: ImageId, before: ?usize) void {
+        l.find(id).?.undelivered();
+        l.unwritten(w, before);
+        for (l.shown.items) |layer| {
+            if (layer.image == id) l.replace_all = true;
+        }
+    }
+
+    /// The record of an image sent, replacing the one under its id. The
+    /// terminal takes that image's placements down as it lands, and their
+    /// records go once the command is written (`forgetShown`).
     fn record(l: *Layers, rec: Image) Allocator.Error!void {
         try l.reserveImage(rec.id);
         l.recordReserved(rec);
@@ -916,7 +928,6 @@ pub const Layers = struct {
             first.owed = l.takeDeparted(rec.id);
             l.own_images.appendAssumeCapacity(first);
         }
-        l.forgetShown(rec.id);
     }
 
     /// The picture put in shared memory and its name sent, or null when it
@@ -967,10 +978,7 @@ pub const Layers = struct {
         recorded.owed = l.find(id).?.owed;
         l.shared_objects.appendAssumeCapacity(recorded);
         const before = marked(w);
-        errdefer {
-            l.find(id).?.undelivered();
-            l.unwritten(w, before);
-        }
+        errdefer l.undelivered(w, id, before);
         try l.endCut(w);
         try morse.graphics.transmit(w, .{
             .image = .{ .id = id },
@@ -981,6 +989,7 @@ pub const Layers = struct {
             .size = .fromRaw(size),
             .quiet = if (how.answer or trying) .answers else .silent,
         }, object.name.slice());
+        l.forgetShown(id);
         return object.name.len;
     }
 

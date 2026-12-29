@@ -64,6 +64,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A reported size of no columns or no rows is a size not known, wherever it comes from: `Winsize.update` and `Session.handle` keep the one they have, and `Input.next` gives no `resize` event for it.
 - `widgets.Paragraph.scroll_columns` and `Markdown.scroll_columns` keep under each other what stands so unscrolled: a wide character, or a tab in code, that is only partly scrolled away leaves its columns still in view blank, in its style, where what followed it moved left over them.
 - `Layers.clear` takes pictures off by the protocol they were placed with, where the capabilities it is given have changed since.
+- A picture on the screen under an id whose next picture could not be sent, by `Layers.transmit` or `transmitPrepared`, is deleted by the next frame when it is no longer declared, and placed again when it is.
 - `Layers.deleteImage` before the terminal has answered for the picture: the answer, when it comes, says nothing about a picture sent since under the same id, nor about shared memory. Each picture is settled by its own.
 
 ## [0.7.1] - 2026-12-27
