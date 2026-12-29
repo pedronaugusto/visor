@@ -1505,6 +1505,43 @@ test "clearing inline pictures blanks their cells, erased where the terminal has
     }
 }
 
+test "clearing goes by the protocol the pictures were placed with, whatever the capabilities say since" {
+    const layer: Layer = .{ .image = .fromRaw(7), .placement = .fromRaw(3), .rect = .{ .col = 1, .row = 0, .cols = 2, .rows = 2 } };
+    // Placed by id, they are deleted by id.
+    for ([_]Caps.Pictures{ .cells, .sixel, .iterm }) |since| {
+        var f: Fixture = try .init(testing.allocator, 8, 4);
+        defer f.deinit();
+        try f.layers.declare(layer);
+        _ = try f.draw();
+        var caps = f.renderer.capabilities();
+        caps.picture_protocol = since;
+        try f.renderer.setCaps(&f.out.writer, caps);
+        f.out.clearRetainingCapacity();
+        try f.layers.clear(&f.out.writer, f.renderer.capabilities());
+        try expect.equal(@as(usize, 1), std.mem.count(u8, f.written(), "a=d"));
+        try testing.expect(std.mem.find(u8, f.written(), "i=7") != null);
+        try testing.expect(std.mem.find(u8, f.written(), "p=3") != null);
+        try expect.equal(@as(usize, 0), f.layers.count());
+        // Deleted once.
+        _ = try f.draw();
+        try testing.expect(std.mem.find(u8, f.written(), "a=d") == null);
+    }
+    // Painted into cells, they are erased from them.
+    for ([_]Caps.Pictures{ .cells, .kitty }) |since| {
+        var f = try inlineFixture(.sixel);
+        defer f.deinit();
+        try f.layers.declare(layer);
+        _ = try f.draw();
+        var caps = f.renderer.capabilities();
+        caps.picture_protocol = since;
+        caps.ech = true;
+        try f.renderer.setCaps(&f.out.writer, caps);
+        f.out.clearRetainingCapacity();
+        try f.layers.clear(&f.out.writer, f.renderer.capabilities());
+        try testing.expectEqualStrings("\x1b[0m\x1b[1;2H\x1b[2X\x1b[2;2H\x1b[2X", f.written());
+    }
+}
+
 test "inline pictures reject malformed pixels before replacing a usable image" {
     var f = try inlineFixture(.sixel);
     defer f.deinit();

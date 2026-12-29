@@ -1375,11 +1375,14 @@ pub const Layers = struct {
 
     /// Takes every placement off the screen, keeping the images. What a
     /// program writes when it leaves a view it will come back to.
+    ///
+    /// They go by the protocol they were placed with, whatever `caps` say of
+    /// pictures by now.
     pub fn clear(l: *Layers, w: *Writer, caps: Caps) Writer.Error!void {
         const before = marked(w);
         errdefer l.unwritten(w, before);
         try l.endCut(w);
-        if (caps.pictures() == .kitty) {
+        if ((l.protocol orelse caps.pictures()) == .kitty) {
             for (l.shown.items) |was| try writeDelete(w, was);
         } else {
             l.pen_moved = true;
