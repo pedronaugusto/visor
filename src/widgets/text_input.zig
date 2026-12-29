@@ -586,7 +586,8 @@ pub const TextInput = struct {
             try b.replace(@min(to, b.own_cursor), @max(to, b.own_cursor), "", kind);
         }
 
-        /// Replaces the whole text, as one edit that can be undone.
+        /// Replaces the whole text, as one edit that can be undone. An empty
+        /// text replaced by nothing is no edit.
         pub fn replaceAll(b: *Buffer, bytes: []const u8) std.mem.Allocator.Error!void {
             try b.replace(0, b.own_text.items.len, bytes, .other);
         }
@@ -699,7 +700,12 @@ pub const TextInput = struct {
 
         /// `text[from..to]` replaced by `bytes`, which may be part of the
         /// text, recorded first. Nothing changes when an allocation fails.
+        /// Nothing replaced by nothing is no edit, and ends the one being made.
         fn replace(b: *Buffer, from: usize, to: usize, bytes: []const u8, kind: Kind) std.mem.Allocator.Error!void {
+            if (from == to and bytes.len == 0) {
+                b.endEdit();
+                return;
+            }
             const own = visor.aliasOffset(b.own_text.items, bytes);
             try b.own_text.ensureUnusedCapacity(b.gpa, bytes.len -| (to - from));
             const put = if (own) |offset| b.own_text.items[offset..][0..bytes.len] else bytes;
@@ -1490,6 +1496,25 @@ test "a reset or a whole replacement that cannot allocate changes nothing" {
     }
     try testing.expect(try b.undo());
     try testing.expectEqualStrings("abc", b.text());
+}
+
+test "an empty text replaced by nothing is no edit" {
+    var b: Edited = .init(testing.allocator);
+    defer b.deinit();
+    try b.replaceAll("");
+    try testing.expect(!b.canUndo());
+    // What was undone can still be redone.
+    try b.insert("a");
+    try testing.expect(try b.undo());
+    try b.replaceAll("");
+    try testing.expect(!b.canUndo());
+    try testing.expect(try b.redo());
+    try testing.expectEqualStrings("a", b.text());
+    // Clearing a text that is not empty is an edit, once.
+    try b.replaceAll("");
+    try b.replaceAll("");
+    try testing.expect(try b.undo());
+    try testing.expectEqualStrings("a", b.text());
 }
 
 test "undoing a whole replacement puts the selection back" {
