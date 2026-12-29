@@ -453,8 +453,10 @@ pub const TextInput = struct {
             b.* = undefined;
         }
 
-        /// The text, borrowed until the next edit, which may be given it: a
-        /// part of the text can be inserted, or can replace the whole.
+        /// The text, borrowed until the next call that edits, undo and redo
+        /// among them, also one that fails: that leaves the text as it was,
+        /// and may have moved it. The call may be given it: a part of the text
+        /// can be inserted, or can replace the whole.
         pub fn text(b: *const Buffer) []const u8 {
             return b.own_text.items;
         }
@@ -471,8 +473,8 @@ pub const TextInput = struct {
             return .{ .start = @min(anchor, b.own_cursor), .end = @max(anchor, b.own_cursor) };
         }
 
-        /// The selected text, empty when nothing is, borrowed until the
-        /// next edit: what a program copies.
+        /// The selected text, empty when nothing is, borrowed as `text` is:
+        /// what a program copies.
         pub fn selectedText(b: *const Buffer) []const u8 {
             const sel = b.selection() orelse return "";
             return b.own_text.items[sel.start..sel.end];
