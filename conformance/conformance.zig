@@ -687,6 +687,42 @@ test "cells the program drew apart stay apart on the second emulator, where it w
     _ = try h.frame(o);
 }
 
+test "a character its text selector narrows is in its column on the second emulator" {
+    // The emulator prints the watch in two columns and gives one back when
+    // the selector comes. In the last column the watch alone would wrap, and
+    // anywhere else it takes the cell on its right.
+    const gpa = testing.allocator;
+    const watch = "\u{231a}\u{fe0e}";
+    const rows = [_][]const []const u8{
+        &.{ "a", watch, "b", "c", "d", watch },
+        &.{ "a", "b", "c", "\u{4e2d}", watch },
+        &.{ "a", "b", "c", watch, watch, "\u{2b50}\u{fe0e}" },
+        &.{ "a", "b", "\u{1f469}\u{200d}", "d", watch },
+        &.{ "z", "z", "z", "z", "z", "z" },
+    };
+    var h: Harness = try .init(gpa, .{ .cols = 6, .rows = rows.len }, .unicode);
+    defer h.deinit();
+    const o = try Oracle.init(gpa, h.screen.dimensions(), .unicode);
+    defer o.deinit();
+    try h.enter(o);
+    for (rows, 0..) |cells, row| {
+        var col: u16 = 0;
+        for (cells) |g| {
+            try h.screen.write(col, @intCast(row), g, .{}, .none);
+            col += visor.graphemeWidth(g, .unicode);
+        }
+        try expect.equal(@as(u16, 6), col);
+    }
+    _ = try h.frame(o);
+    try expect.equal(@as(usize, 0), (try h.frame(o)).bytes);
+    // Written over a letter whose neighbour does not change, and in the last
+    // column of a row that is otherwise as it was.
+    try h.screen.write(1, 4, watch, .{ .bold = true }, .none);
+    _ = try h.frame(o);
+    try h.screen.write(5, 4, watch, .{ .bg = .ansi(.red) }, .none);
+    _ = try h.frame(o);
+}
+
 test "measured by codepoint, a cluster of wide codepoints is in the cells the terminal gives each" {
     // The woman, the joiner and the rocket: the emulator measuring by
     // codepoint puts the woman and the joiner in two columns and the rocket

@@ -1233,13 +1233,15 @@ pub const Renderer = struct {
     /// is a scan of one bit per cell. The caller scans only damage while the
     /// previous row is trusted, and the whole row while it is not. Where the
     /// terminal measures clusters the way this package does, or is told the
-    /// width of every cluster it could disagree about, only wide cells matter.
+    /// width of every cluster it could disagree about, only wide cells matter,
+    /// and the narrow ones that cover the next column while they are written
+    /// (`outgrows`).
     fn rowDrifts(comptime fit: Profile, s: *const Screen, caps: Caps, row: u16, first: u16, last: u16) bool {
         const agree = widthsAgree(caps);
-        for (stored.row(s, row)[first .. @as(usize, last) + 1]) |raw| {
-            const c = visibleAs(fit, raw, caps);
+        for (stored.row(s, row)[first .. @as(usize, last) + 1]) |*raw| {
+            const c = visibleAs(fit, raw.*, caps);
             if (c.width() != 1) return true;
-            if (!agree and c.shape.drift) return true;
+            if (c.shape.drift and (!agree or outgrows(c, stored.shownText(s, raw), caps))) return true;
         }
         return false;
     }
@@ -1379,7 +1381,7 @@ pub const Renderer = struct {
                 col += 1;
                 continue;
             }
-            const text: []const u8 = if (cells[col].isTail()) " " else stored.textOf(s, &cells[col]);
+            const text = stored.shownText(s, &cells[col]);
             cost += sizedTextCost(c, text, caps);
             col += c.width();
             if (caps.rep and repeatable(c, text, caps)) {
@@ -1497,7 +1499,8 @@ pub const Renderer = struct {
             to + 1;
         var cost: usize = 0;
         var col = from;
-        while (col <= to) {
+        var end = to;
+        while (col <= end) {
             const c = visibleAs(fit, cells[col], caps);
             if (c.isTail()) {
                 col += 1;
@@ -1505,7 +1508,7 @@ pub const Renderer = struct {
             }
             cost += r.moveCost(state, col, row);
             if (erase_tail and col == erase_from) {
-                const blanks = to - col + 1;
+                const blanks = end - col + 1;
                 if (erases(blanks, caps)) {
                     cost += setStyleCost(r, state, .{});
                     cost += setLinkCost(state, s, .none, caps);
@@ -1514,17 +1517,24 @@ pub const Renderer = struct {
             }
             cost += setStyleCost(r, state, c.style);
             cost += setLinkCost(state, s, c.link, caps);
-            const text: []const u8 = if (cells[col].isTail()) " " else stored.textOf(s, &cells[col]);
+            const text = stored.shownText(s, &cells[col]);
             if (c.isScaled() or toldWidth(c, caps)) {
                 cost += sizedTextCost(c, text, caps);
             } else cost += switch (r.landing(fit, s, row, col, c, text, caps)) {
                 .plain => text.len,
+                .blank => 1,
                 .by_codepoint => apartCost(text),
                 .apart_from => |left| r.writeApartCost(fit, state, s, row, left, col, c, text),
+                .pushed => |at| {
+                    cost += r.writePushedCost(fit, state, s, row, at, col);
+                    col = at.from;
+                    end = at.first - 1;
+                    continue;
+                },
             };
             col += c.width();
             if (caps.rep and repeatable(c, text, caps)) {
-                const same = sameRunLen(fit, cells, col, to, visibleAs(fit, c, caps), caps);
+                const same = sameRunLen(fit, cells, col, end, visibleAs(fit, c, caps), caps);
                 if (repeats(same)) {
                     cost += morse.cost.repeatChar(same);
                     col += same;
@@ -1569,7 +1579,7 @@ pub const Renderer = struct {
                 col += 1;
                 continue;
             }
-            const text: []const u8 = if (cells[col].isTail()) " " else stored.textOf(s, &cells[col]);
+            const text = stored.shownText(s, &cells[col]);
             cost += sizedTextCost(c, text, caps);
             if (cost > limit) return true;
             col += c.width();
@@ -1747,7 +1757,8 @@ pub const Renderer = struct {
         else
             to + 1;
         var col = from;
-        while (col <= to) {
+        var end = to;
+        while (col <= end) {
             const c = visibleAs(fit, cells[col], caps);
             if (c.isTail()) {
                 // Covered by a grapheme written elsewhere: the cell is never
@@ -1758,7 +1769,7 @@ pub const Renderer = struct {
             }
             try r.moveTo(out, col, row, stats);
             if (erase_tail and col == erase_from) {
-                const blanks = to - col + 1;
+                const blanks = end - col + 1;
                 if (erases(blanks, caps)) {
                     try r.setStyle(out, .{}, stats);
                     try r.setLink(out, s, .none, stats);
@@ -1776,8 +1787,8 @@ pub const Renderer = struct {
             {
                 var bytes: [256]u8 = undefined;
                 var n: usize = 0;
-                while (col <= to and n < bytes.len) {
-                    if (erase_tail and col == erase_from and erases(to - col + 1, caps)) break;
+                while (col <= end and n < bytes.len) {
+                    if (erase_tail and col == erase_from and erases(end - col + 1, caps)) break;
                     const next = visibleAs(fit, cells[col], caps);
                     if (next.shape.kind != .narrow or next.isScaled() or !next.text.isAscii() or
                         next.link != c.link or !cellmod.sameBytes(Style, &next.style, &c.style)) break;
@@ -1790,9 +1801,7 @@ pub const Renderer = struct {
                 r.advance(col, row);
                 continue;
             }
-            // A covered cell shown as a blank is a space, whatever the head
-            // it carried the text of.
-            const text: []const u8 = if (cells[col].isTail()) " " else stored.textOf(s, &cells[col]);
+            const text = stored.shownText(s, &cells[col]);
             if (c.isScaled()) {
                 try morse.textSize(out, textSizeOf(c), text);
                 stats.scaled += 1;
@@ -1801,17 +1810,25 @@ pub const Renderer = struct {
                 stats.told += 1;
             } else switch (r.landing(fit, s, row, col, c, text, caps)) {
                 .plain => try out.writeAll(text),
+                .blank => try out.writeByte(' '),
                 .by_codepoint => {
                     try morse.unicodeCore.set(out, false);
                     try out.writeAll(text);
                     try morse.unicodeCore.set(out, true);
                 },
                 .apart_from => |left| try r.writeApart(fit, out, s, row, left, col, c, text, stats),
+                .pushed => |at| {
+                    try r.writePushed(fit, out, s, row, at, col, stats);
+                    // What is left of the clusters is then the last to go out.
+                    col = at.from;
+                    end = at.first - 1;
+                    continue;
+                },
             }
             stats.cells += 1;
             col += c.width();
             if (caps.rep and repeatable(c, text, caps)) {
-                const same = sameRunLen(fit, cells, col, to, visibleAs(fit, c, caps), caps);
+                const same = sameRunLen(fit, cells, col, end, visibleAs(fit, c, caps), caps);
                 if (repeats(same)) {
                     try morse.repeatChar(out, same);
                     stats.cells += same;
@@ -1829,12 +1846,14 @@ pub const Renderer = struct {
     /// then the left cell again, written to the left of the cluster, which
     /// joins nothing to it; and the cursor put past the cluster. The left
     /// cell goes out as it went the first time, mode 2027 off around it when
-    /// that kept it from its own left neighbour.
+    /// that kept it from its own left neighbour. One that covers the next
+    /// column while it is written (`outgrows`) would take the cluster with
+    /// it, and is left blank.
     fn writeApart(r: *Renderer, comptime fit: Profile, out: *Writer, s: *Screen, row: u16, left: u16, col: u16, c: Cell, text: []const u8, stats: *Stats) Error!void {
         const caps = r.caps;
         const cells = stored.row(s, row);
         const lc = visibleAs(fit, cells[left], caps);
-        const held = stored.textOf(s, &cells[left]);
+        const held = heldBeside(lc, stored.textOf(s, &cells[left]), caps);
         try r.moveTo(out, left, row, stats);
         try r.setStyle(out, lc.style, stats);
         try r.setLink(out, s, .none, stats);
@@ -1864,7 +1883,7 @@ pub const Renderer = struct {
         const caps = r.caps;
         const cells = stored.row(s, row);
         const lc = visibleAs(fit, cells[left], caps);
-        const held = stored.textOf(s, &cells[left]);
+        const held = heldBeside(lc, stored.textOf(s, &cells[left]), caps);
         var cost = r.moveCost(state, left, row);
         cost += setStyleCost(r, state, lc.style);
         cost += setLinkCost(state, s, .none, caps);
@@ -1883,8 +1902,100 @@ pub const Renderer = struct {
         return cost;
     }
 
+    /// The clusters from `at.first` to the last column, `col`, each of which
+    /// is wider while it is written than its cell (`outgrows`): written one
+    /// column to the left, where the last of them has the room, and then
+    /// pushed right by a character inserted before them. The cells from
+    /// `at.from` to `at.first` were written over, and the caller writes them
+    /// again; the cursor is left at the inserted column.
+    ///
+    /// A terminal that keeps the cluster in two columns, selector or not,
+    /// pushes half of it out of the row, and shows the column blank. None
+    /// wraps, so no other row is touched.
+    fn writePushed(r: *Renderer, comptime fit: Profile, out: *Writer, s: *Screen, row: u16, at: Landing.Pushed, col: u16, stats: *Stats) Error!void {
+        const caps = r.caps;
+        const cells = stored.row(s, row);
+        const start = at.first - 1;
+        if (at.from != start) {
+            // Nothing is left there for the first of them to join.
+            try r.moveTo(out, at.from, row, stats);
+            try r.setStyle(out, .{}, stats);
+            try r.setLink(out, s, .none, stats);
+            try out.splatByteAll(' ', start - at.from);
+            r.advance(start, row);
+        }
+        try r.moveTo(out, start, row, stats);
+        for (cells[at.first .. @as(usize, col) + 1]) |*raw| {
+            const c = visibleAs(fit, raw.*, caps);
+            try r.setStyle(out, c.style, stats);
+            try r.setLink(out, s, c.link, stats);
+            try out.writeAll(stored.textOf(s, raw));
+            stats.cells += 1;
+        }
+        // Where the widths may differ, the cursor may be waiting to wrap.
+        r.own_cursor = if (widthsAgree(caps)) .{ .col = col, .row = row } else null;
+        try r.moveTo(out, start, row, stats);
+        try morse.insertChars(out, 1);
+    }
+
+    /// The counted twin of `writePushed`.
+    fn writePushedCost(r: *Renderer, comptime fit: Profile, state: *CostState, s: *Screen, row: u16, at: Landing.Pushed, col: u16) usize {
+        const caps = r.caps;
+        const cells = stored.row(s, row);
+        const start = at.first - 1;
+        var cost: usize = 0;
+        if (at.from != start) {
+            cost += r.moveCost(state, at.from, row);
+            cost += setStyleCost(r, state, .{});
+            cost += setLinkCost(state, s, .none, caps);
+            cost += start - at.from;
+            r.advanceCost(state, start, row);
+        }
+        cost += r.moveCost(state, start, row);
+        for (cells[at.first .. @as(usize, col) + 1]) |*raw| {
+            const c = visibleAs(fit, raw.*, caps);
+            cost += setStyleCost(r, state, c.style);
+            cost += setLinkCost(state, s, c.link, caps);
+            cost += stored.textOf(s, raw).len;
+        }
+        state.cursor = if (widthsAgree(caps)) .{ .col = col, .row = row } else null;
+        cost += r.moveCost(state, start, row);
+        return cost + morse.cost.insertChars(1);
+    }
+
+    /// How the clusters that end in the last column, `col`, go out when the
+    /// one there is wider while it is written than its cell (`outgrows`):
+    /// pushed there from the left, together with every such cluster beside
+    /// it, or left blank where that cannot be done.
+    ///
+    /// It takes a column to the left that can be written after them, so a row
+    /// that is nothing but such clusters, a screen one column wide among
+    /// them, has none. Nor has one whose cell there is scaled, which other
+    /// rows hold too, nor one where two of them would join. And where the
+    /// terminal keeps such a cluster in two columns, more than one of them
+    /// would run past the end of the row.
+    fn pushedTo(comptime fit: Profile, s: *Screen, row: u16, col: u16, caps: Caps) Landing {
+        const cells = stored.row(s, row);
+        var first = col;
+        while (first > 0) : (first -= 1) {
+            const c = visibleAs(fit, cells[first - 1], caps);
+            if (!outgrows(c, stored.shownText(s, &cells[first - 1]), caps)) break;
+            if (textmod.joinsCell(stored.textOf(s, &cells[first - 1]), stored.textOf(s, &cells[first]))) return .blank;
+        }
+        if (first == 0 or (first != col and !widthsAgree(caps))) return .blank;
+        var from = headAt(fit, cells, first - 1, caps) orelse return .blank;
+        if (from == first - 1 and from > 0) {
+            // They go out beside the cell before that one, and must not join it.
+            if (headAt(fit, cells, from - 1, caps)) |before| {
+                if (textmod.joinsCell(stored.shownText(s, &cells[before]), stored.textOf(s, &cells[first]))) from = before;
+            }
+        }
+        return .{ .pushed = .{ .from = from, .first = first } };
+    }
+
     /// How the cluster at `col` goes out so that it lands in its own cell.
     fn landing(r: *const Renderer, comptime fit: Profile, s: *Screen, row: u16, col: u16, c: Cell, text: []const u8, caps: Caps) Landing {
+        if (col + 1 == r.dimensions().cols and outgrows(c, text, caps)) return pushedTo(fit, s, row, col, caps);
         if (r.marksApart(c, text)) return .by_codepoint;
         const left = joinedTo(fit, s, row, col, c, text, caps) orelse return .plain;
         if (apartFits(c, text, caps)) return .by_codepoint;
@@ -2565,6 +2676,31 @@ fn codepointsWidth(text: []const u8, caps: Caps) u16 {
     return textmod.graphemeWidth(text, .{ .method = .wcwidth, .ambiguous = caps.ambiguous });
 }
 
+/// Whether a cluster of one column begins with a codepoint of two: a
+/// character with both presentations and the selector for its text one, a
+/// watch and U+FE0E. A terminal prints codepoint by codepoint, so the
+/// character covers the next column, or wraps from the last one, before the
+/// selector narrows it. Where the width is told, none does.
+fn outgrows(c: Cell, text: []const u8, caps: Caps) bool {
+    if (!c.shape.drift or c.width() != 1 or c.isScaled() or toldWidth(c, caps)) return false;
+    const len = std.unicode.utf8ByteSequenceLength(text[0]) catch return false;
+    return len < text.len and codepointsWidth(text[0..len], caps) > 1;
+}
+
+/// What the cell to the left of a cluster is written again with
+/// (`Renderer.writeApart`): its text, or a space for one that would cover the
+/// cluster's column.
+fn heldBeside(c: Cell, text: []const u8, caps: Caps) []const u8 {
+    return if (outgrows(c, text, caps)) " " else text;
+}
+
+/// Where the cell that covers `col` begins, or null when it is a scaled one.
+fn headAt(comptime fit: Profile, cells: []const Cell, col: u16, caps: Caps) ?u16 {
+    const c = visibleAs(fit, cells[col], caps);
+    if (c.isScaled()) return null;
+    return if (c.isTail()) col - 1 else col;
+}
+
 /// Where the cell begins that a terminal measuring clusters would join the
 /// cluster at `col` to, when it would.
 fn joinedTo(comptime fit: Profile, s: *Screen, row: u16, col: u16, c: Cell, text: []const u8, caps: Caps) ?u16 {
@@ -2574,16 +2710,19 @@ fn joinedTo(comptime fit: Profile, s: *Screen, row: u16, col: u16, c: Cell, text
     var left = col - 1;
     // The covered column of a wide cluster: the cluster is in its head.
     if (visibleAs(fit, cells[left], caps).isTail() and left > 0) left -= 1;
-    const held: []const u8 = if (cells[left].isTail()) " " else stored.textOf(s, &cells[left]);
+    const held = stored.shownText(s, &cells[left]);
     if (!textmod.joinsCell(held, text)) return null;
     return left;
 }
 
-/// How a cluster is written so that a terminal measuring clusters keeps it
-/// in a cell of its own.
+/// How a cluster is written so that the terminal shows it in a cell of its
+/// own.
 const Landing = union(enum) {
     /// As it is.
     plain,
+    /// As a space: a cluster in the last column that no order of writing
+    /// lands there (`Renderer.pushedTo`).
+    blank,
     /// With mode 2027 off around it (`Renderer.marksApart`, `joinsApart`).
     by_codepoint,
     /// Where nothing is left of it to join, and the cell on its left, which
@@ -2592,6 +2731,17 @@ const Landing = union(enum) {
     /// columns than its cell, so mode 2027 off cannot keep the two apart. A
     /// left cell written with a scale joins nothing.
     apart_from: u16,
+    /// One column to the left and then pushed right
+    /// (`Renderer.writePushed`): a cluster in the last column that is wider
+    /// while it is written.
+    pushed: Pushed,
+
+    const Pushed = struct {
+        /// The first column to write again after them.
+        from: u16,
+        /// The first of the clusters that end in the last column.
+        first: u16,
+    };
 };
 
 /// How many cells from `col` show exactly `same`, stopping at `to`.
@@ -4898,6 +5048,124 @@ test "a cluster that would join the cell on its left, and is more than marks, re
         try expect.equal(@as(u32, 1), stats.rejoined);
         // and drawn again unchanged, nothing
         try f.expectBytes("");
+    }
+}
+
+test "a character its text selector narrows lands in the last column" {
+    // A terminal prints codepoint by codepoint: the watch alone does not fit
+    // there and would go to the next row before its selector is read.
+    const watch = "\u{231a}\u{fe0e}";
+    const rows = [_][]const []const u8{
+        &.{ "a", "b", "c", "d", "e", watch },
+        &.{ "a", "b", "c", "\u{4e2d}", watch },
+        &.{ "a", "b", "c", "d", watch, "\u{2b50}\u{fe0e}" },
+        &.{ " ", " ", " ", " ", " ", watch },
+        // It would join the cell two before it, were it written beside that.
+        &.{ "a", "b", "\u{1f469}\u{200d}", "d", watch },
+        // The mark before it stays out of the watch it stands beside.
+        &.{ "a", "b", "c", watch, "\u{903}", watch },
+    };
+    const link_uri = "https://ziglang.org";
+    for (rows) |cells| {
+        var f: Fixture = try .init(testing.allocator, 6, 2);
+        defer f.deinit();
+        var t: Term = try .init(testing.allocator, f.screen.dimensions());
+        defer t.deinit();
+        t.setMeasure(.unicode);
+        const link = try f.screen.link(link_uri, "");
+        for (0..6) |col| try f.screen.write(@intCast(col), 1, "z", .{}, .none);
+        var col: u16 = 0;
+        for (cells, 0..) |g, i| {
+            try f.screen.write(col, 0, g, if (i % 2 == 0) .{ .bold = true } else .{}, if (i + 1 == cells.len) link else .none);
+            col += textmod.graphemeWidth(g, .unicode);
+        }
+        try expect.equal(@as(u16, 6), col);
+        const stats = try f.draw();
+        try expect.equal(f.written().len, stats.bytes);
+        try t.feed(f.written());
+        try term_mod.expectScreensEqual(&f.screen, t.screen());
+        try f.expectBytes("");
+        // The row under it holds, drawn again on its own as well.
+        try f.screen.write(0, 0, "x", .{}, .none);
+        _ = try f.draw();
+        try t.feed(f.written());
+        try term_mod.expectScreensEqual(&f.screen, t.screen());
+        // Both ways of writing it cost what they are priced at.
+        var ignored: Renderer.Stats = .{};
+        const r = &f.renderer;
+        const priced = try r.price(.rgb, &f.screen, 0, 0, 5, true);
+        var emitted: Writer.Discarding = .init(&.{});
+        try r.emitRow(.rgb, &emitted.writer, &f.screen, 0, 0, 5, true, &ignored);
+        try expect.equal(emitted.fullCount(), priced);
+    }
+}
+
+test "a character its text selector narrows leaves the cell on its right" {
+    var f: Fixture = try .init(testing.allocator, 8, 1);
+    defer f.deinit();
+    var t: Term = try .init(testing.allocator, f.screen.dimensions());
+    defer t.deinit();
+    t.setMeasure(.unicode);
+    for ("abcdefgh", 0..) |_, col| try f.screen.write(@intCast(col), 0, "abcdefgh"[col..][0..1], .{}, .none);
+    _ = try f.draw();
+    try t.feed(f.written());
+    try f.screen.write(2, 0, "\u{231a}\u{fe0e}", .{}, .none);
+    _ = try f.draw();
+    try t.feed(f.written());
+    try term_mod.expectScreensEqual(&f.screen, t.screen());
+    try testing.expectEqualStrings("d", t.screen().textAt(3, 0));
+}
+
+test "a character its text selector narrows lands in a window one column wide" {
+    const watch = "\u{231a}\u{fe0e}";
+    var at: u16 = 0;
+    while (at < 5) : (at += 1) {
+        var f: Fixture = try .init(testing.allocator, 5, 3);
+        defer f.deinit();
+        var t: Term = try .init(testing.allocator, f.screen.dimensions());
+        defer t.deinit();
+        t.setMeasure(.unicode);
+        for (0..15) |i| try f.screen.write(@intCast(i % 5), @intCast(i / 5), "z", .{}, .none);
+        _ = try f.draw();
+        try t.feed(f.written());
+        const window = f.screen.window().sub(.{ .col = at, .row = 0, .cols = 1, .rows = 2 });
+        _ = try window.print(&.{.{ .text = watch ++ watch }}, .{ .wrap = .grapheme });
+        try testing.expectEqualStrings(watch, f.screen.textAt(at, 0));
+        try testing.expectEqualStrings(watch, f.screen.textAt(at, 1));
+        _ = try f.draw();
+        try t.feed(f.written());
+        try term_mod.expectScreensEqual(&f.screen, t.screen());
+    }
+}
+
+test "a character the terminal cannot narrow in the last column leaves it blank, and the next row alone" {
+    const watch = "\u{231a}\u{fe0e}";
+    const cases = [_]struct { cells: []const []const u8, method: textmod.Method = .unicode, terminal: textmod.Measure = .unicode }{
+        .{ .cells = &.{watch} },
+        .{ .cells = &.{ watch, watch, watch } },
+        // Drawn for a terminal told its widths, on one that takes none and
+        // measures by codepoint: the watch keeps two columns.
+        .{ .cells = &.{watch}, .method = .explicit, .terminal = .wcwidth },
+        .{ .cells = &.{ "a", "b", watch }, .method = .explicit, .terminal = .wcwidth },
+    };
+    for (cases) |case| {
+        const cols: u16 = @intCast(case.cells.len);
+        var f: Fixture = try .init(testing.allocator, cols, 2);
+        defer f.deinit();
+        f.renderer.caps.width_method = case.method;
+        f.screen.measure = f.renderer.caps.measure();
+        var t: Term = try .init(testing.allocator, f.screen.dimensions());
+        defer t.deinit();
+        t.setMeasure(case.terminal);
+        for (0..cols) |col| try f.screen.write(@intCast(col), 1, "z", .{}, .none);
+        _ = try f.draw();
+        try t.feed(f.written());
+        for (case.cells, 0..) |g, col| try f.screen.write(@intCast(col), 0, g, .{}, .none);
+        _ = try f.draw();
+        try t.feed(f.written());
+        for (case.cells[0 .. cols - 1], 0..) |g, col| try testing.expectEqualStrings(g, t.screen().textAt(@intCast(col), 0));
+        try testing.expectEqualStrings(" ", t.screen().textAt(cols - 1, 0));
+        for (0..cols) |col| try testing.expectEqualStrings("z", t.screen().textAt(@intCast(col), 1));
     }
 }
 

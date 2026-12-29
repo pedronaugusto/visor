@@ -111,6 +111,11 @@ pub const internal = struct {
         if (!c.text.isPooled()) return c.text.inlineSlice().?;
         return s.graphemes.bytes.items[c.text.offset().?.raw()..][0..c.text.length().raw()];
     }
+    /// What a cell shows when it is drawn on its own: its text, and a space
+    /// for a covered one, whatever the head it carried the text of.
+    pub fn shownText(s: *const Screen, c: *const StoredCell) []const u8 {
+        return if (c.isTail()) " " else textOf(s, c);
+    }
     pub fn target(s: *const Screen, link: @TypeOf(@as(StoredCell, .{}).link)) ?pool.Target {
         return s.links.get(link);
     }
