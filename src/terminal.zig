@@ -365,10 +365,11 @@ pub const Terminal = struct {
     /// and `present`.
     ///
     /// Nothing is taken as the other program found it. Reports it left on are
-    /// turned off, its scrolling region is undone, a sequence or a link it left
-    /// unfinished is ended, and what was typed and not read is thrown away. The mode `close` puts back is still the one `open`
-    /// found. The pictures went with the screen and `layers` holds none: the
-    /// program transmits them again.
+    /// turned off, its scrolling region is undone, a control string or a link
+    /// it left unfinished is ended, and what was typed and not read is thrown
+    /// away. The mode `close` puts back is still the one `open` found. The
+    /// pictures went with the screen and `layers` holds none: the program
+    /// transmits them again.
     ///
     /// After an error the terminal is still lent, and this may be tried again.
     pub fn takeBack(t: *Terminal, io: Io) TakeBackError!void {

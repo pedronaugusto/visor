@@ -517,7 +517,7 @@ pub fn WindowApi(comptime screen_module: type) type {
             /// its indentation. Under `.none` the rest of a line that does not fit
             /// is dropped, in the segments after it too, up to the newline that
             /// begins the next row. Under the other two a cluster wider than the
-            /// window has a row of its own, the one `text.wrap` gives it, left as
+            /// window has a row of its own, the one `wrap` gives it, left as
             /// it was, and `overflow` is true.
             pub fn print(w: Window, segments: []const Segment, options: PrintOptions) Screen.DrawError!Print {
                 var run: PrintRun = .{ .at = .{ .col = options.col, .row = options.row } };

@@ -604,7 +604,7 @@ test "a resize wakes the wait and carries the size and pixels the system has now
     // A size nobody knows is no event.
     try pair.resize(testing.io, .{ .rows = 0, .cols = 0 });
     try std.posix.raise(.WINCH);
-    try expect.equal(@as(?morse.Event, null), try in.next(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(20), .clock = .awake } }));
+    try expect.equal(null, try in.next(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(20), .clock = .awake } }));
 
     // For a loop of its own: the same wake, asked without blocking.
     try std.posix.raise(.WINCH);
