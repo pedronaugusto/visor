@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
 ### Added
 
 - `widgets.Line.segments`, a paragraph's line as runs in styles and links of their own, in place of `text`. The runs wrap, scroll and align as the one text they make: a word that goes on in the next run is not broken where they meet.
@@ -32,6 +34,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `wrap` by word, and with it `wrapClusters`, `RowsOf`, `EscapedText.rows`, `widgets.Paragraph` and `Markdown`, begins a word longer than the whole row where it stands, beside the word before it, as `Window.print` does: `a bcdef` in four columns is `a bc` and `def`, where it was `a`, `bcde` and `f`. This changes what is drawn for such text, in as many rows or fewer. The rows `wrap` counts are the rows `Window.print` fills at every width of at least one column.
 - `Markdown.Document.text()` has a newline after each line of code, outside every block and span, so that a run of code is one range of it.
+- Pins aegis 0.7.0, morse 0.11.0, conduit 0.14.0, reactor 0.13.0, warp 0.8.0, xenoglyph 0.8.0, datapad 0.3.0 and aperture 0.3.0.
 
 ### Breaking
 
@@ -1137,7 +1140,8 @@ checks them with, and a second module of widgets drawn on the grid.
   the spacing anyway and placed the later parts past the edge. Positions are
   clamped to the area, and a part with no room left is empty.
 
-[Unreleased]: https://github.com/pedronaugusto/visor/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/pedronaugusto/visor/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/pedronaugusto/visor/compare/v0.7.1...v0.8.0
 [0.6.0]: https://github.com/pedronaugusto/visor/compare/v0.5.9...v0.6.0
 [0.5.9]: https://github.com/pedronaugusto/visor/compare/v0.5.8...v0.5.9
 [0.5.8]: https://github.com/pedronaugusto/visor/compare/v0.5.7...v0.5.8

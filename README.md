@@ -13,7 +13,7 @@ never imports it.
 Requires Zig 0.17.1.
 
 ```sh
-zig fetch --save "git+https://github.com/pedronaugusto/visor#v0.7.1"
+zig fetch --save "git+https://github.com/pedronaugusto/visor#v0.8.0"
 ```
 
 ```zig
