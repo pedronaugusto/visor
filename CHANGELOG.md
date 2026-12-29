@@ -47,6 +47,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Renderer.leave`, `Session.leave` and the next frame, after a frame or a `leave` whose write failed, first end the control string and the link it may have been cut in. After a picture whose write failed, the next command or frame ends that.
 - A frame, a picture sent and a picture freed that find no memory leave nothing of themselves in the writer when it is an `Io.Writer.Allocating`, as `Terminal.writer` is. A frame that failed so takes no rows for an inline screen and prints none above it.
 - Text fed to a `Term` in pieces leaves the screen and the cursor it leaves fed whole, wherever it is cut, under every width method: a mark, a joiner, a selector or the second half of a flag that arrives later goes into the cell of the cluster it goes on from.
+- `Term.feed` that finds no memory holds nothing back for the next one, and its doc says what was acted on.
 - `Term` prints codepoint by codepoint, as terminals do. A flag printed beside a cell that holds one regional indicator gives that cell its first half and keeps the second in a cell of its own, and a mark after bytes that are not UTF-8 stays with the replacement character.
 - `Window.print` gives a cluster wider than the window the row `wrap` gives it, with no empty row before it, and `overflow` is true. In `wrap`, characters that take no column before such a cluster are on its row.
 - `Layout.fitCount` of parts of no cells along the longest axis is 65535, the most there are.

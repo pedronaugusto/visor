@@ -165,8 +165,16 @@ pub const Term = struct {
     /// is shown as far as it has come, and what arrives of it later goes into
     /// the same cell, as it does on a terminal, which prints codepoint by
     /// codepoint.
+    ///
+    /// On `OutOfMemory` the bytes before the one that needed memory have been
+    /// acted on, and that one, the ones after it and what was held are
+    /// dropped. So do not feed the same bytes again: the first of them would
+    /// be acted on twice. The terminal can still be read, fed and given back,
+    /// but it does not show what the bytes make of it: a program that has to
+    /// know feeds all of them to another.
     pub fn feed(t: *Term, bytes: []const u8) Allocator.Error!void {
         defer t.assertCursor();
+        errdefer t.own_pending.clearRetainingCapacity();
         if (t.own_pending.items.len != 0) {
             try t.own_pending.appendSlice(t.gpa, bytes);
             const held = try t.own_pending.toOwnedSlice(t.gpa);
@@ -1527,6 +1535,42 @@ test "a graphics command is recorded and draws nothing" {
     try expect.equal(@as(usize, 1), t.own_graphics.items.len);
     try testing.expectEqualStrings("Ga=p,i=1,p=1", t.own_graphics.items[0]);
     try testing.expectEqualStrings("c", textAt(&t, 2, 0));
+}
+
+test "after a feed that finds no memory nothing is held, and the terminal reads what comes next" {
+    const first = "\x1b[1;2";
+    const rest = "Hab\x1b]66;w=2;\u{1f469}\u{200d}\u{1f680}\x1b\\\x1b]8;;https://ziglang.org\x1b\\c\u{1f469}\u{200d}\u{1f680}\x1b_Ga=d\x1b\\\x1b[1";
+    var failed: usize = 0;
+    while (true) : (failed += 1) {
+        var t: Term = try .init(testing.allocator, .{ .cols = 9, .rows = 2 });
+        defer t.deinit();
+        t.setMeasure(.unicode);
+        try t.feed(first);
+        var failing: std.testing.FailingAllocator = .init(testing.allocator, .{ .fail_index = failed, .resize_fail_index = 0 });
+        const mine = t.gpa;
+        useAllocator(&t, failing.allocator());
+        const fed = t.feed(rest);
+        useAllocator(&t, mine);
+        fed catch {
+            try expect.equal(@as(usize, 0), t.own_pending.items.len);
+            try checkInvariants(t.screen());
+            // Not the end of what was cut: a carriage return and text.
+            try t.feed("\rxyz");
+            const row = t.position().row;
+            for ([_][]const u8{ "x", "y", "z" }, 0..) |want, col| try testing.expectEqualStrings(want, textAt(&t, @intCast(col), row));
+            continue;
+        };
+        break;
+    }
+    try testing.expect(failed > 3);
+}
+
+/// Has everything a terminal owns allocate from `gpa`.
+fn useAllocator(t: *Term, gpa: Allocator) void {
+    t.gpa = gpa;
+    t.scr.gpa = gpa;
+    t.scr.graphemes.gpa = gpa;
+    t.scr.links.gpa = gpa;
 }
 
 test "a control string this emulator does not act on is passed over whole, however it is fed" {
