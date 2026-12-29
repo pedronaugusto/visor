@@ -2743,9 +2743,11 @@ fn toldWidth(c: Cell, caps: Caps) bool {
 }
 
 /// Whether `REP` may stand in for further copies of a cell: one column, one
-/// codepoint, and measured the same way by every width model.
+/// codepoint, and measured the same way by every width model. Not one whose
+/// width is told: its text goes inside a control string, and what `REP` does
+/// after a part of a control function ECMA-48 (8.3.103) leaves undefined.
 fn repeatable(c: Cell, text: []const u8, caps: Caps) bool {
-    if (c.width() != 1 or c.shape.drift) return false;
+    if (c.width() != 1 or c.shape.drift or toldWidth(c, caps)) return false;
     const len = std.unicode.utf8ByteSequenceLength(text[0]) catch return false;
     if (len != text.len) return false;
     // A repeat prints the codepoint again, and a terminal measuring clusters
@@ -3788,6 +3790,29 @@ test "a repeat never stands for a cluster of more than one codepoint" {
     // first row filled its last column, so the move is an absolute one.
     for (0..8) |i| try f.screen.write(@intCast(i), 0, "\u{2500}", .{}, .none);
     try f.expectBytes("\x1b[1;1H\u{2500}\x1b[7b");
+}
+
+test "a repeat stands for no cell whose width is told" {
+    var f: Fixture = try .init(testing.allocator, 8, 1);
+    defer f.deinit();
+    f.renderer.caps.rep = true;
+    f.renderer.caps.explicit_width = true;
+    f.renderer.caps.width_method = .explicit;
+    f.screen.measure = f.renderer.caps.measure();
+    // A Georgian letter, one column by every width model.
+    for (0..8) |i| try f.screen.write(@intCast(i), 0, "\u{10d0}", .{}, .none);
+    var stats: Renderer.Stats = .{};
+    const priced = try f.renderer.price(.rgb, &f.screen, 0, 0, 7, true);
+    var emitted: Writer.Discarding = .init(&.{});
+    try f.renderer.emitRow(.rgb, &emitted.writer, &f.screen, 0, 0, 7, true, &stats);
+    try expect.equal(emitted.fullCount(), priced);
+    f.renderer.repaint();
+    stats = try f.draw();
+    try expect.equal(@as(usize, 8), std.mem.count(u8, f.written(), "\x1b]66;w=1;\u{10d0}\x1b\\"));
+    try expect.equal(@as(u32, 0), stats.repeated);
+    // ASCII is not told, and is repeated as ever.
+    for (0..8) |i| try f.screen.write(@intCast(i), 0, "x", .{}, .none);
+    try f.expectBytes("\x1b[1;1Hx\x1b[7b");
 }
 
 test "a repeated run that reaches the margin leaves the cursor untrusted" {
