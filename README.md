@@ -1290,7 +1290,8 @@ inline markup must keep every range in bounds and draw the rows they count.
 Text no one cleaned — marks that begin a segment, C1 controls, bytes that
 are not UTF-8, zero-width and joining clusters — is drawn through the text
 widgets under every width method and must round-trip like any other frame,
-and arbitrary bytes fed to `Term` must leave its grid's invariants whole.
+and arbitrary bytes fed to `Term` must leave its grid's invariants whole. Text
+cut at every byte and fed to it in pieces must leave the screen it leaves whole.
 
 Rows printed above an inline screen are fuzzed against the emulator — any rows
 on any screen at any place in the terminal read back above it — and run once

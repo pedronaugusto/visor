@@ -271,6 +271,80 @@ fn joinsCellByRules(held: []const u8, next: []const u8) bool {
     return !breaker.next(first);
 }
 
+/// What of a run of text goes into the cell on the left of the cursor: how
+/// many of its bytes, and the columns the cell then takes.
+pub const Joined = struct { len: usize, cols: u16 };
+
+/// How much of `next` a terminal printing it codepoint by codepoint puts in
+/// the cell that holds `held` in `held_cols` columns: the codepoints with no
+/// break before them by the rules of `joinsCell`, `room` bytes at the most,
+/// none when the first is not one.
+///
+/// By `.cluster` a codepoint that takes columns of its own makes the cell
+/// wide, and a selector after a character that has both presentations makes
+/// it as wide as the presentation asked for. By `.codepoint` only the ones
+/// that take none join, and the cell stays as it is.
+///
+/// Every codepoint after the first leaves the columns as the first made
+/// them, so putting all of them in the cell at once is putting them there one
+/// by one. A control and a replacement character are never put with others.
+pub fn joinedRun(
+    held: []const u8,
+    held_cols: u16,
+    next: []const u8,
+    room: usize,
+    by: enum { cluster, codepoint },
+    ambiguous: Ambiguous,
+) Joined {
+    var found: Joined = .{ .len = 0, .cols = held_cols };
+    if (held.len == 0 or next.len == 0) return found;
+    if (printable(held[held.len - 1]) and printable(next[0])) return found;
+    var breaker: xenoglyph.grapheme.Breaker(.terminal) = .{};
+    var last: u21 = 0;
+    var before: Utf8 = .init(held);
+    while (before.next()) |cp| {
+        _ = breaker.next(cp);
+        last = cp;
+    }
+    var it: Utf8 = .init(next);
+    while (it.next()) |cp| {
+        if (cp < 0x20 or (cp >= 0x7f and cp <= 0x9f)) break;
+        if (breaker.next(cp) or it.offset().raw() > room) break;
+        const cols = switch (by) {
+            .cluster => grownColumns(found.cols, last, cp, ambiguous),
+            .codepoint => if (codepointWidth(cp, ambiguous) == 0) found.cols else break,
+        };
+        const alone = cp == xenoglyph.utf8.replacement;
+        if (found.len != 0 and (alone or cols != found.cols)) break;
+        found = .{ .len = it.offset().raw(), .cols = cols };
+        if (alone) break;
+        last = cp;
+    }
+    return found;
+}
+
+/// The columns of a cell of `cols` columns whose last codepoint is `last`
+/// once `cp` has joined it, as xenoglyph's `width.cluster` counts a cluster
+/// as it grows.
+fn grownColumns(cols: u16, last: u21, cp: u21, ambiguous: Ambiguous) u16 {
+    if (cp == 0xfe0e or cp == 0xfe0f) {
+        if (!hasBothPresentations(last)) return cols;
+        return if (cp == 0xfe0f) 2 else 1;
+    }
+    return if (codepointWidth(cp, ambiguous) != 0) 2 else cols;
+}
+
+/// Whether a selector changes the columns of `cp`: the two selectors give
+/// such a character two columns and one, and leave any other as it is.
+fn hasBothPresentations(cp: u21) bool {
+    var bytes: [8]u8 = undefined;
+    const len: usize = std.unicode.utf8Encode(cp, &bytes) catch aegis.assert.never("the codepoints of a cell are decoded from UTF-8, so each is a scalar value");
+    @memcpy(bytes[len..][0..3], "\u{fe0f}");
+    const emoji = clusterColumns(bytes[0 .. len + 3], .narrow);
+    @memcpy(bytes[len..][0..3], "\u{fe0e}");
+    return emoji != clusterColumns(bytes[0 .. len + 3], .narrow);
+}
+
 /// Whether every codepoint of a cluster after its first takes no column of
 /// its own when measured by codepoint: a base and the marks, selectors and
 /// joiners that combine with it, and nothing that a terminal measuring by
@@ -1111,6 +1185,37 @@ test "a clustering terminal joins a cell to the one before it by the break rules
     try testing.expect(!joinsCell("a", "b"));
     try testing.expect(!joinsCell("\u{4e2d}", "\u{4e2d}"));
     try testing.expect(!joinsCell("", "\u{903}"));
+}
+
+test "a cell takes the text that joins it, and the columns that text gives it" {
+    const cases = [_]struct { held: []const u8, cols: u16, next: []const u8, len: usize, grown: u16 }{
+        // Two marks at once, and not the letter after them.
+        .{ .held = "e", .cols = 1, .next = "\u{301}\u{302}x", .len = 4, .grown = 1 },
+        .{ .held = "e", .cols = 1, .next = "x\u{301}", .len = 0, .grown = 1 },
+        // The half that makes a flag of a half, and not the one after it.
+        .{ .held = "\u{1f1e6}", .cols = 2, .next = "\u{1f1e7}\u{1f1e8}", .len = 4, .grown = 2 },
+        // A spacing mark widens the cell, the mark after it does not.
+        .{ .held = "a", .cols = 1, .next = "\u{903}\u{301}", .len = 5, .grown = 2 },
+        // What changes the columns after the first is left for the next call.
+        .{ .held = "a", .cols = 1, .next = "\u{301}\u{903}", .len = 2, .grown = 1 },
+        // The selectors, after a character that has both presentations and
+        // after one that has not.
+        .{ .held = "\u{26a0}", .cols = 1, .next = "\u{fe0f}", .len = 3, .grown = 2 },
+        .{ .held = "\u{231a}", .cols = 2, .next = "\u{fe0e}", .len = 3, .grown = 1 },
+        .{ .held = "\u{4e2d}", .cols = 2, .next = "\u{fe0e}", .len = 3, .grown = 2 },
+        // A control joins nothing, whatever is before it.
+        .{ .held = "\u{d4e}", .cols = 1, .next = "\u{85}", .len = 0, .grown = 1 },
+        .{ .held = "", .cols = 1, .next = "\u{301}", .len = 0, .grown = 1 },
+    };
+    for (cases) |case| {
+        try expect.equal(Joined{ .len = case.len, .cols = case.grown }, joinedRun(case.held, case.cols, case.next, 64, .cluster, .narrow));
+    }
+    // By codepoint, only what takes no column joins.
+    try expect.equal(Joined{ .len = 3, .cols = 1 }, joinedRun("\u{26a0}", 1, "\u{fe0f}", 64, .codepoint, .narrow));
+    try expect.equal(Joined{ .len = 0, .cols = 1 }, joinedRun("a", 1, "\u{903}", 64, .codepoint, .narrow));
+    try expect.equal(Joined{ .len = 0, .cols = 2 }, joinedRun("\u{1f1e6}", 2, "\u{1f1e7}", 64, .codepoint, .narrow));
+    // No more than there is room for, and whole codepoints.
+    try expect.equal(Joined{ .len = 2, .cols = 1 }, joinedRun("e", 1, "\u{301}\u{302}", 3, .cluster, .narrow));
 }
 
 test "a cell of printable ASCII beside one ending in it is answered as the break rules answer it" {

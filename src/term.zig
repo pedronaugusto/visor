@@ -30,6 +30,7 @@ const xenoglyph = @import("dependencies.zig").xenoglyph;
 
 const cellmod = @import("cell.zig");
 const geom = @import("geom.zig");
+const pool = @import("pool.zig");
 const textmod = @import("text.zig");
 const Screen = @import("screen.zig").Screen;
 const screen_internal = @import("screen.zig").internal;
@@ -79,8 +80,13 @@ pub const Term = struct {
     previous: ?u21 = null,
     /// Private: mode 2027 turned off with `CSI ? 2027 l`. Measuring clusters, the
     /// terminal joins what it prints to the cell on the left of the cursor
-    /// where the break rules say so (`join`); with the mode off it does not.
+    /// where the break rules say so (`join`); with the mode off it joins only
+    /// what takes no column.
     clusters_off: bool = false,
+    /// Private: whether nothing but text has come since the cell on the left
+    /// of the cursor was printed. Where the terminal is told its widths, only
+    /// then does text go into that cell.
+    text_open: bool = false,
 
     /// Current write position, by value.
     pub fn position(t: *const Term) geom.Point {
@@ -152,9 +158,13 @@ pub const Term = struct {
 
     /// The bytes a renderer wrote.
     ///
-    /// A sequence or a grapheme cut in half by the end of `bytes` is held
-    /// until the rest of it arrives, so a caller may hand over whatever a
-    /// read gave it.
+    /// Cut the bytes wherever you like: fed in pieces they leave the screen
+    /// and the cursor they leave fed whole, under every width method, so a
+    /// caller may hand over whatever a read gave it. A sequence or a
+    /// codepoint cut in half is held until the rest of it arrives. A cluster
+    /// is shown as far as it has come, and what arrives of it later goes into
+    /// the same cell, as it does on a terminal, which prints codepoint by
+    /// codepoint.
     pub fn feed(t: *Term, bytes: []const u8) Allocator.Error!void {
         defer t.assertCursor();
         if (t.own_pending.items.len != 0) {
@@ -190,7 +200,9 @@ pub const Term = struct {
         while (i < bytes.len) {
             const b = bytes[i];
             if (b == 0x1b) {
+                t.text_open = false;
                 const used = try t.escape(bytes[i..]);
+                t.text_open = false;
                 if (used == 0) {
                     try t.own_pending.appendSlice(t.gpa, bytes[i..]);
                     return;
@@ -199,6 +211,7 @@ pub const Term = struct {
                 continue;
             }
             if (b < 0x20 or b == 0x7f) {
+                t.text_open = false;
                 t.control(b);
                 i += 1;
                 continue;
@@ -206,9 +219,8 @@ pub const Term = struct {
             const run_end = runEnd(bytes, i);
             if (run_end == bytes.len) {
                 // A codepoint cut in half by the end of what was fed is
-                // held; a cluster that merely ends there is not. A renderer
-                // writes a cluster in one call, so the only thing that can
-                // arrive in pieces is the bytes of one codepoint.
+                // held; a cluster that merely ends there is shown, and grows
+                // in its cell when more of it arrives (`join`).
                 const held = incompleteTail(bytes[i..run_end]);
                 try t.printRun(bytes[i .. run_end - held]);
                 if (held != 0) try t.own_pending.appendSlice(t.gpa, bytes[run_end - held ..]);
@@ -235,37 +247,28 @@ pub const Term = struct {
         }
     }
 
-    /// A run of printable bytes, as grapheme clusters in cells. Measuring by
-    /// codepoint, a cluster goes in the cells such a terminal gives it: each
-    /// codepoint that takes columns begins a cell of its own, and the ones
-    /// that take none stay with it.
+    /// A run of printable bytes, codepoint by codepoint, wrapping and
+    /// scrolling as a terminal does. Each goes into the cell on the left of
+    /// the cursor or begins one of its own, by what that cell holds and never
+    /// by where the run was cut (`join`). Measuring clusters, that leaves a
+    /// cluster in one cell; measuring by codepoint, a cell for each codepoint
+    /// that takes columns, with the ones after it that take none.
     fn printRun(t: *Term, run: []const u8) Allocator.Error!void {
-        var it: textmod.Graphemes = .init(run);
-        while (it.next()) |g| {
-            if (t.scr.measure.method != .wcwidth) {
-                try t.put(g);
-                continue;
-            }
-            var parts: textmod.Parts = .init(g, t.scr.measure.ambiguous);
-            while (parts.next()) |part| try t.put(part.bytes);
-        }
+        var rest = run;
+        while (rest.len != 0) rest = rest[try t.print(rest)..];
     }
 
-    /// One grapheme cluster into a cell, wrapping and scrolling as a
-    /// terminal does.
-    fn put(t: *Term, grapheme: []const u8) Allocator.Error!void {
-        return t.putAs(grapheme, null);
-    }
-
-    /// The same, with the width the cluster was told to take rather than
-    /// the one this terminal would measure. A control is drawn as nothing,
-    /// and bytes that are not UTF-8 as the replacement character, before
-    /// anything reads them: the stream is arbitrary, the grid is not.
-    fn putAs(t: *Term, bytes: []const u8, told: ?u2) Allocator.Error!void {
-        if (t.scr.dimensions().cols == 0 or t.scr.dimensions().rows == 0) return;
-        const grapheme = screen_internal.sanitized(bytes) orelse return;
-        if (told == null and try t.join(grapheme)) return;
-        return t.place(grapheme, told);
+    /// Prints what `rest`, which is not empty, begins with: the codepoints
+    /// that go into the cell on the left, or one in a cell of its own. How
+    /// many bytes that was. A control is drawn as nothing, and bytes that are
+    /// not UTF-8 as the replacement character, before anything reads them:
+    /// the stream is arbitrary, the grid is not.
+    fn print(t: *Term, rest: []const u8) Allocator.Error!usize {
+        const joined = try t.join(rest);
+        if (joined != 0) return joined;
+        const bytes = rest[0..xenoglyph.utf8.decode(rest).len];
+        t.text_open = if (screen_internal.sanitized(bytes)) |text| try t.place(text, null) else false;
+        return bytes.len;
     }
 
     /// Text for a cell, already sanitized and so within the pool's length.
@@ -273,21 +276,24 @@ pub const Term = struct {
         return screen_internal.internShort(&t.scr, grapheme);
     }
 
-    /// A grapheme into a cell of its own, joined to nothing.
-    fn place(t: *Term, grapheme: []const u8, told: ?u2) Allocator.Error!void {
+    /// Sanitized text into a cell of its own, joined to nothing: a codepoint
+    /// in the columns this terminal measures, or a cluster in the ones it was
+    /// told. False when it is drawn nowhere: it takes no column, or there is
+    /// no room for it and no wrapping.
+    fn place(t: *Term, grapheme: []const u8, told: ?u2) Allocator.Error!bool {
         const cols = t.scr.dimensions().cols;
-        if (cols == 0 or t.scr.dimensions().rows == 0) return;
+        if (cols == 0 or t.scr.dimensions().rows == 0) return false;
         const w: u16 = told orelse textmod.graphemeWidth(grapheme, t.scr.measure);
-        if (w == 0 or w > 2) return;
+        if (w == 0 or w > 2) return false;
 
         if (t.wrap_pending) {
-            if (!t.autowrap) return;
+            if (!t.autowrap) return false;
             t.col = 0;
             t.lineFeed();
             t.wrap_pending = false;
         }
         if (@as(u32, t.col) + w > cols) {
-            if (!t.autowrap) return;
+            if (!t.autowrap) return false;
             // The columns a wide grapheme was too late in the row to use are
             // spacers, not spaces: a terminal leaves them blank and the
             // model has to say why.
@@ -308,8 +314,8 @@ pub const Term = struct {
             }));
         } else {
             // unreachable: the link is this screen's own and live. The
-            // grapheme is one sanitized cluster, or one part of one, measured
-            // above by this measure, which is what `writePrintable` asks for.
+            // grapheme is one sanitized codepoint, measured above by this
+            // measure, which is what `writePrintable` asks for.
             screen_internal.writePrintable(&t.scr, t.col, t.own_row, .{ .bytes = grapheme, .cols = w, .measure = t.scr.measure }, t.style, t.link) catch |err| switch (err) {
                 error.InvalidHandle => unreachable,
                 error.OutOfMemory => return error.OutOfMemory,
@@ -321,38 +327,66 @@ pub const Term = struct {
             t.col = cols - 1;
             t.wrap_pending = true;
         }
+        return true;
     }
 
-    /// Measuring clusters, a grapheme the break rules join to the cell on the
-    /// left of the cursor goes into that cell, as Ghostty does: that is the
-    /// cell before the cursor, or the one under it when a write filled the
-    /// last column and the cursor waits to wrap, and never one in the first
-    /// column's place. The joined cell takes the width of what it now holds,
-    /// and the cursor moves past it. True when the grapheme was joined.
+    /// Puts what `rest` begins with into the cell on the left of the cursor,
+    /// where the break rules join it to what that cell holds, as Ghostty
+    /// does: that is the cell before the cursor, or the one under it when a
+    /// write filled the last column and the cursor waits to wrap. How many
+    /// bytes went there, 0 when the first codepoint belongs in a cell of its
+    /// own.
+    ///
+    /// Measuring clusters, the cell takes the width of what it now holds, and
+    /// the cursor goes just past it; a codepoint that would make it too wide
+    /// for the row where nothing wraps is drawn nowhere. Measuring by
+    /// codepoint, which is also mode 2027 off, only codepoints that take no
+    /// column join, and the cell keeps its width. Where the terminal is told
+    /// its widths, text joins the cell it goes on from and no other: not one
+    /// a sequence told or moved to, nor a mark that stands alone in a column.
     ///
     /// A blank cell is taken as holding a space, which joins a spacing mark,
     /// though a terminal's erased cell holds nothing and joins nothing: this
     /// terminal cannot tell the two apart, and the renderer keeps a mark from
-    /// both alike.
-    fn join(t: *Term, grapheme: []const u8) Allocator.Error!bool {
-        if (t.scr.measure.method != .unicode or t.clusters_off or t.col == 0) return false;
+    /// both alike. The column a wide character did not fit in joins nothing.
+    fn join(t: *Term, rest: []const u8) Allocator.Error!usize {
+        const measure = t.scr.measure;
+        if (measure.method == .explicit and !t.text_open) return 0;
+        if (t.col == 0 and !t.wrap_pending) return 0;
         const cols = t.scr.dimensions().cols;
         var at: u16 = if (t.wrap_pending) t.col else t.col - 1;
         if (t.scr.readCell(at, t.own_row)) |c| {
             if (c.isTail() and at > 0) at -= 1;
         }
-        const left = t.scr.readCell(at, t.own_row) orelse return false;
-        if (left.isTail() or left.isScaled()) return false;
+        const left = t.scr.readCell(at, t.own_row) orelse return 0;
+        if (left.isTail() or left.isScaled() or left.shape.kind == .spacer_head) return 0;
         const held = (t.scr.textOf(&left) catch @panic("invalid cell in screen"));
-        if (!textmod.joinsCell(held, grapheme)) return false;
+        const found = textmod.joinedRun(
+            held,
+            left.width(),
+            rest,
+            pool.max_len - held.len,
+            switch (measure.method) {
+                .wcwidth => .codepoint,
+                .unicode => if (t.clusters_off) .codepoint else .cluster,
+                .explicit => .cluster,
+            },
+            measure.ambiguous,
+        );
+        if (found.len == 0) return 0;
+        if (measure.method == .explicit and
+            textmod.graphemeWidth(held, .{ .method = .unicode, .ambiguous = measure.ambiguous }) == 0) return 0;
+        const w = found.cols;
+        if (@as(u32, at) + w > cols and (!t.autowrap or w > cols)) return found.len;
 
-        var buf: [64]u8 = undefined;
-        if (held.len + grapheme.len > buf.len) return false;
-        @memcpy(buf[0..held.len], held);
-        @memcpy(buf[held.len..][0..grapheme.len], grapheme);
-        const joined = buf[0 .. held.len + grapheme.len];
-        const measured = textmod.graphemeWidth(joined, t.scr.measure);
-        const w: u16 = @max(left.width(), @min(measured, 2));
+        const more = screen_internal.sanitized(rest[0..found.len]) orelse return 0;
+        var short: [64]u8 = undefined;
+        const len = held.len + more.len;
+        const joined = if (len <= short.len) short[0..len] else try t.gpa.alloc(u8, len);
+        defer if (len > short.len) t.gpa.free(joined);
+        @memcpy(joined[0..held.len], held);
+        @memcpy(joined[held.len..], more);
+        const text = try t.intern(joined);
         var head = at;
         var row = t.own_row;
         if (@as(u32, head) + w > cols) {
@@ -366,12 +400,11 @@ pub const Term = struct {
             head = 0;
             row = t.own_row;
         }
-        const text = try t.intern(joined);
         t.setCell(head, row, .init(.{
             .text = text,
             .style = left.style,
             .link = left.link,
-            .shape = .{ .kind = if (w == 2) .wide else .narrow, .drift = textmod.drifts(joined, measured, t.scr.measure) },
+            .shape = .{ .kind = if (w == 2) .wide else .narrow, .drift = textmod.disagrees(joined, measure.ambiguous) },
         }));
         t.previous = firstCodepoint(joined);
         t.wrap_pending = false;
@@ -380,7 +413,7 @@ pub const Term = struct {
             t.col = cols - 1;
             t.wrap_pending = true;
         }
-        return true;
+        return found.len;
     }
 
     /// `CSI n b`, REP: the codepoint that began the last cell printed
@@ -402,7 +435,10 @@ pub const Term = struct {
         const n = repeatCount(count, t.scr.dimensions(), copy, t.scr.measure);
         var i: usize = 0;
         // each copy printed as the codepoint would be, joining what it joins
-        while (i < n) : (i += 1) try t.put(copy);
+        while (i < n) : (i += 1) {
+            t.text_open = false;
+            _ = try t.print(copy);
+        }
     }
 
     /// Down one row, scrolling the region when there is nowhere to go.
@@ -716,9 +752,10 @@ pub const Term = struct {
     }
 
     /// The text of an OSC 66, drawn at the width it was told and the scale
-    /// it asks for. A width of one or two is acted on and any other is
-    /// measured here; the fraction and the alignments are read and not acted
-    /// on, because the renderer does not write them.
+    /// it asks for. A width of one or two is acted on, and with any other the
+    /// text is printed as it would be without the sequence; the fraction and
+    /// the alignments are read and not acted on, because the renderer does
+    /// not write them.
     fn sizedText(t: *Term, sized: morse.SizedText) Allocator.Error!void {
         const told: ?u2 = switch (sized.size.width) {
             1 => 1,
@@ -726,12 +763,13 @@ pub const Term = struct {
             else => null,
         };
         const scale = sized.size.scale;
+        if (scale <= 1 and told == null) return t.printRun(sized.text);
         var it: textmod.Graphemes = .init(sized.text);
         while (it.next()) |g| {
             if (scale > 1) {
                 try t.putScaled(g, told, scale);
             } else {
-                try t.putAs(g, told);
+                _ = try t.place(screen_internal.sanitized(g) orelse continue, told);
             }
         }
     }
@@ -1538,6 +1576,98 @@ test "a codepoint split across two feeds is held until the rest arrives" {
     try testing.expectEqualStrings(" ", textAt(&t, 0, 0));
     try t.feed(wide[1..]);
     try testing.expectEqualStrings(wide, textAt(&t, 0, 0));
+}
+
+/// A terminal of `size` measuring by `measure`, fed `pieces` one after another.
+fn fedPieces(size: Size, measure: textmod.Measure, pieces: []const []const u8) !Term {
+    var t: Term = try .init(testing.allocator, size);
+    errdefer t.deinit();
+    t.setMeasure(measure);
+    for (pieces) |piece| try t.feed(piece);
+    return t;
+}
+
+fn expectSameTerminal(want: *const Term, got: *const Term) !void {
+    try expectScreensEqual(want.screen(), got.screen());
+    try expect.equal(want.position(), got.position());
+    try expect.equal(want.wrap_pending, got.wrap_pending);
+    try expect.equal(want.previous, got.previous);
+}
+
+test "text fed in pieces leaves what it leaves fed whole, wherever it is cut and however it is measured" {
+    const texts = [_][]const u8{
+        "e\u{301}x", // a letter and its mark
+        "a\u{903}\u{301}b", // a spacing mark, and a mark on it
+        "\u{4e2d}\u{6587}\u{301}", // wide characters
+        "\u{1f469}\u{200d}\u{1f680}z", // an emoji with a joiner
+        "\u{1f44d}\u{1f3fb}\u{1f3fb}", // a skin tone, and one with nothing to colour
+        "\u{1f1e6}\u{1f1e7}\u{1f1e8}\u{1f1e9}", // two flags
+        "\u{26a0}\u{fe0f}\u{231a}\u{fe0e}c", // the selectors, wider and narrower
+        "\u{1100}\u{1161}\u{11a8}\u{11a8}a\u{11a8}", // a Hangul syllable, and finals
+        "\u{d4e}a\u{915}\u{94d}\u{937}", // a prepended mark, a conjunct
+        "\u{301}\u{302}\u{903}a\u{200b}\u{301}", // marks with nothing before them
+        "a\xff\u{301}\xe4\xb8b\u{85}\u{301}", // bytes that are not UTF-8, a control
+        "e\x1b[1m\u{301}\x1b[1;3H\u{301}\u{1f1e6}\r\n\u{1f1e7}\u{301}", // a mark after a sequence
+        "\x1b]66;w=2;\u{26a0}\u{fe0f}\x1b\\\u{301}a\x1b]66;;e\u{301}\x1b\\\u{302}", // told widths
+        "e\u{301}\x1b[2b\u{301}\u{1f1e6}\x1b[3b\u{1f1e7}", // repeats
+    };
+    const befores = [_][]const u8{ "", "ab", "abcd", "\x1b[?2027l", "\x1b[?7labc", "\x1b[2;1Hyyyy\x1b[1;1H" };
+    const sizes = [_]Size{ .{ .cols = 7, .rows = 3 }, .{ .cols = 4, .rows = 2 }, .{ .cols = 3, .rows = 2 }, .{ .cols = 2, .rows = 2 }, .{ .cols = 1, .rows = 3 } };
+    const measures = [_]textmod.Measure{ .wcwidth, .unicode, .explicit, .{ .method = .wcwidth, .ambiguous = .wide }, .{ .method = .unicode, .ambiguous = .wide } };
+    for (measures) |measure| for (sizes) |size| for (befores) |before| for (texts) |text| {
+        errdefer log.err("{t} {d}x{d}: {f} then {f}", .{ measure.method, size.cols, size.rows, std.ascii.hexEscape(before, .lower), std.ascii.hexEscape(text, .lower) });
+        var whole = try fedPieces(size, measure, &.{ before, text });
+        defer whole.deinit();
+        try checkInvariants(whole.screen());
+        for (1..text.len) |cut| {
+            errdefer log.err("cut at {d}", .{cut});
+            var cut_once = try fedPieces(size, measure, &.{ before, text[0..cut], text[cut..] });
+            defer cut_once.deinit();
+            try expectSameTerminal(&whole, &cut_once);
+        }
+        var by_byte = try fedPieces(size, measure, &.{before});
+        defer by_byte.deinit();
+        for (text) |*byte| try by_byte.feed(byte[0..1]);
+        try expectSameTerminal(&whole, &by_byte);
+        try checkInvariants(by_byte.screen());
+    };
+}
+
+test "a cluster that arrives in pieces is in the cells its terminal measures" {
+    const Shown = struct { col: u16, text: []const u8, cols: u4 };
+    const cases = [_]struct { measure: textmod.Measure, pieces: []const []const u8, cells: []const Shown, end: u16 }{
+        .{ .measure = .wcwidth, .pieces = &.{ "e", "\u{301}", "x" }, .cells = &.{ .{ .col = 0, .text = "e\u{301}", .cols = 1 }, .{ .col = 1, .text = "x", .cols = 1 } }, .end = 2 },
+        .{ .measure = .unicode, .pieces = &.{ "e", "\u{301}", "x" }, .cells = &.{ .{ .col = 0, .text = "e\u{301}", .cols = 1 }, .{ .col = 1, .text = "x", .cols = 1 } }, .end = 2 },
+        .{ .measure = .explicit, .pieces = &.{ "e", "\u{301}", "x" }, .cells = &.{ .{ .col = 0, .text = "e\u{301}", .cols = 1 }, .{ .col = 1, .text = "x", .cols = 1 } }, .end = 2 },
+        // By codepoint the rocket is in cells of its own.
+        .{ .measure = .wcwidth, .pieces = &.{ "\u{1f469}", "\u{200d}", "\u{1f680}" }, .cells = &.{ .{ .col = 0, .text = "\u{1f469}\u{200d}", .cols = 2 }, .{ .col = 2, .text = "\u{1f680}", .cols = 2 } }, .end = 4 },
+        .{ .measure = .unicode, .pieces = &.{ "\u{1f469}", "\u{200d}", "\u{1f680}" }, .cells = &.{.{ .col = 0, .text = "\u{1f469}\u{200d}\u{1f680}", .cols = 2 }}, .end = 2 },
+        .{ .measure = .explicit, .pieces = &.{ "\u{1f469}\u{200d}", "\u{1f680}" }, .cells = &.{.{ .col = 0, .text = "\u{1f469}\u{200d}\u{1f680}", .cols = 2 }}, .end = 2 },
+        // A selector takes the cell to two columns or back to one.
+        .{ .measure = .unicode, .pieces = &.{ "\u{26a0}", "\u{fe0f}" }, .cells = &.{.{ .col = 0, .text = "\u{26a0}\u{fe0f}", .cols = 2 }}, .end = 2 },
+        .{ .measure = .unicode, .pieces = &.{ "\u{231a}", "\u{fe0e}" }, .cells = &.{.{ .col = 0, .text = "\u{231a}\u{fe0e}", .cols = 1 }}, .end = 1 },
+        // Told its widths, a terminal joins nothing across a sequence.
+        .{ .measure = .explicit, .pieces = &.{ "e", "\x1b[m", "\u{301}" }, .cells = &.{ .{ .col = 0, .text = "e", .cols = 1 }, .{ .col = 1, .text = "\u{301}", .cols = 1 } }, .end = 2 },
+    };
+    for (cases) |case| {
+        var t = try fedPieces(.{ .cols = 8, .rows = 1 }, case.measure, case.pieces);
+        defer t.deinit();
+        for (case.cells) |want| {
+            try testing.expectEqualStrings(want.text, textAt(&t, want.col, 0));
+            try expect.equal(want.cols, t.screen().readCell(want.col, 0).?.width());
+        }
+        try expect.equal(case.end, t.position().col);
+    }
+}
+
+test "a cluster of hundreds of marks is held whole, however it arrives" {
+    const marks = comptime @import("shakedown").corpus.repeat("\u{301}", 400);
+    for ([_]textmod.Measure{ .wcwidth, .unicode, .explicit }) |measure| {
+        var t = try fedPieces(.{ .cols = 4, .rows = 1 }, measure, &.{ "e", marks[0..101], marks[101..] });
+        defer t.deinit();
+        try testing.expectEqualStrings("e" ++ marks, textAt(&t, 0, 0));
+        try expect.equal(@as(u16, 1), t.position().col);
+    }
 }
 
 test "an unrecognised sequence is dropped rather than guessed at" {
