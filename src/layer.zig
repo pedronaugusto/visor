@@ -583,6 +583,9 @@ pub const Layers = struct {
     /// Private: whether `clear` moved the cursor and reset the style since
     /// the last frame, which the renderer then reckons with.
     pen_moved: bool = false,
+    /// Private: whether the terminal may have got a part of a command that
+    /// failed, which the next command or frame ends first (`endCut`).
+    cut: bool = false,
 
     /// Geometry for inline pictures, including the probe's cell size.
     /// Renderer supplies the grid bounds; unknown pixel sizes suppress sixels.
@@ -760,7 +763,10 @@ pub const Layers = struct {
     /// `PayloadTooLarge` before allocating or creating an object.
     /// Written to `w` directly and not through a frame, so the caller sends
     /// before it draws. A failed write retains a refused, freeable image;
-    /// it cannot become ready through grace. Send it again to retry.
+    /// it cannot become ready through grace. Send it again to retry. A `w`
+    /// that collects in memory, an `Io.Writer.Allocating` such as
+    /// `Terminal.writer`, then holds what it held before the call; after any
+    /// other, the next command or frame first ends the one that was cut.
     pub fn transmit(
         l: *Layers,
         w: *Writer,
@@ -863,7 +869,12 @@ pub const Layers = struct {
             .sent = how.now,
         });
 
-        errdefer l.find(id).?.undelivered();
+        const before = marked(w);
+        errdefer {
+            l.find(id).?.undelivered();
+            l.unwritten(w, before);
+        }
+        try l.endCut(w);
         try morse.graphics.transmit(w, .{
             .image = .{ .id = id },
             .format = how.format,
@@ -953,7 +964,12 @@ pub const Layers = struct {
         var recorded = object;
         recorded.owed = l.find(id).?.owed;
         l.shared_objects.appendAssumeCapacity(recorded);
-        errdefer l.find(id).?.undelivered();
+        const before = marked(w);
+        errdefer {
+            l.find(id).?.undelivered();
+            l.unwritten(w, before);
+        }
+        try l.endCut(w);
         try morse.graphics.transmit(w, .{
             .image = .{ .id = id },
             .format = how.format,
@@ -1136,7 +1152,7 @@ pub const Layers = struct {
     /// with, so the terminal's memory and this list stay as small as what
     /// is alive.
     pub fn deleteImage(l: *Layers, w: *Writer, id: ImageId) Writer.Error!void {
-        if (l.image(id) == null or l.image(id).?.protocol == .kitty) try morse.graphics.delete(w, .{ .target = .{ .image = .{ .id = id } }, .free = true, .quiet = .silent });
+        if (l.image(id) == null or l.image(id).?.protocol == .kitty) try l.writeFree(w, id);
         var i: usize = 0;
         while (i < l.own_images.items.len) {
             if (l.own_images.items[i].id == id) {
@@ -1153,6 +1169,34 @@ pub const Layers = struct {
                 _ = l.retired.swapRemove(retired_i);
             } else retired_i += 1;
         }
+    }
+
+    /// The command that frees an image, written whole or, to memory, not at
+    /// all: a frame frees one after another, and those before one that fails
+    /// are gone from the list.
+    fn writeFree(l: *Layers, w: *Writer, id: ImageId) Writer.Error!void {
+        const before = marked(w);
+        errdefer l.unwritten(w, before);
+        try l.endCut(w);
+        // The keys, an id of ten digits and the frame around them.
+        var room: [64]u8 = undefined;
+        var command: Writer = .fixed(&room);
+        morse.graphics.delete(&command, .{ .target = .{ .image = .{ .id = id } }, .free = true, .quiet = .silent }) catch aegis.assert.never("the command is shorter than its room");
+        try w.writeAll(command.buffered());
+    }
+
+    /// A command that began at `before` failed. In memory it is taken back
+    /// whole; anywhere else a part of it may be with the terminal.
+    fn unwritten(l: *Layers, w: *Writer, before: ?usize) void {
+        if (before) |end| w.end = end else l.cut = true;
+    }
+
+    /// Ends the control string a command that failed may have been cut in. A
+    /// terminal reads what follows an unfinished string as more of it.
+    fn endCut(l: *Layers, w: *Writer) Writer.Error!void {
+        if (!l.cut) return;
+        try w.writeAll(internal.string_end);
+        l.cut = false;
     }
 
     /// Frees `id` inside `commitFrame`, after placements and deletions.
@@ -1245,6 +1289,9 @@ pub const Layers = struct {
     /// Writes nothing when nothing moved, so a caller may call it twice and
     /// a renderer that calls it for them costs nothing.
     pub fn emit(l: *Layers, w: *Writer, caps: Caps) Writer.Error!usize {
+        const start = marked(w);
+        errdefer l.unwritten(w, start);
+        try l.endCut(w);
         var removed: usize = 0;
         if (l.protocol == .kitty and caps.pictures() != .kitty) {
             for (l.shown.items) |was| {
@@ -1329,6 +1376,9 @@ pub const Layers = struct {
     /// Takes every placement off the screen, keeping the images. What a
     /// program writes when it leaves a view it will come back to.
     pub fn clear(l: *Layers, w: *Writer, caps: Caps) Writer.Error!void {
+        const before = marked(w);
+        errdefer l.unwritten(w, before);
+        try l.endCut(w);
         if (caps.pictures() == .kitty) {
             for (l.shown.items) |was| try writeDelete(w, was);
         } else {
@@ -1544,6 +1594,33 @@ fn findSameIndex(list: []const Layer, layer: Layer) ?usize {
     }
     return null;
 }
+
+/// Where `w` stands when it only collects in memory, so that what is written
+/// from here on can be taken back; null for a writer that may have sent on
+/// what it was given.
+fn marked(w: *const Writer) ?usize {
+    const memory: Writer.Allocating = .init(.failing);
+    return if (w.vtable == memory.writer.vtable) w.end else null;
+}
+
+/// What the renderer and a session need of this file, and nothing a program
+/// reaches: `Layers` is re-exported, this file's own declarations are not.
+pub const internal = struct {
+    /// `ST`, the end of a control string (ECMA-48, 8.3.143), in its two-byte
+    /// form. morse ends the strings it writes with it and has no writer for
+    /// the end alone.
+    pub const string_end = "\x1b\\";
+
+    pub fn endCut(l: *Layers, w: *Writer) Writer.Error!void {
+        return l.endCut(w);
+    }
+
+    /// Where `w` stands, if a write to it that fails can be taken back by
+    /// setting its `end` to that.
+    pub fn mark(w: *const Writer) ?usize {
+        return marked(w);
+    }
+};
 
 pub const test_access = if (builtin.is_test) struct {
     pub const sharedSize = sharedSizeFixture;

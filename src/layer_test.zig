@@ -1237,6 +1237,91 @@ test "a late graphics answer cannot revive a failed transmission" {
     try testing.expect(l.image(.fromRaw(7)) == null);
 }
 
+test "a picture that finds no memory leaves nothing of itself in it" {
+    var pixels: [12_000]u8 = undefined;
+    for (&pixels, 0..) |*byte, i| byte.* = @truncate(i);
+    const how: Transmit = .{ .width = .fromRaw(60), .height = .fromRaw(50), .compress = false };
+    // The first allocation is for what was there before.
+    var fail_index: usize = 1;
+    while (true) : (fail_index += 1) {
+        var failing: testing.FailingAllocator = .init(testing.allocator, .{ .fail_index = fail_index, .resize_fail_index = 0 });
+        var out: Writer.Allocating = .init(failing.allocator());
+        defer out.deinit();
+        var l: Layers = .init(testing.allocator);
+        defer l.deinit();
+        try out.writer.writeAll("before");
+        if (l.transmit(&out.writer, .fromRaw(7), &pixels, how)) |_| break else |err| try testing.expect(err == error.WriteFailed);
+        try testing.expectEqualStrings("before", out.written());
+        try expect.equal(Image.State.failed, l.image(.fromRaw(7)).?.state());
+
+        // Nor does freeing it, which can be asked for again.
+        failing.fail_index = std.math.maxInt(usize);
+        try out.writer.splatByteAll(' ', out.writer.buffer.len - out.writer.end);
+        const held = out.written().len;
+        failing.fail_index = failing.alloc_index;
+        try expect.failure(error.WriteFailed, l.deleteImage(&out.writer, .fromRaw(7)));
+        try expect.equal(held, out.written().len);
+        failing.fail_index = std.math.maxInt(usize);
+        try l.deleteImage(&out.writer, .fromRaw(7));
+        try testing.expectEqualStrings("\x1b_Ga=d,q=2,d=I,i=7\x1b\\", out.written()[held..]);
+    }
+    try testing.expect(fail_index > 2);
+}
+
+test "a frame that finds no memory leaves nothing of itself in it, and the next has all of it" {
+    var fail_index: usize = 1;
+    while (true) : (fail_index += 1) {
+        var failing: testing.FailingAllocator = .init(testing.allocator, .{ .fail_index = fail_index, .resize_fail_index = 0 });
+        var out: Writer.Allocating = .init(failing.allocator());
+        defer out.deinit();
+        try out.writer.writeAll("before");
+        var f: Fixture = try .init(testing.allocator, 80, 6);
+        defer f.deinit();
+        f.renderer.caps.truecolor = true;
+        var sink: Writer.Discarding = .init(&.{});
+        _ = try f.layers.transmit(&sink.writer, .fromRaw(7), "pixels", .{});
+        // A colour a cell is more than the renderer's own buffer holds.
+        for (0..6) |row| for (0..80) |col| {
+            try f.screen.write(@intCast(col), @intCast(row), "x", .{ .fg = .rgb(@intCast(col), @intCast(row), 9) }, .none);
+        };
+        const at: Layer = .{ .image = .fromRaw(7), .rect = .{ .cols = 2, .rows = 2 } };
+        try f.layers.declare(at);
+        if (f.renderer.draw(&out.writer, &f.screen, &f.layers)) |_| break else |err| try testing.expect(err == error.WriteFailed);
+        try testing.expectEqualStrings("before", out.written());
+        const drawn = try f.draw();
+        try expect.equal(@as(u32, 1), drawn.placements);
+        try expect.equal(@as(u32, 80 * 6), drawn.cells);
+    }
+    try testing.expect(fail_index > 2);
+}
+
+test "a command cut on its way to the terminal is ended by the next one" {
+    const end = "\x1b\\";
+    var l: Layers = .init(testing.allocator);
+    defer l.deinit();
+    var sent: [20]u8 = undefined;
+    var blocked: Writer = .fixed(&sent);
+    try expect.failure(error.WriteFailed, l.transmit(&blocked, .fromRaw(7), "pixels", .{ .compress = false }));
+    var out: Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    _ = try l.transmit(&out.writer, .fromRaw(7), "pixels", .{ .compress = false });
+    try testing.expect(std.mem.startsWith(u8, out.written(), end ++ "\x1b_G"));
+    // Once.
+    out.clearRetainingCapacity();
+    try l.deleteImage(&out.writer, .fromRaw(7));
+    try testing.expect(std.mem.startsWith(u8, out.written(), "\x1b_G"));
+
+    // Or by the next frame, which has the link's end with it.
+    var f: Fixture = try .init(testing.allocator, 4, 1);
+    defer f.deinit();
+    blocked = .fixed(&sent);
+    try expect.failure(error.WriteFailed, f.layers.transmit(&blocked, .fromRaw(7), "pixels", .{ .compress = false }));
+    try f.screen.write(0, 0, "x", .{}, .none);
+    const drawn = try f.draw();
+    try testing.expectEqualStrings(end ++ "\x1b]8;;\x1b\\x", f.written());
+    try expect.equal(f.written().len, drawn.bytes);
+}
+
 test "failed direct transmission stays refused through grace and can be retried" {
     for ([_]bool{ false, true }) |answer| {
         for ([_]usize{ 0, 12 }) |prefix| {

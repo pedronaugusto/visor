@@ -45,6 +45,13 @@ a failed allocation and is returned as `OutOfMemory`. `flush` removes exactly wh
 the terminal accepted, so the renderer's record of what the terminal shows stays
 true across a failed write.
 
+A frame, or a command that sends or frees a picture, that finds no memory half
+way is taken back from it whole: half a control string in the output would make
+the terminal read the next frame as more of it. The renderer and `Layers` do that
+for any `Io.Writer.Allocating`, the one writer known to keep all it was given.
+Behind any other writer they remember the failure, and what they write next begins
+with the string's end.
+
 `read` touches the input half alone and everything else the other. The one thing
 they share is the mouse's unit, an atomic in `Input`. The queue between two tasks,
 and what may wait on it, is the program's.

@@ -36,12 +36,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `widgets.Paragraph.Rows` holds the base's row iterator in one private field, `own_rows`, in place of the private fields `widgets.Paragraph.Rows.own_text`, `widgets.Paragraph.Rows.cols`, `widgets.Paragraph.Rows.mode`, `widgets.Paragraph.Rows.measure`, `widgets.Paragraph.Rows.base`, `widgets.Paragraph.Rows.buf`, `widgets.Paragraph.Rows.have`, `widgets.Paragraph.Rows.own_at` and `widgets.Paragraph.Rows.last`. `init` and `next` are as they were.
 - `Terminal`, which `Terminal.open` makes, holds two more private fields, `Terminal.own_mode` and `Terminal.held`; the second is in place of the private field `Terminal.left`.
-- `Layers`, which `Layers.init` makes, holds one more private field, `Layers.departed`.
+- `Layers`, which `Layers.init` makes, holds two more private fields, `Layers.departed` and `Layers.cut`.
+- `Renderer`, which `Renderer.init` makes, holds one more private field, `Renderer.cut`.
 
 ### Fixed
 
 - `restoreGlobal`, `Panic`, `Tty.restore`, and `Terminal.leave`, `lend` and `close` after a write that failed give the screen and the input back when the terminal got only a part of a picture or another control string: the string is ended first, and a link that was open is closed.
 - `Terminal.takeBack` ends a control string and closes a link that the other program left unfinished.
+- `Renderer.leave`, `Session.leave` and the next frame, after a frame or a `leave` whose write failed, first end the control string and the link it may have been cut in. After a picture whose write failed, the next command or frame ends that.
+- A frame, a picture sent and a picture freed that find no memory leave nothing of themselves in the writer when it is an `Io.Writer.Allocating`, as `Terminal.writer` is. A frame that failed so takes no rows for an inline screen and prints none above it.
 - `Layers.deleteImage` before the terminal has answered for the picture: the answer, when it comes, says nothing about a picture sent since under the same id, nor about shared memory. Each picture is settled by its own.
 
 ## [0.7.1] - 2026-12-27

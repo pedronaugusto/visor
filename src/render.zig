@@ -17,9 +17,9 @@
 //! row holding a grapheme the terminal might measure differently is never
 //! diffed at all.
 //!
-//! Every sequence written here comes from `morse`. The code has one string
-//! literal of escape bytes, `string_end`, which ends a sequence and is none
-//! itself, and a reviewer can check that with `grep`.
+//! Every sequence written here comes from `morse`. There is no string
+//! literal of escape bytes in this file, and a reviewer can check that with
+//! `grep`.
 //!
 //! The writer belongs to the caller. Between frames, one-off sequences
 //! must not paint, move the cursor, change SGR or a link, or change tracked
@@ -41,6 +41,7 @@ const moved_rows_mod = @import("render/moved_rows.zig");
 const moved_rows = moved_rows_mod.Rows(@This());
 const Layer = @import("layer.zig").Layer;
 const Layers = @import("layer.zig").Layers;
+const layer_internal = @import("layer.zig").internal;
 const textmod = @import("text.zig");
 const Caps = @import("caps.zig").Caps;
 const Profile = morse.Color.Profile;
@@ -221,11 +222,6 @@ pub const ModeWrites = struct {
 /// row of it is always written whole, blanks erased rather than skipped.
 const unknown: Cell = .{ .text = .{ .buf = @splat(0), .len = 0 }, .style = .{}, .link = .none, .shape = .{} };
 
-/// `ST`, the end of a control string (ECMA-48, 8.3.143), in its two-byte
-/// form. morse ends the strings it writes with it and has no writer for the
-/// end alone.
-const string_end = "\x1b\\";
-
 /// The frame size at or below which the synchronised-output bracket is not
 /// worth its sixteen bytes.
 ///
@@ -332,6 +328,9 @@ pub const Renderer = struct {
     unsent: ModeCleanup = .{},
     /// Private: the mode commands the writer accepted.
     own_written: ModeWrites = .{},
+    /// Private: whether the terminal may have got a part of a frame, or of
+    /// the way out, that ended anywhere, in a control string too (`endCut`).
+    cut: bool = false,
     /// Private: whether a complete frame has been written through this renderer.
     drawn: bool = false,
     /// Private: in inline mode, how many rows of the terminal are the screen's,
@@ -495,6 +494,11 @@ pub const Renderer = struct {
     /// What the frame is made of follows `capabilities`. A screen of another
     /// size, or measured otherwise than they are, is refused before anything
     /// is written.
+    ///
+    /// When a write fails, the next frame is written whole. A `w` that
+    /// collects in memory, an `Io.Writer.Allocating`, keeps nothing of the
+    /// frame that failed; after any other, the next frame first ends what
+    /// that one may have been cut in.
     pub fn draw(r: *Renderer, w: *Writer, s: *Screen, layers: ?*Layers) Error!Stats {
         return r.drawFrame(w, null, s, layers);
     }
@@ -543,6 +547,22 @@ pub const Renderer = struct {
         r.shape = null;
         // Where none was ever set, the pointer is still the user's.
         if (r.cleanup.pointer_shape) r.pointer = .unknown;
+        r.cut = true;
+    }
+
+    /// Ends what a write that failed may have left the terminal in the middle
+    /// of: a control string, such as a picture's, and a link. A terminal
+    /// reads whatever follows an unfinished string as more of it, up to the
+    /// string's end, so that comes before anything else. Where no string is
+    /// open the end of one does nothing. After no failure it writes nothing.
+    fn endCut(r: *Renderer, w: *Writer) Writer.Error!void {
+        if (!r.cut) return;
+        try w.writeAll(layer_internal.string_end);
+        if (r.caps.osc8) {
+            try morse.hyperlinkEnd(w);
+            r.link = .none;
+        }
+        r.cut = false;
     }
 
     /// Every colour on the terminal was fitted to what the last frame was
@@ -578,29 +598,7 @@ pub const Renderer = struct {
         r.fitColors(colors);
 
         const printing: ?*Screen = if (above) |lines| (if (lines.dimensions().rows != 0) lines else null) else null;
-        if (layers) |l| {
-            l.size.cells = s.dimensions();
-            l.grid = s.dimensions();
-            l.from_origin = r.region != null;
-            if (l.pen_moved) {
-                r.own_cursor = null;
-                r.style = .{};
-                l.pen_moved = false;
-            }
-            l.sixel_cursor_right = r.own_written.sixel_cursor_right;
-            const protocol_changed = l.protocol != null and l.protocol != caps.pictures();
-            const inline_pictures = caps.pictures() == .sixel or caps.pictures() == .iterm or protocol_changed;
-            if (inline_pictures and (l.hasFrameWork() or l.inline_dirty)) {
-                // Inline images have no ids. Repaint the old text before
-                // their new placements; a cell written can erase any image
-                // pixel, and a damaged row that shows what it did writes none.
-                if (protocol_changed or l.inlineChanged() or r.repaint_all or r.anyForced() or printing != null or r.anyChanged(s)) {
-                    @memset(r.force, true);
-                    @memset(r.prev, unknown);
-                    l.repaint();
-                }
-            }
-        }
+        if (layers) |l| r.takePictures(l, s, printing != null);
         const pictures = if (layers) |l| l.hasFrameWork() else false;
         const text = printing != null or r.repaint_all or s.damage.any() or r.anyForced();
         const body = text or pictures;
@@ -612,6 +610,18 @@ pub const Renderer = struct {
 
         var frame: Frame = .init(w, r.buf, caps.sync and !caps.sync_unwanted);
         const out = &frame.writer;
+        // In memory, a frame that fails is taken back whole: the terminal
+        // never gets half of it, and has the rows it had.
+        const before = layer_internal.mark(w);
+        const region = r.region;
+        var accepted = false;
+        errdefer if (!accepted) if (before) |end| {
+            w.end = end;
+            r.region = region;
+        };
+        // Ahead of the frame's own bracket, and counted with it.
+        var ending: Frame = .init(w, &.{}, false);
+        try r.endCut(&ending.writer);
 
         // The text pass is compiled once per colour profile, so a terminal
         // with direct colour runs exactly the pass it ran before colours
@@ -658,6 +668,7 @@ pub const Renderer = struct {
         try r.finishCursor(out, s);
 
         try frame.finish();
+        accepted = true;
         if (text) {
             s.damage.clear();
             @memset(r.force, false);
@@ -668,8 +679,39 @@ pub const Renderer = struct {
         var retirement: Frame = .init(w, &.{}, false);
         if (layers) |l| stats.placements += @intCast(try l.commitFrame(&retirement.writer, caps));
         r.drawn = true;
-        stats.bytes = frame.n + retirement.n;
+        stats.bytes = ending.n + frame.n + retirement.n;
         return stats;
+    }
+
+    /// Tells the pictures where the frame draws, and takes over what they
+    /// did to the terminal since the last one.
+    fn takePictures(r: *Renderer, l: *Layers, s: *const Screen, printing: bool) void {
+        const caps = r.caps;
+        l.size.cells = s.dimensions();
+        l.grid = s.dimensions();
+        l.from_origin = r.region != null;
+        if (l.pen_moved) {
+            r.own_cursor = null;
+            r.style = .{};
+            l.pen_moved = false;
+        }
+        if (l.cut) {
+            r.cut = true;
+            l.cut = false;
+        }
+        l.sixel_cursor_right = r.own_written.sixel_cursor_right;
+        const protocol_changed = l.protocol != null and l.protocol != caps.pictures();
+        const inline_pictures = caps.pictures() == .sixel or caps.pictures() == .iterm or protocol_changed;
+        if (inline_pictures and (l.hasFrameWork() or l.inline_dirty)) {
+            // Inline images have no ids. Repaint the old text before
+            // their new placements; a cell written can erase any image
+            // pixel, and a damaged row that shows what it did writes none.
+            if (protocol_changed or l.inlineChanged() or r.repaint_all or r.anyForced() or printing or r.anyChanged(s)) {
+                @memset(r.force, true);
+                @memset(r.prev, unknown);
+                l.repaint();
+            }
+        }
     }
 
     /// What a full-screen program writes on the way in, in one call: the
@@ -829,8 +871,12 @@ pub const Renderer = struct {
     ///
     /// Synchronised output goes off unconditionally: a program that died
     /// between the bracket's two halves has left the terminal holding the
-    /// screen still, and the only way out is to say so.
+    /// screen still, and the only way out is to say so. After a frame or a
+    /// `leave` that failed, the control string and the link it may have ended
+    /// in are ended first.
     pub fn leave(r: *Renderer, w: *Writer) Error!void {
+        errdefer r.cut = true;
+        try r.endCut(w);
         try morse.syncOutput.set(w, false);
         const was = r.own_entered orelse return;
         if (r.link != .none) {
@@ -2322,25 +2368,25 @@ pub const internal = struct {
         r.unsent = .{};
     }
 
-    /// Ends what the terminal may have been given the first half of: a
-    /// control string, such as a picture's, and a link. A terminal reads
-    /// whatever follows an unfinished string as more of it, up to the string's
-    /// end, so that comes before anything else. Where no string is open the
-    /// end of one does nothing.
-    pub fn endCut(out: *Writer, caps: Caps) Writer.Error!void {
-        try out.writeAll(string_end);
-        if (caps.osc8) try morse.hyperlinkEnd(out);
+    /// The terminal may have got a part of something this renderer did not
+    /// see fail: `endUnfinished`, `leave` and the next frame end it.
+    pub fn noteCut(r: *Renderer) void {
+        r.cut = true;
+    }
+
+    /// Ends what the terminal may have got only a part of (`Renderer.endCut`),
+    /// for one who writes before the next frame or `leave` does.
+    pub fn endUnfinished(r: *Renderer, out: *Writer) Writer.Error!void {
+        return r.endCut(out);
     }
 
     /// `Renderer.leave` for a terminal that may have got only a part of what
-    /// was written, cut anywhere. It ends what was cut (`endCut`), and undoes
-    /// what the terminal may have on, whether or not the command that turned
-    /// it off was written since `hold`.
+    /// was written, cut anywhere: it undoes what the terminal may have on,
+    /// whether or not the command that turned it off was written since `hold`.
     pub fn leaveUnsent(r: *Renderer, out: *Writer) Renderer.Error!void {
         r.cleanup.add(r.unsent);
         r.unsent = .{};
-        try endCut(out, r.caps);
-        if (r.caps.osc8) r.link = .none;
+        r.cut = true;
         return r.leave(out);
     }
 
@@ -3057,9 +3103,9 @@ test "a failed frame is written in full when retried" {
     var failing: Writer = .fixed(&short);
     try expect.failure(error.WriteFailed, f.renderer.draw(&failing, &f.screen, null));
 
-    // Every row, the blank one erased: what part of the failed frame got
-    // through is not known.
-    try f.expectBytes("\x1b[?25l\x1b]8;;\x1b\\\x1b[0m\x1b[1;1H\x1b[0K\x1b[2d    x\x1b[0K");
+    // The end of a string and of a link, then every row, the blank one
+    // erased: what part of the failed frame got through is not known.
+    try f.expectBytes("\x1b\\\x1b]8;;\x1b\\\x1b[?25l\x1b]8;;\x1b\\\x1b[0m\x1b[1;1H\x1b[0K\x1b[2d    x\x1b[0K");
     try f.expectBytes("");
 }
 
@@ -5085,6 +5131,58 @@ test "retrying a partial leave does not pop the keyboard stack twice" {
         const cleanup = std.mem.count(u8, f.written(), "\x1b[<u");
         try expect.equal(@as(usize, 1), accepted + cleanup);
     }
+}
+
+test "an inline frame that finds no memory takes no rows" {
+    var failing: testing.FailingAllocator = .init(testing.allocator, .{});
+    var out: Writer.Allocating = .init(failing.allocator());
+    defer out.deinit();
+    var f: Fixture = try .init(testing.allocator, 6, 2);
+    defer f.deinit();
+    try f.renderer.enter(&out.writer, .@"inline", .{});
+    try f.renderer.resize(.{ .cols = 6, .rows = 3 });
+    try f.screen.resize(.{ .cols = 6, .rows = 3 });
+    try f.screen.write(0, 2, "x", .{}, .none);
+    try out.writer.splatByteAll(' ', out.writer.buffer.len - out.writer.end);
+    const held = out.written().len;
+    failing.fail_index = failing.alloc_index;
+    failing.resize_fail_index = failing.resize_index;
+    try expect.failure(error.WriteFailed, f.renderer.draw(&out.writer, &f.screen, null));
+    try expect.equal(held, out.written().len);
+    try expect.equal(@as(?u16, 2), f.renderer.region);
+    // The next one takes them.
+    _ = try f.draw();
+    try testing.expect(std.mem.find(u8, f.written(), "\n\n\x1b[2A\x1b7") != null);
+    try expect.equal(@as(?u16, 3), f.renderer.region);
+}
+
+test "leaving after a frame or a leave that failed ends what they were cut in" {
+    var f: Fixture = try .init(testing.allocator, 4, 1);
+    defer f.deinit();
+    try f.renderer.enter(&f.out.writer, .alt, .{});
+    f.screen.pointer = .pointer;
+    // The pointer's name is half written.
+    var frame: [6]u8 = undefined;
+    var blocked: Writer = .fixed(&frame);
+    try expect.failure(error.WriteFailed, f.renderer.draw(&blocked, &f.screen, null));
+    try testing.expectEqualStrings("\x1b]22;p", blocked.buffered());
+    // And so is the way out, in the same string's reset.
+    const ended = "\x1b\\\x1b]8;;\x1b\\";
+    var way_out: [ended.len + "\x1b[?2026l\x1b[0m\x1b]22".len]u8 = undefined;
+    blocked = .fixed(&way_out);
+    try expect.failure(error.WriteFailed, f.renderer.leave(&blocked));
+    try testing.expectEqualStrings(ended ++ "\x1b[?2026l\x1b[0m\x1b]22", blocked.buffered());
+    f.out.clearRetainingCapacity();
+    try f.renderer.leave(&f.out.writer);
+    try testing.expect(std.mem.startsWith(u8, f.written(), ended ++ "\x1b[?2026l"));
+
+    // What did not fail is not ended.
+    f.out.clearRetainingCapacity();
+    try f.renderer.enter(&f.out.writer, .alt, .{});
+    _ = try f.draw();
+    f.out.clearRetainingCapacity();
+    try f.renderer.leave(&f.out.writer);
+    try testing.expect(std.mem.startsWith(u8, f.written(), "\x1b[?2026l"));
 }
 
 test "leaving past a cut frame ends its string and its link first" {

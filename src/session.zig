@@ -275,6 +275,10 @@ pub const Session = struct {
 
     /// Frees pictures and gives the screen back. Raw mode is the caller's.
     pub fn leave(s: *Session, w: *Writer) Error!void {
+        // Before the pictures' own commands: a frame that failed may have
+        // ended in the middle of one.
+        try render.internal.endUnfinished(&s.own_renderer, w);
+        try layer_mod.internal.endCut(&s.own_layers, w);
         try s.own_layers.deleteAll(w);
         try s.own_renderer.leave(w);
     }
@@ -512,6 +516,32 @@ test "a mode the terminal lacks is not asked for, and is once it is learned" {
     out.clearRetainingCapacity();
     try s.setModes(&out.writer, null, modes);
     try expect.equal(@as(usize, 0), out.written().len);
+}
+
+test "leaving ends a picture that was cut before it frees it" {
+    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 4, .rows = 2 } }, .{ .graphics_id = try morse.graphics.QueryImageId.fromRaw(1) });
+    defer s.deinit();
+    var out: Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    _ = try s.setCaps(&out.writer, .{ .kitty_graphics = true });
+    try s.enter(&out.writer, null, .alt, .{});
+    var sent: [20]u8 = undefined;
+    // Cut as it was sent, and in a frame that placed it.
+    var blocked: Writer = .fixed(&sent);
+    try expect.failure(error.WriteFailed, s.layers().transmit(&blocked, .fromRaw(7), "pixels", .{ .compress = false }));
+    const free = "\x1b\\\x1b_Ga=d,q=2,d=I,i=7\x1b\\";
+    out.clearRetainingCapacity();
+    try s.leave(&out.writer);
+    try testing.expect(std.mem.startsWith(u8, out.written(), free));
+
+    try s.enter(&out.writer, null, .alt, .{});
+    _ = try s.layers().transmit(&out.writer, .fromRaw(7), "pixels", .{ .compress = false });
+    try s.layers().declare(.{ .image = .fromRaw(7), .rect = .{ .cols = 1, .rows = 1 } });
+    blocked = .fixed(&sent);
+    try expect.failure(error.WriteFailed, s.draw(&blocked));
+    out.clearRetainingCapacity();
+    try s.leave(&out.writer);
+    try testing.expect(std.mem.startsWith(u8, out.written(), "\x1b\\"));
 }
 
 test "a second session entry leaves the mouse unit as it was" {

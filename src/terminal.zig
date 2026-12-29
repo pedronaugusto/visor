@@ -388,7 +388,7 @@ pub const Terminal = struct {
         t.early_read = t.early.items.len;
         t.unhandled = null;
         const w = &t.own_out.writer;
-        undoStranger(w, t.own_session.capabilities()) catch return error.OutOfMemory;
+        t.undoStranger(w) catch return error.OutOfMemory;
         // A size it will not tell leaves the last one, as `open` does.
         const ws = t.own_tty.size(io) catch Winsize{ .cells = .{ .cols = 0, .rows = 0 } };
         if (!ws.cells.isEmpty()) {
@@ -431,9 +431,10 @@ pub const Terminal = struct {
 
     /// Turns off what another program may have left on that would reach this
     /// one's input or move its rows. Modes the renderer turns on itself follow.
-    fn undoStranger(w: *Io.Writer, caps: Caps) Io.Writer.Error!void {
+    fn undoStranger(t: *Terminal, w: *Io.Writer) Io.Writer.Error!void {
         // A program that was killed may have been in the middle of a write.
-        try render.internal.endCut(w, caps);
+        render.internal.noteCut(t.own_session.renderer());
+        try render.internal.endUnfinished(t.own_session.renderer(), w);
         try morse.mouseOff(w);
         inline for (.{ morse.focusEvents, morse.bracketedPaste, morse.colorScheme }) |mode| try mode.set(w, false);
         try morse.autoWrap.set(w, true);
@@ -518,7 +519,8 @@ pub const Terminal = struct {
     /// everything written before it.
     ///
     /// When the write fails the frame is drawn, and what the terminal did not
-    /// take goes out first in the next `present` or `flush`.
+    /// take goes out first in the next `present` or `flush`. After
+    /// `OutOfMemory` the next `present` draws the frame whole.
     pub fn present(t: *Terminal, io: Io) FrameError!Renderer.Stats {
         const stats = t.own_session.draw(&t.own_out.writer) catch |err| return frameError(err);
         try t.flush(io);
@@ -566,7 +568,10 @@ pub const Terminal = struct {
 
     /// For the program's own sequences: a title, the clipboard. They go out
     /// in order with the next frame, or with `flush`. The writer collects in
-    /// memory, so its `WriteFailed` is a failed allocation.
+    /// memory, so its `WriteFailed` is a failed allocation. `Layers` and the
+    /// frames then take back what they wrote of a command; a program that goes
+    /// on after one of its own does the same, by setting `end` to what it was
+    /// before the call.
     pub fn writer(t: *Terminal) *Io.Writer {
         return &t.own_out.writer;
     }
