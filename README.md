@@ -290,7 +290,8 @@ is `ECH`, which leaves the cursor where it was.
 a rule, a gauge or a row of padding goes out as one glyph and a repeat, when
 the count saves more than it costs. A cluster of more than one codepoint is
 never repeated, because what a terminal repeats after one is its last
-codepoint.
+codepoint; nor is one whose width the terminal is told, because no standard
+says what `REP` does after a control string.
 
 The renderer caches 1,024 SGR transitions in buckets of sixteen, checking
 both styles on every hit. Recurring RGB transitions can share a bucket
@@ -362,22 +363,22 @@ gives it a cell of its own, and such a codepoint is never repeated with `REP`.
 **A row the terminal might measure differently is never diffed.** Whether the
 two width models disagree about a cluster is worked out once, when the cell is
 written, and a row holding one is repainted whole from an absolute position
-with the cursor not trusted afterwards. The terminal does not wrap while such a
-row is written: what it has no room for goes over the last column, so the row
-may be a column out and no other row changes. The rows of `printAbove` are
-written the same way, and a frame with no such row does not name the mode. A change of capabilities, the width method and how wide ambiguous
-characters are among them, repaints every row. A `Session`'s screen is measured
-again when the measure changes: a grapheme that takes another width there keeps
-its place where it fits, over a blank to its right if it needs one, and is a
-blank otherwise, and nothing beside it moves.
-Under mode 2027 the models agree and the re-anchor is skipped. A character of
-two columns that its text selector narrows to one (a watch and U+FE0E) covers
-the column on its right until the selector is read, so its row is still written
-whole, and in the last column it goes out one column to the left and is pushed
-into place. Where the terminal takes the text sizing protocol, the cluster goes
-out with its width stated instead, and the row is diffed like any other;
-`.explicit` states the width of everything but ASCII, and the terminal's own
-tables stop mattering.
+with the cursor not trusted afterwards. The terminal does not wrap while such
+a row is written: what it has no room for goes over the last column, so the
+row may be a column out and no other row changes. The rows of `printAbove` are
+written the same way, and a frame with no such row does not name the mode. A
+change of capabilities, the width method and how wide ambiguous characters are
+among them, repaints every row. A `Session`'s screen is measured again when
+the measure changes: a grapheme that takes another width there keeps its place
+where it fits, over a blank to its right if it needs one, and is a blank
+otherwise, and nothing beside it moves. Under mode 2027 the models agree and
+the re-anchor is skipped. A character of two columns that its text selector
+narrows to one (a watch and U+FE0E) covers the column on its right until the
+selector is read, so its row is still written whole, and in the last column it
+goes out one column to the left and is pushed into place. Where the terminal
+takes the text sizing protocol, the cluster goes out with its width stated
+instead, and the row is diffed like any other; `.explicit` states the width of
+everything but ASCII, and the terminal's own tables stop mattering.
 
 **Wide graphemes are in the grid, not inferred at render time.** A wide
 cluster is a head and a covered column, always adjacent; overwriting either
