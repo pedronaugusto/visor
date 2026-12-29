@@ -508,6 +508,9 @@ const InlineImage = struct {
     }
 };
 
+/// How many answers the terminal owes for the images deleted under an id.
+const Departed = struct { id: ImageId, owed: u32 };
+
 /// The images this program has sent, and what this frame shows of them.
 pub const Layers = struct {
     /// Private: the allocator `init` was given, for every list here.
@@ -518,6 +521,11 @@ pub const Layers = struct {
     /// to an id replaces its entry and freeing one removes it, so the list
     /// is as long as the pictures that are alive.
     own_images: std.ArrayList(Image) = .empty,
+    /// Private: the answers still to come for ids that name no image any
+    /// more, one entry an id. The next image under one starts with their
+    /// count. There is room here for every image alive, so deleting one
+    /// takes no memory.
+    departed: std.ArrayList(Departed) = .empty,
     /// Private: what this frame has declared, in declaration order.
     declared: std.ArrayList(Layer) = .empty,
     /// Private: what the terminal is showing, after the last `emit`.
@@ -703,6 +711,7 @@ pub const Layers = struct {
         l.own_inline.deinit(gpa);
         l.cropped.deinit(gpa);
         l.own_images.deinit(gpa);
+        l.departed.deinit(gpa);
         l.declared.deinit(gpa);
         l.shown.deinit(gpa);
         l.retired.deinit(gpa);
@@ -869,9 +878,16 @@ pub const Layers = struct {
     /// The record of an image sent, replacing the one under its id; the
     /// terminal takes that image's placements down while it lands.
     fn record(l: *Layers, rec: Image) Allocator.Error!void {
-        const gpa = l.gpa;
-        if (l.find(rec.id) == null) try l.own_images.ensureUnusedCapacity(gpa, 1);
+        try l.reserveImage(rec.id);
         l.recordReserved(rec);
+    }
+
+    /// Room for an image's record, and for what the terminal owes it when
+    /// it is deleted, so `recordReserved` and `deleteImage` allocate nothing.
+    fn reserveImage(l: *Layers, id: ImageId) Allocator.Error!void {
+        if (l.find(id) != null) return;
+        try l.own_images.ensureUnusedCapacity(l.gpa, 1);
+        try l.departed.ensureUnusedCapacity(l.gpa, l.own_images.items.len + 1);
     }
 
     fn recordReserved(l: *Layers, rec: Image) void {
@@ -882,7 +898,11 @@ pub const Layers = struct {
             if (l.onTrial(rec.id)) l.releaseInline(rec.id) else l.release(held);
             held.* = rec;
             held.owed = owed;
-        } else l.own_images.appendAssumeCapacity(rec);
+        } else {
+            var first = rec;
+            first.owed = l.takeDeparted(rec.id);
+            l.own_images.appendAssumeCapacity(first);
+        }
         l.forgetShown(rec.id);
     }
 
@@ -907,9 +927,8 @@ pub const Layers = struct {
     /// Room for an image's record and its object's, so `sendShared` takes
     /// them without allocating.
     fn reserveShared(l: *Layers, id: ImageId) Allocator.Error!void {
-        const gpa = l.gpa;
-        if (l.find(id) == null) try l.own_images.ensureUnusedCapacity(gpa, 1);
-        if (l.sharedObject(id) == null) try l.shared_objects.ensureUnusedCapacity(gpa, 1);
+        try l.reserveImage(id);
+        if (l.sharedObject(id) == null) try l.shared_objects.ensureUnusedCapacity(l.gpa, 1);
     }
 
     /// The name of an object holding the picture, sent, and the object
@@ -1039,7 +1058,11 @@ pub const Layers = struct {
                 }
                 held.has();
                 l.fallbacks += 1;
-                if (l.answers == null) l.answers = false;
+                if (l.answers == null) {
+                    l.answers = false;
+                    // Nor will the ones before it be answered for.
+                    l.departed.clearRetainingCapacity();
+                }
                 return true;
             },
         }
@@ -1048,11 +1071,12 @@ pub const Layers = struct {
     /// The terminal answered about an image: ready or refused. An answer
     /// about an id this program never sent — the answer to a probe, say —
     /// changes nothing, and one for a picture since replaced under its id
-    /// says nothing about the picture there now. A failed image stays
-    /// refused until transmitted again.
+    /// says nothing about the picture there now, whether or not the one
+    /// before was deleted first. A failed image stays refused until
+    /// transmitted again.
     pub fn ack(l: *Layers, response: morse.graphics.Response) void {
         const id = response.id orelse return;
-        const held = l.find(id) orelse return;
+        const held = l.find(id) orelse return l.ackDeparted(id);
         l.answers = true;
         if (held.owed != 0) {
             held.owed -= 1;
@@ -1078,6 +1102,35 @@ pub const Layers = struct {
         }
     }
 
+    /// An answer for an image deleted before it came: one fewer to come.
+    fn ackDeparted(l: *Layers, id: ImageId) void {
+        for (l.departed.items, 0..) |*gone, i| {
+            if (gone.id != id) continue;
+            l.answers = true;
+            gone.owed -= 1;
+            if (gone.owed == 0) _ = l.departed.swapRemove(i);
+            return;
+        }
+    }
+
+    /// Keeps the count of the answers to come for `held`, about to be
+    /// deleted. A terminal that never answers owes none, but for shared
+    /// memory, whose trial its silence for other pictures says nothing of.
+    fn depart(l: *Layers, held: *const Image) void {
+        const owed = held.owed + @intFromBool(held.asked);
+        if (owed == 0 or (l.answers == false and held.shm == null)) return;
+        l.departed.appendAssumeCapacity(.{ .id = held.id, .owed = owed });
+    }
+
+    /// The answers to come for the images deleted under `id`, which an image
+    /// sent under it now counts as its own `owed`.
+    fn takeDeparted(l: *Layers, id: ImageId) u32 {
+        for (l.departed.items, 0..) |gone, i| {
+            if (gone.id == id) return l.departed.swapRemove(i).owed;
+        }
+        return 0;
+    }
+
     /// Deletes an image: its pixels and every placement of it, in the
     /// terminal and here. What a program does with a picture it is finished
     /// with, so the terminal's memory and this list stay as small as what
@@ -1087,6 +1140,7 @@ pub const Layers = struct {
         var i: usize = 0;
         while (i < l.own_images.items.len) {
             if (l.own_images.items[i].id == id) {
+                l.depart(&l.own_images.items[i]);
                 l.release(&l.own_images.items[i]);
                 _ = l.own_images.swapRemove(i);
             } else i += 1;

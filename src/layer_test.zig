@@ -1648,3 +1648,62 @@ test "inline pictures retain and replace transactionally at every allocation fai
 fn ms(n: i64) std.Io.Timestamp {
     return .{ .nanoseconds = @as(i96, n) * std.time.ns_per_ms };
 }
+
+test "an answer for a deleted picture says nothing about the next one under its id" {
+    var l: Layers = .init(testing.allocator);
+    defer l.deinit();
+    var sink: Writer.Discarding = .init(&.{});
+    const w = &sink.writer;
+    const id: ImageId = .fromRaw(5);
+    const how: Transmit = .{ .width = .fromRaw(1), .height = .fromRaw(1), .answer = true };
+    // Two pictures under the id, the second in place of the first, both deleted unanswered.
+    for (0..2) |_| _ = try l.transmit(w, id, "data", how);
+    try l.deleteImage(w, id);
+    // One of their answers comes while the id names nothing, and one after it does again.
+    l.ack(.{ .id = id, .message = "EBADF:gone" });
+    _ = try l.transmit(w, id, "data", how);
+    l.ack(.{ .id = id, .message = "EBADF:gone" });
+    try expect.equal(Image.State.loading, l.image(id).?.state());
+    l.ack(.{ .id = id, .message = "OK" });
+    try expect.equal(Image.State.ready, l.image(id).?.state());
+    // Nothing is kept once every answer has come.
+    try l.deleteImage(w, id);
+    try expect.equal(@as(usize, 0), l.departed.items.len);
+}
+
+test "an answer for a deleted picture does not settle shared memory's trial" {
+    if (!shm.supported) return error.SkipZigTest;
+    var l: Layers = .init(testing.allocator);
+    defer l.deinit();
+    l.configureSharedMemory(true);
+    var sink: Writer.Discarding = .init(&.{});
+    const w = &sink.writer;
+    const id: ImageId = .fromRaw(5);
+    _ = try l.transmit(w, id, "data", .{ .width = .fromRaw(1), .height = .fromRaw(1) });
+    try l.deleteImage(w, id);
+    _ = try l.transmit(w, id, "data", .{ .width = .fromRaw(1), .height = .fromRaw(1) });
+    try testing.expect(l.image(id).?.shm != null);
+    l.ack(.{ .id = id, .message = "EBADF:gone" });
+    try testing.expect(l.shared_memory.?.state == .trying);
+    try expect.equal(Image.State.loading, l.image(id).?.state());
+    l.ack(.{ .id = id, .message = "OK" });
+    try testing.expect(l.shared_memory.?.state == .yes);
+    try expect.equal(Image.State.ready, l.image(id).?.state());
+}
+
+test "nothing is kept for pictures deleted on a terminal that never answers" {
+    var l: Layers = .init(testing.allocator);
+    defer l.deinit();
+    var sink: Writer.Discarding = .init(&.{});
+    const w = &sink.writer;
+    const how: Transmit = .{ .width = .fromRaw(1), .height = .fromRaw(1), .answer = true };
+    _ = try l.transmit(w, .fromRaw(1), "data", how);
+    try l.deleteImage(w, .fromRaw(1));
+    try expect.equal(@as(usize, 1), l.departed.items.len);
+    _ = try l.transmit(w, .fromRaw(2), "data", how);
+    try testing.expect(l.ready(.fromRaw(2), ms(10), .fromMilliseconds(10)));
+    try expect.equal(@as(usize, 0), l.departed.items.len);
+    _ = try l.transmit(w, .fromRaw(3), "data", how);
+    try l.deleteImage(w, .fromRaw(3));
+    try expect.equal(@as(usize, 0), l.departed.items.len);
+}
