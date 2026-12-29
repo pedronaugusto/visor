@@ -288,11 +288,14 @@ pub const Layout = struct {
     /// How many parts of at least `min` cells fit along an axis of `axis`
     /// cells with `spacing` between each two. What a row of columns that
     /// must each hold something readable asks before it decides how many to
-    /// show; a program that always shows one clamps the answer itself.
+    /// show; a program that always shows one clamps the answer itself. Parts
+    /// that take nothing, spacing and all, count as one cell each, and the
+    /// answer is never more than 65535.
     pub fn fitCount(axis: u16, min: u16, spacing: u16) u16 {
         const per: u32 = @as(u32, min) + spacing;
         if (per == 0) return axis;
-        return @intCast((@as(u32, axis) + spacing) / per);
+        // safe: no more than a u16 holds
+        return @intCast(@min((@as(u32, axis) + spacing) / per, std.math.maxInt(u16)));
     }
 
     /// `out.len` parts of one size along `area`, `spacing` between each two,
@@ -688,6 +691,13 @@ test "as many columns as fit, each at least so wide, with the spacing between" {
     try expect.equal(@as(u16, 3), Layout.fitCount(78, 24, 3));
     try expect.equal(@as(u16, 0), Layout.fitCount(23, 24, 3));
     try expect.equal(@as(u16, 7), Layout.fitCount(7, 0, 0));
+    // One more part of no cells than there are gaps, up to the most there are.
+    try expect.equal(@as(u16, 8), Layout.fitCount(7, 0, 1));
+    const most = std.math.maxInt(u16);
+    try expect.equal(@as(u16, most), Layout.fitCount(most - 1, 0, 1));
+    try expect.equal(@as(u16, most), Layout.fitCount(most, 0, 1));
+    try expect.equal(@as(u16, 2), Layout.fitCount(most, 0, most));
+    try expect.equal(@as(u16, most), Layout.fitCount(most, 1, 0));
 }
 
 test "repeated parts are one size, the spacing between them, the rest left at the end" {
