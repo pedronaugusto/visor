@@ -62,9 +62,11 @@ pub const Term = struct {
     col: u16 = 0,
     /// Private: the row it goes in.
     own_row: u16 = 0,
-    /// Private: whether the last write filled the last column, so the next one wraps.
+    /// Private: whether the last write filled the last column, so the next one
+    /// wraps, or goes over that column where nothing wraps.
     wrap_pending: bool = false,
-    /// Private: whether writing past the last column wraps, DECAWM.
+    /// Private: whether writing past the last column wraps, DECAWM. Without it
+    /// the cursor stays there, and what is written next goes over the column.
     autowrap: bool = true,
     /// Private: the first row scrolling is confined to.
     scroll_top: u16 = 0,
@@ -76,7 +78,8 @@ pub const Term = struct {
     saved: ?struct { col: u16, row: u16, style: Style } = null,
     /// Private: what `REP` repeats: the codepoint that began the cell printed last,
     /// the base of a cluster and not its last mark, as the pinned emulator
-    /// repeats it (`e` + U+0301 then `CSI 2 b` is two more `e`).
+    /// repeats it (`e` + U+0301 then `CSI 2 b` is two more `e`). One there was no
+    /// room for counts.
     previous: ?u21 = null,
     /// Private: mode 2027 turned off with `CSI ? 2027 l`. Measuring clusters, the
     /// terminal joins what it prints to the cell on the left of the cursor
@@ -288,17 +291,21 @@ pub const Term = struct {
     /// in the columns this terminal measures, or a cluster in the ones it was
     /// told. False when it is drawn nowhere: it takes no column, or there is
     /// no room for it and no wrapping.
+    ///
+    /// Where nothing wraps, one column's worth written past the last column
+    /// goes over that column, and a wide character at it is not drawn, as in
+    /// Ghostty, which does here what xterm does.
     fn place(t: *Term, grapheme: []const u8, told: ?u2) Allocator.Error!bool {
         const cols = t.scr.dimensions().cols;
         if (cols == 0 or t.scr.dimensions().rows == 0) return false;
         const w: u16 = told orelse textmod.graphemeWidth(grapheme, t.scr.measure);
         if (w == 0 or w > 2) return false;
+        // What there is no room for is what a repeat prints, all the same.
+        t.previous = firstCodepoint(grapheme);
 
-        if (t.wrap_pending) {
-            if (!t.autowrap) return false;
+        if (t.wrap_pending and t.autowrap) {
             t.col = 0;
             t.lineFeed();
-            t.wrap_pending = false;
         }
         if (@as(u32, t.col) + w > cols) {
             if (!t.autowrap) return false;
@@ -329,7 +336,6 @@ pub const Term = struct {
                 error.OutOfMemory => return error.OutOfMemory,
             };
         }
-        t.previous = firstCodepoint(grapheme);
         t.col += w;
         if (t.col >= cols) {
             t.col = cols - 1;
@@ -792,8 +798,7 @@ pub const Term = struct {
         const grapheme = screen_internal.sanitized(bytes) orelse return;
         const w: u16 = told orelse textmod.graphemeWidth(grapheme, t.scr.measure);
         if (w == 0 or w > 2) return;
-        if (t.wrap_pending) {
-            if (!t.autowrap) return;
+        if (t.wrap_pending and t.autowrap) {
             t.col = 0;
             t.lineFeed();
         }
@@ -1526,6 +1531,53 @@ test "the modes are read by the numbers morse writes them with" {
     try testing.expect(t.autowrap);
     try testing.expect(t.screen().cursor.visible);
     try testing.expect(!t.clusters_off);
+}
+
+test "with wrapping off, what is written past the last column goes over it, and a wide character is not drawn there" {
+    const Case = struct { bytes: []const u8, row: []const u8, pending: bool = true };
+    const cases = [_]Case{
+        .{ .bytes = "abcdef", .row = "abcf" },
+        .{ .bytes = "abcde\u{301}", .row = "abce\u{301}" },
+        // The row under it is not reached, wherever the cursor came from.
+        .{ .bytes = "\x1b[1;4Hxyz", .row = "   z" },
+        .{ .bytes = "x\x1b[9b", .row = "xxxx" },
+        // A wide character has no room, full row or not, and what follows it
+        // goes where it would have gone.
+        .{ .bytes = "abcd\u{4e2d}", .row = "abcd" },
+        .{ .bytes = "abcd\u{4e2d}e", .row = "abce" },
+        .{ .bytes = "abcd\u{4e2d}\x1b[b", .row = "abcd" },
+        .{ .bytes = "abc\u{4e2d}", .row = "abc ", .pending = false },
+        .{ .bytes = "abc\u{4e2d}e", .row = "abce" },
+        // Over the second half of one that fits, both halves go.
+        .{ .bytes = "ab\u{4e2d}c", .row = "ab c" },
+        .{ .bytes = "ab\u{4e2d}\u{6587}", .row = "ab\u{4e2d}" },
+        // A scaled block has no room there either.
+        .{ .bytes = "abcd\x1b]66;s=2;e\x1b\\f", .row = "abcf" },
+    };
+    for ([_]textmod.Measure{ .wcwidth, .unicode }) |measure| for (cases) |case| {
+        errdefer log.err("{t}: {f}", .{ measure.method, std.ascii.hexEscape(case.bytes, .lower) });
+        var t = try fedPieces(.{ .cols = 4, .rows = 2 }, measure, &.{ "\x1b[?7l", case.bytes });
+        defer t.deinit();
+        try checkInvariants(t.screen());
+        var shown: [32]u8 = undefined;
+        var n: usize = 0;
+        for (0..4) |col| {
+            const c = t.screen().readCell(@intCast(col), 0).?;
+            if (c.isTail()) continue;
+            const text = textAt(&t, @intCast(col), 0);
+            @memcpy(shown[n..][0..text.len], text);
+            n += text.len;
+        }
+        try testing.expectEqualStrings(case.row, shown[0..n]);
+        for (0..4) |col| try testing.expectEqualStrings(" ", textAt(&t, @intCast(col), 1));
+        try expect.equal(geom.Point{ .col = 3, .row = 0 }, t.position());
+        try expect.equal(case.pending, t.wrap_pending);
+    };
+    // Wrapping again, the next one goes to the next row.
+    var t = try fedPieces(.{ .cols = 4, .rows = 2 }, .unicode, &.{"\x1b[?7labcde\x1b[?7hf"});
+    defer t.deinit();
+    try testing.expectEqualStrings("e", textAt(&t, 3, 0));
+    try testing.expectEqualStrings("f", textAt(&t, 0, 1));
 }
 
 test "a graphics command is recorded and draws nothing" {
