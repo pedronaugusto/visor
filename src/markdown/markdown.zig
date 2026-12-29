@@ -73,7 +73,9 @@ pub const Markdown = struct {
     /// Styles for code blocks, or null for the theme's `code` alone.
     highlighter: ?Highlighter = null,
     scroll: usize = 0,
-    /// Horizontal scrolling applies only to verbatim code rows.
+    /// Horizontal scrolling applies only to verbatim code rows. A tab or a
+    /// wide character that goes only in part leaves its columns still in view
+    /// blank, so lines stand under each other as they did.
     scroll_columns: u16 = 0,
 
     /// Count visual rows without allocation, measured by `measure`, the screen's.
@@ -193,7 +195,8 @@ pub const Markdown = struct {
     /// Clusters of `text`, which starts at `start` in the document's text,
     /// from column `x` up to `limit`, styled by the spans over them. Code
     /// draws tabs to four-column stops, scrolls by `scroll_columns` and has
-    /// the highlighter's styles.
+    /// the highlighter's styles; a cluster the scroll cuts is as many blanks
+    /// as it has columns left.
     fn drawText(m: Markdown, win: visor.Window, x0: u32, y: u16, limit: u32, text: []const u8, start: usize, spans: []const reader.Span, style: visor.Style, code: ?*const Verbatim) visor.DrawError!u32 {
         var x = x0;
         var it: visor.Graphemes = .init(text);
@@ -223,11 +226,11 @@ pub const Markdown = struct {
             const tab = code != null and std.mem.eql(u8, g.bytes, "\t");
             const w: u32 = if (tab) 4 - code_column % 4 else visor.graphemeWidth(g.bytes, win.screen().measure);
             code_column += w;
-            if (code != null and skipped_columns < m.scroll_columns) {
-                skipped_columns += w;
-                continue;
-            }
-            if (x + w > limit) break;
+            const off: u32 = if (code != null) @min(w, m.scroll_columns - skipped_columns) else 0;
+            skipped_columns += off;
+            const shown = w - off;
+            if (shown == 0 and (off != 0 or (code != null and skipped_columns < m.scroll_columns))) continue;
+            if (x + shown > limit) break;
             var ink = style;
             var link: visor.Link = .none;
             const at = start + g.start;
@@ -253,10 +256,10 @@ pub const Markdown = struct {
             const inside = line_start + g.start;
             while (colour_index < coloured.len and coloured[colour_index].end <= inside) colour_index += 1;
             if (colour_index < coloured.len and coloured[colour_index].start <= inside) ink = overlay(ink, coloured[colour_index].style);
-            if (tab) {
-                for (0..w) |offset| try win.write(@intCast(x + offset), y, " ", ink, .none);
+            if (tab or off != 0) {
+                for (0..shown) |offset| try win.write(@intCast(x + offset), y, " ", ink, .none);
             } else try win.write(@intCast(x), y, g.bytes, ink, link);
-            x += w;
+            x += shown;
         }
         return x;
     }

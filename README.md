@@ -1115,7 +1115,8 @@ shows it this way:
 - Fenced and indented code, HTML blocks among them, is verbatim and clipped,
   never wrapped. Fence lines and info strings are hidden; the block's `fence`
   keeps them. Tabs draw to four-column stops. `scroll_columns` scrolls code
-  between whole clusters.
+  by the column: a tab or a wide character that goes only in part leaves its
+  columns still in view blank, so lines stand under each other as they did.
 - Emphasis, strong emphasis, strikethrough and code spans take the
   `emphasis`, `strong`, `strikethrough` and `inline_code` roles, nested as
   the source nests them. Escapes and character references show the character

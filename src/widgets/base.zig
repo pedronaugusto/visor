@@ -48,6 +48,7 @@ pub const width = text.width;
 pub const widthWithin = text.widthWithin;
 pub const graphemeWidth = text.graphemeWidth;
 pub const wrap = text.wrap;
+pub const wrapClusters = text.wrapClusters;
 /// `wrap` one row at a time, over a string or over anything else that gives
 /// clusters in order.
 pub const RowsOf = text.RowsOf;

@@ -112,8 +112,30 @@ test "markdown code scrolling tabs and clipped windows agree with row counts" {
     defer h.deinit();
     const md: widgets.Markdown = .{ .document = &doc, .theme = .{}, .scroll_columns = 5 };
     try md.draw(h.window().child(.{ .col = 1, .cols = 6 }));
-    try h.expectFrame(" x\n\n │ │ │\n 1. 中\n    中\n");
+    // Half of the wide character is scrolled away, and the other is blank.
+    try h.expectFrame("  x\n\n │ │ │\n 1. 中\n    中\n");
     try expect.equal(@as(usize, 7), md.rowCount(6, .unicode));
+}
+
+test "markdown code scrolled sideways keeps under each other what stood so" {
+    var doc = try widgets.Markdown.Document.init(t.allocator, "~~~\n\tx\n    x\na\tx\n中 x\n~~~");
+    defer doc.deinit();
+    const frames = [_][]const u8{
+        "    x\n    x\na   x\n中 x\n",
+        "   x\n   x\n   x\n  x\n",
+        "  x\n  x\n  x\n x\n",
+        " x\n x\n x\nx\n",
+        "x\nx\nx\n\n",
+        "\n\n\n\n",
+    };
+    for (frames, 0..) |want, n| {
+        var h = try Harness.init(t.allocator, 6, 4);
+        defer h.deinit();
+        try (widgets.Markdown{ .document = &doc, .theme = .{ .code = .{ .bg = .ansi(.red) } }, .scroll_columns = @intCast(n) }).draw(h.window());
+        try h.expectFrame(want);
+        // The blanks are the code's.
+        if (n == 1) for (0..4) |row| try expect.equal(visor.Color.ansi(.red), h.styleAt(0, @intCast(row)).bg);
+    }
 }
 
 test "markdown document exposes only borrowed const parsing ranges" {

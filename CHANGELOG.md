@@ -60,6 +60,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Window.print` gives a cluster wider than the window the row `wrap` gives it, with no empty row before it, and `overflow` is true. In `wrap`, characters that take no column before such a cluster are on its row.
 - `Layout.fitCount` of parts of no cells along the longest axis is 65535, the most there are.
 - A reported size of no columns or no rows is a size not known, wherever it comes from: `Winsize.update` and `Session.handle` keep the one they have, and `Input.next` gives no `resize` event for it.
+- `widgets.Paragraph.scroll_columns` and `Markdown.scroll_columns` keep under each other what stands so unscrolled: a wide character, or a tab in code, that is only partly scrolled away leaves its columns still in view blank, in its style, where what followed it moved left over them.
 - `Layers.clear` takes pictures off by the protocol they were placed with, where the capabilities it is given have changed since.
 - `Layers.deleteImage` before the terminal has answered for the picture: the answer, when it comes, says nothing about a picture sent since under the same id, nor about shared memory. Each picture is settled by its own.
 

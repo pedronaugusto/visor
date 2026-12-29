@@ -148,17 +148,109 @@ pub const Clusters = struct {
 /// The rows of one piece of a line.
 pub const Rows = visor.RowsOf(Clusters);
 
+/// What is left of a piece once columns are skipped off its left.
+pub const Left = struct {
+    /// The clusters that are whole.
+    piece: Piece,
+    /// The columns before them of a cluster that went only in part, which are
+    /// blank: what comes after it stays where it was beside other rows.
+    blanks: u16 = 0,
+    /// The style of that cluster.
+    style: visor.Style = .{},
+};
+
 /// What is left of `piece` after `n` columns are skipped off its left.
-pub fn skip(segments: []const Segment, piece: Piece, n: u16, measure: visor.Measure) Piece {
-    if (n == 0) return piece;
+pub fn skip(segments: []const Segment, piece: Piece, n: u16, measure: visor.Measure) Left {
+    if (n == 0) return .{ .piece = piece };
     var used: u32 = 0;
+    var style: visor.Style = .{};
     var it: Clusters = .init(segments, piece);
     while (it.next()) |found| {
-        if (used >= n) return .{ .start = found.start, .end = piece.end, .place = it.place };
+        if (used >= n) return .{
+            .piece = .{ .start = found.start, .end = piece.end, .place = it.place },
+            .blanks = @intCast(used - n),
+            .style = style,
+        };
         used += visor.graphemeWidth(found.bytes, measure);
+        style = segments[it.place.index].style;
     }
-    return .{ .start = piece.end, .end = piece.end, .place = it.place };
+    return .{
+        .piece = .{ .start = piece.end, .end = piece.end, .place = it.place },
+        .blanks = @intCast(used -| n),
+        .style = style,
+    };
 }
+
+/// The rows of a piece whose left is scrolled away. The columns come off
+/// before the wrap, because a row that was cut to the window's width and then
+/// shifted left would be a window on a window. The first row begins with the
+/// blanks of a cluster scrolled away in part.
+pub const Scrolled = struct {
+    /// The line's runs.
+    segments: []const Segment,
+    /// What of the piece is broken into rows.
+    left: Left,
+    /// The width the rows are wrapped to.
+    cols: u16,
+    /// Where a row may break.
+    mode: visor.Wrap,
+    /// How clusters are measured.
+    measure: visor.Measure,
+    /// The rows after the blanks, or all of them where there are none.
+    rows: Rows,
+    /// Whether the row with the blanks is still to come.
+    blank_first: bool,
+    /// Whether that row was the last.
+    done: bool = false,
+
+    /// One row: the range it covers, after `blanks` columns that show
+    /// nothing. `columns` counts both.
+    pub const Row = struct { start: usize, end: usize, blanks: u16 = 0, columns: u16 };
+
+    /// The rows of `piece`, at most `cols` columns wide, once `n` columns are
+    /// skipped off its left.
+    pub fn init(segments: []const Segment, piece: Piece, n: u16, cols: u16, mode: visor.Wrap, measure: visor.Measure) Scrolled {
+        const left = skip(segments, piece, n, measure);
+        return .{
+            .segments = segments,
+            .left = left,
+            .cols = cols,
+            .mode = mode,
+            .measure = measure,
+            .rows = .init(.init(segments, left.piece), left.piece.start, cols, mode, measure),
+            .blank_first = left.blanks != 0,
+        };
+    }
+
+    /// The next row, or null after the last.
+    pub fn next(it: *Scrolled) ?Row {
+        if (it.done) return null;
+        if (it.blank_first) {
+            it.blank_first = false;
+            return it.besideBlanks();
+        }
+        const row = it.rows.next() orelse return null;
+        return .{ .start = row.start, .end = row.end, .columns = row.columns };
+    }
+
+    /// The first row, what fits of it beside the blanks. Where nothing does
+    /// it is the blanks alone, and the row after it begins the text.
+    fn besideBlanks(it: *Scrolled) Row {
+        const piece = it.left.piece;
+        const blanks = @min(it.left.blanks, it.cols);
+        const room = it.cols - blanks;
+        var clusters: Clusters = .init(it.segments, piece);
+        // The second says where the row after this one starts.
+        var found: [2]visor.Row = undefined;
+        const n = visor.wrapClusters(&clusters, piece.start, room, it.mode, it.measure, &found);
+        if (n == 0 or found[0].columns > room) {
+            it.done = it.mode == .none or piece.start == piece.end;
+            return .{ .start = piece.start, .end = piece.start, .blanks = blanks, .columns = blanks };
+        }
+        if (n == 1) it.done = true else it.rows = .init(clusters, found[1].start, it.cols, it.mode, it.measure);
+        return .{ .start = found[0].start, .end = found[0].end, .blanks = blanks, .columns = blanks + found[0].columns };
+    }
+};
 
 /// Draws what lies from `start` up to `end`, one row of a piece, along `row`
 /// of the window from `col`. `place` is at or before `start` and is moved to it, so
@@ -260,12 +352,50 @@ test "runs wrap where the same text in one run does" {
     };
 }
 
-test "columns are skipped across runs, and a wide cluster goes whole" {
-    const segments = plain(&.{ "a\u{4e2d}", "bc" });
+test "columns are skipped across runs, and a wide cluster cut in half leaves a blank in its style" {
+    var segments = plain(&.{ "a\u{4e2d}", "bc" });
+    segments[0].style = .{ .bold = true };
     var pieces: Pieces = .init(&segments);
     const whole = pieces.next().?;
     // `a` is a byte and a column, the ideograph three bytes and two columns.
     for ([_]usize{ 0, 1, 4, 4, 5, 6, 6 }, 0..) |want, n| {
-        try expect.equal(want, skip(&segments, whole, @intCast(n), .unicode).start);
+        const left = skip(&segments, whole, @intCast(n), .unicode);
+        try expect.equal(want, left.piece.start);
+        try expect.equal(@as(u16, @intFromBool(n == 2)), left.blanks);
+        if (n == 2) try testing.expect(left.style.bold);
+    }
+    // It is blank with nothing after it as well.
+    const last = plain(&.{"a\u{4e2d}"});
+    pieces = .init(&last);
+    try expect.equal(@as(u16, 1), skip(&last, pieces.next().?, 2, .unicode).blanks);
+}
+
+test "the first row of a scrolled piece holds its blanks, and the rest are as wide as ever" {
+    const Case = struct { text: []const u8, cols: u16, mode: visor.Wrap, blanks: u16 = 1, rows: []const []const u8 };
+    const cases = [_]Case{
+        .{ .text = "\u{4e2d}abcd", .cols = 3, .mode = .grapheme, .rows = &.{ "ab", "cd" } },
+        .{ .text = "\u{4e2d}abcd", .cols = 3, .mode = .none, .rows = &.{"ab"} },
+        .{ .text = "\u{4e2d}a bcd", .cols = 4, .mode = .word, .rows = &.{ "a", "bcd" } },
+        // No room beside them: the text begins on the row after.
+        .{ .text = "\u{4e2d}ab", .cols = 1, .mode = .grapheme, .rows = &.{ "", "a", "b" } },
+        .{ .text = "\u{4e2d}\u{6587}a", .cols = 2, .mode = .grapheme, .rows = &.{ "", "\u{6587}", "a" } },
+        .{ .text = "\u{4e2d}\u{6587}a", .cols = 2, .mode = .none, .rows = &.{""} },
+        // Nothing after them, and nothing cut.
+        .{ .text = "\u{4e2d}", .cols = 3, .mode = .word, .rows = &.{""} },
+        .{ .text = "\u{4e2d}", .cols = 1, .mode = .grapheme, .rows = &.{""} },
+        .{ .text = "abcd", .cols = 2, .mode = .grapheme, .blanks = 0, .rows = &.{ "bc", "d" } },
+    };
+    for (cases) |case| {
+        const segments = [_]Segment{.{ .text = case.text }};
+        var pieces: Pieces = .init(&segments);
+        var it: Scrolled = .init(&segments, pieces.next().?, 1, case.cols, case.mode, .unicode);
+        for (case.rows, 0..) |want, i| {
+            const row = it.next().?;
+            const blanks = if (i == 0) case.blanks else 0;
+            try testing.expectEqualStrings(want, case.text[row.start..row.end]);
+            try expect.equal(blanks, row.blanks);
+            try expect.equal(blanks + visor.width(want, .unicode), row.columns);
+        }
+        try testing.expect(it.next() == null);
     }
 }

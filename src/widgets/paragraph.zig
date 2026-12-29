@@ -61,7 +61,8 @@ pub const Paragraph = struct {
     scroll: usize = 0,
     /// How many columns are skipped off the left of every row. Meaningful
     /// when nothing is wrapped, which is when a row can be wider than the
-    /// window.
+    /// window. A wide character that goes only in part leaves its columns
+    /// still in view blank, so rows stand under each other as they did.
     scroll_columns: u16 = 0,
 
     /// How many rows the text takes at this width.
@@ -84,16 +85,11 @@ pub const Paragraph = struct {
             }
             var pieces: runs.Pieces = .init(segments);
             while (pieces.next()) |piece| {
-                var it = p.rowsOf(segments, runs.skip(segments, piece, p.scroll_columns, measure), cols, measure);
+                var it: runs.Scrolled = .init(segments, piece, p.scroll_columns, cols, p.wrap, measure);
                 while (it.next()) |_| total += 1;
             }
         }
         return total;
-    }
-
-    /// The rows one piece of a line takes.
-    fn rowsOf(p: Paragraph, segments: []const visor.Window.Segment, piece: runs.Piece, cols: u16, measure: visor.Measure) runs.Rows {
-        return .init(.init(segments, piece), piece.start, cols, p.wrap, measure);
     }
 
     /// Draws as many rows as the window has, starting at `scroll`.
@@ -113,12 +109,8 @@ pub const Paragraph = struct {
                     produced += 1;
                     continue;
                 }
-                // The columns come off before the wrap, because a row that
-                // was cut to the window's width and then shifted left would
-                // be a window on a window.
-                const body = runs.skip(segments, piece, p.scroll_columns, measure);
-                var place = body.place;
-                var it = p.rowsOf(segments, body, win.cols(), measure);
+                var it: runs.Scrolled = .init(segments, piece, p.scroll_columns, win.cols(), p.wrap, measure);
+                var place = it.left.piece.place;
                 while (it.next()) |r| {
                     if (produced < p.scroll) {
                         produced += 1;
@@ -126,7 +118,9 @@ pub const Paragraph = struct {
                     }
                     produced += 1;
                     const taken = @min(r.columns, win.cols());
-                    try runs.draw(segments, &place, r.start, r.end, win, layout.offset(win.cols(), taken, p.where), row);
+                    const at = layout.offset(win.cols(), taken, p.where);
+                    for (0..r.blanks) |blank| try win.write(@intCast(at + blank), row, " ", it.left.style, .none);
+                    try runs.draw(segments, &place, r.start, r.end, win, at + r.blanks, row);
                     row += 1;
                     if (row >= win.rows()) return;
                 }
@@ -286,6 +280,56 @@ test "a paragraph scrolled sideways drops the columns off every row a newline be
     }
 }
 
+test "a paragraph scrolled sideways keeps under each other what stood so" {
+    const lines = [_]Line{
+        .{ .text = "\u{4e2d}a\u{6587}b" },
+        .{ .segments = &.{ .{ .text = "a\u{4e2d}", .style = .{ .bg = .ansi(.red) } }, .{ .text = "b\u{6587}" } } },
+        .{ .text = "abcdef" },
+    };
+    for ([_]visor.Measure{ .unicode, .wcwidth }) |measure| {
+        var whole: Harness = try .initMeasured(testing.allocator, 8, 3, measure);
+        defer whole.deinit();
+        try (Paragraph{ .lines = &lines }).draw(whole.window());
+        _ = try whole.frame();
+        for (0..8) |n| {
+            var h: Harness = try .initMeasured(testing.allocator, 8, 3, measure);
+            defer h.deinit();
+            try (Paragraph{ .lines = &lines, .scroll_columns = @intCast(n) }).draw(h.window());
+            _ = try h.frame();
+            for (0..3) |row| for (0..8 - n) |col| {
+                const was = whole.term.screen().readCell(@intCast(col + n), @intCast(row)).?;
+                const now = h.term.screen().readCell(@intCast(col), @intCast(row)).?;
+                try expect.equal(was.style.bg, now.style.bg);
+                // The second half of a wide character has its first beside it
+                // or is blank.
+                if (col == 0 and was.isTail()) {
+                    try testing.expectEqualStrings(" ", h.term.screen().textAt(0, @intCast(row)));
+                    continue;
+                }
+                try expect.equal(was.isTail(), now.isTail());
+                try testing.expectEqualStrings(
+                    whole.term.screen().textAt(@intCast(col + n), @intCast(row)),
+                    h.term.screen().textAt(@intCast(col), @intCast(row)),
+                );
+            };
+        }
+    }
+}
+
+test "the blank of a wide character scrolled away in part is counted and aligned with its row" {
+    var h: Harness = try .init(testing.allocator, 4, 2);
+    defer h.deinit();
+    const p: Paragraph = .{ .lines = &.{ .{ .text = "\u{4e2d}x" }, .{ .text = "abx" } }, .where = .right, .scroll_columns = 1 };
+    try p.draw(h.window());
+    try h.expectFrame("   x\n  bx\n");
+
+    const wrapped: Paragraph = .{ .lines = &.{.{ .text = "\u{4e2d}abcdef" }}, .wrap = .grapheme, .scroll_columns = 1 };
+    try expect.equal(@as(usize, 2), wrapped.rowCount(4, .unicode));
+    h.screen.clear();
+    try wrapped.draw(h.window());
+    try h.expectFrame(" abc\ndef\n");
+}
+
 test "a line keeps its own style and its own link" {
     var h: Harness = try .init(testing.allocator, 6, 2);
     defer h.deinit();
@@ -368,17 +412,18 @@ test "a paragraph scrolled by n shows what the whole one shows n rows down" {
     }
 }
 
-test "horizontal scrolling skips a wide cluster crossing the u16 edge" {
+test "horizontal scrolling blanks what is left of a wide cluster crossing the u16 edge" {
     const text = corpus.repeat("a", std.math.maxInt(u16) - 1) ++ "一x";
     const segments = [_]visor.Window.Segment{.{ .text = text }};
     var pieces: runs.Pieces = .init(&segments);
     const left = runs.skip(&segments, pieces.next().?, std.math.maxInt(u16), .unicode);
-    try testing.expectEqualStrings("x", text[left.start..left.end]);
+    try testing.expectEqualStrings("x", text[left.piece.start..left.piece.end]);
+    try expect.equal(@as(u16, 1), left.blanks);
     var h = try Harness.init(testing.allocator, 2, 1);
     defer h.deinit();
     const paragraph: Paragraph = .{ .lines = &.{.{ .text = text }}, .scroll_columns = std.math.maxInt(u16) };
     try paragraph.draw(h.window());
-    try h.expectFrame("x\n");
+    try h.expectFrame(" x\n");
 }
 
 test "paragraph rows and clipping treat CRLF as one line break" {
