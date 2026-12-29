@@ -298,11 +298,13 @@ pub const Terminal = struct {
     pub fn close(t: *Terminal, io: Io) void {
         // Whatever failed, the mode and the screen were put back as far as the
         // terminal took it.
-        if (t.held == .ours) t.leave(io) catch |err| switch (err) {
-            error.Canceled => io.recancel(),
+        const canceled = if (t.held != .ours) false else if (t.leave(io)) false else |err| switch (err) {
+            error.Canceled => true,
             // Told by `leave`, to who asks.
-            else => {},
+            else => false,
         };
+        // Last, so that nothing the clean-up waits on takes it.
+        defer if (canceled) io.recancel();
         t.own_tty.close(io);
         t.own_session.deinit();
         t.own_out.deinit();
