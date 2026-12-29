@@ -159,7 +159,7 @@ pub const Input = struct {
             if (in.resize_due) {
                 in.resize_due = false;
                 // A size the terminal will not tell is no resize to report; the next read goes on.
-                if (in.tty.size(io) catch null) |ws| return .{ .resize = .{
+                if (in.tty.size(io) catch null) |ws| if (!ws.cells.isEmpty()) return .{ .resize = .{
                     .rows = ws.cells.rows,
                     .cols = ws.cells.cols,
                     .ypixels = ws.area.height,
@@ -600,6 +600,11 @@ test "a resize wakes the wait and carries the size and pixels the system has now
     try expect.equal(@as(u32, 80), again.resize.cols);
     try expect.equal(@as(u32, 720), again.resize.xpixels);
     try testing.expect(!t.resized(testing.io));
+
+    // A size nobody knows is no event.
+    try pair.resize(testing.io, .{ .rows = 0, .cols = 0 });
+    try std.posix.raise(.WINCH);
+    try expect.equal(@as(?morse.Event, null), try in.next(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(20), .clock = .awake } }));
 
     // For a loop of its own: the same wake, asked without blocking.
     try std.posix.raise(.WINCH);

@@ -459,7 +459,8 @@ own `morse.KeyParser` the unit: `parser.mouse_pixels = session.mousePixels()`.
 size is decides what is allocated, 64 bytes a cell over the two grids, so a
 size of more than `Session.max_cells`, 1048576, is left out and the grids stay
 as they are. `Session.setMaxCells` and `Terminal.Options.max_cells` set another
-number, lower for a screen served to many connections.
+number, lower for a screen served to many connections. A size of no columns or
+no rows is a terminal that does not know its own, and is left out too.
 
 `ProbeWait.init(now, timeout, quiet).remaining(probe, now)` gives the next
 read's budget as a `std.Io.Duration`, or null when done; `now` is a

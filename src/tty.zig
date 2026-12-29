@@ -259,7 +259,8 @@ pub const Tty = struct {
     }
 
     /// How big the terminal is, from the operating system: the grid, and
-    /// the text area in pixels where the terminal filled that in.
+    /// the text area in pixels where the terminal filled that in. A grid of
+    /// no columns or no rows is one the system was not told.
     ///
     /// The cell's own pixel size is not here, because the operating system
     /// does not know it: ask the terminal (`CSI 16 t`) and fold the answer

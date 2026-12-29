@@ -62,7 +62,7 @@ pub const MouseLocation = struct {
 
 /// How big the terminal is: its grid, and what it has said about pixels.
 pub const Winsize = struct {
-    /// The grid, in cells.
+    /// The grid, in cells. No columns or no rows is a grid nobody has said.
     cells: Size = .{},
     /// The text area in pixels, as the operating system or a resize report
     /// gave it. Zero where nobody said, which is every multiplexer. It may
@@ -110,7 +110,10 @@ pub const Winsize = struct {
     ///
     /// A resize that changes nothing changes nothing, so a terminal that
     /// reports in band and also sends the signal costs one event, not two.
+    /// Nor does a report of a grid of no columns or no rows: it is how a
+    /// terminal, or the system for it, says that it does not know.
     pub fn update(ws: *Winsize, event: morse.Event) bool {
+        if (saysNoGrid(event)) return false;
         switch (event) {
             .resize => |r| return ws.resized(.{
                 .cells = .{ .cols = clamp16(r.cols), .rows = clamp16(r.rows) },
@@ -150,6 +153,18 @@ pub const Winsize = struct {
         return true;
     }
 };
+
+/// Whether an event is a report of the grid with none in it.
+pub fn saysNoGrid(event: morse.Event) bool {
+    return switch (event) {
+        .resize => |r| r.cols == 0 or r.rows == 0,
+        .reply => |reply| switch (reply) {
+            .window_size => |report| report.what == .text_area_cells and (report.width == 0 or report.height == 0),
+            else => false,
+        },
+        else => false,
+    };
+}
 
 fn clamp16(v: u32) u16 {
     return @intCast(@min(v, std.math.maxInt(u16)));
@@ -200,6 +215,24 @@ test "a resize to the same size changes nothing and keeps the cell" {
     };
     try testing.expect(!ws.update(.{ .resize = .{ .rows = 24, .cols = 80, .ypixels = 480, .xpixels = 720 } }));
     try testing.expect(ws.cell.known());
+}
+
+test "a report of no columns or no rows says nothing about the size" {
+    const known: Winsize = .{
+        .cells = .{ .cols = 80, .rows = 24 },
+        .area = .{ .width = 720, .height = 480 },
+        .cell = .{ .width = 9, .height = 20 },
+    };
+    for ([_]morse.Event{
+        .{ .resize = .{ .rows = 0, .cols = 0 } },
+        .{ .resize = .{ .rows = 0, .cols = 80, .ypixels = 480, .xpixels = 720 } },
+        .{ .resize = .{ .rows = 24, .cols = 0 } },
+        answer("\x1b[8;0;0t"),
+    }) |event| {
+        var ws = known;
+        try testing.expect(!ws.update(event));
+        try expect.equal(known, ws);
+    }
 }
 
 test "the size answers fold in, and anything else is ignored" {

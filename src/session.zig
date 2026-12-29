@@ -256,8 +256,10 @@ pub const Session = struct {
     }
 
     /// Notes a size the terminal reported for the next `resize`. False when
-    /// it has more cells than the session takes.
+    /// it says there is no grid, which is not to know its size, or has more
+    /// cells than the session takes.
     fn takeSize(s: *Session, event: morse.Event) bool {
+        if (winsize.saysNoGrid(event)) return false;
         var next = s.own_pending orelse s.ws;
         _ = next.update(event);
         if (next.cells.area() > s.own_max_cells) return false;
@@ -285,7 +287,8 @@ pub const Session = struct {
 
     /// Folds terminal housekeeping in, returning whether another frame is
     /// due. Size reports are coalesced until `resize`, those of more cells
-    /// than `setMaxCells` allows left out; caps and graphics
+    /// than `setMaxCells` allows left out, and those of no columns or no
+    /// rows, which say that the size is not known; caps and graphics
     /// replies are applied now. Keys, text and application policy stay with
     /// the caller. `now` comes from the caller's clock for the probe.
     /// A probe answer changes only the capabilities it changed in the probe:
@@ -649,6 +652,30 @@ test "the probe wait keeps DA1 quiet time and the overall deadline on caller tim
 /// Tests only. Every allocation-failure check runs over it: each growth is then an
 /// allocation in every run, so the count of allocations to fail repeats.
 const NoResize = @import("shakedown").alloc.NoResize;
+
+test "a report of no columns or no rows leaves the size as it was" {
+    var s = try Session.init(testing.allocator, .{ .cells = .{ .cols = 8, .rows = 3 } }, .{ .graphics_id = try morse.graphics.QueryImageId.fromRaw(1) });
+    defer s.deinit();
+    var sink: Writer.Discarding = .init(&.{});
+    // With in-band reports on, a report of the size it has asks for a repaint;
+    // one that says nothing does not.
+    _ = try s.setCaps(&sink.writer, .{ .in_band_resize = true });
+    for ([_]morse.Event{
+        .{ .resize = .{ .cols = 0, .rows = 0 } },
+        .{ .resize = .{ .cols = 0, .rows = 3 } },
+        .{ .resize = .{ .cols = 8, .rows = 0, .xpixels = 80, .ypixels = 60 } },
+        .{ .reply = morse.Reply.parse("\x1b[8;0;0t").? },
+    }) |event| {
+        try testing.expect(!try s.handle(&sink.writer, event, ms(0)));
+        try testing.expect(!try s.resize(&sink.writer));
+        try expect.equal(@as(geom.Size, .{ .cols = 8, .rows = 3 }), s.screen().dimensions());
+    }
+    // Nor does it lose the size that came before it.
+    try testing.expect(try s.handle(&sink.writer, .{ .resize = .{ .cols = 10, .rows = 2 } }, ms(0)));
+    try testing.expect(!try s.handle(&sink.writer, .{ .resize = .{ .cols = 0, .rows = 0 } }, ms(0)));
+    try testing.expect(try s.resize(&sink.writer));
+    try expect.equal(@as(geom.Size, .{ .cols = 10, .rows = 2 }), s.windowSize().cells);
+}
 
 test "a reported size with more cells than the session takes changes nothing" {
     // An allocator with room for the renderer's cache and the sizes taken,
