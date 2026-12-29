@@ -132,7 +132,7 @@ pub const references: []const gantry.rules.ReferenceRule = &.{
         "xenoglyph",
     } },
     .{ .name = "source siblings", .suffix = ".zig", .relative = true, .except_targets = &.{"src/**"} },
-    .{ .name = "aegis owner", .target = "aegis", .except_from = &.{ "src/dependencies.zig", "src/pictures/pictures.zig" } },
+    .{ .name = "aegis owner", .target = "aegis", .except_from = &.{ "src/dependencies.zig", "src/markdown/reader.zig", "src/pictures/pictures.zig" } },
     .{ .name = "conduit owner", .target = "conduit", .except_from = &.{"src/dependencies.zig"} },
     .{ .name = "conduit.tty owner", .target = "conduit.tty", .except_from = &.{"src/dependencies.zig"} },
     .{ .name = "morse owner", .target = "morse", .except_from = &.{"src/dependencies.zig"} },

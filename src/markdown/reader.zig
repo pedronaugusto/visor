@@ -2,6 +2,7 @@
 //! strikethrough and autolinks, as datapad reads it. Owns source and rendered runs; no screen
 //! or style.
 const std = @import("std");
+const aegis = @import("aegis");
 const datapad = @import("datapad");
 
 pub const Flags = packed struct(u4) { strong: bool = false, emphasis: bool = false, code: bool = false, strikethrough: bool = false };
@@ -207,6 +208,10 @@ const Reader = struct {
         r.links.deinit(gpa);
     }
 
+    /// Why no alert, footnote or math comes: the document is parsed with
+    /// `.gfm`, which leaves GitHub's extensions out.
+    const not_gfm = "the document is parsed without GitHub's extensions";
+
     fn read(r: *Reader) !void {
         const src = r.d.own_source;
         while (try r.events.next()) |e| switch (e.kind) {
@@ -222,6 +227,7 @@ const Reader = struct {
                 if (ref.second != 0) len += std.unicode.utf8Encode(ref.second, buffer[len..]) catch 0;
                 try r.put(buffer[0..len]);
             },
+            .math, .footnote_reference => aegis.assert.never(not_gfm),
             .code => |content| {
                 var code = r.flags();
                 code.code = true;
@@ -304,6 +310,7 @@ const Reader = struct {
             .strong => r.strong += 1,
             .strikethrough => r.strikethrough += 1,
             .link, .image => |link| try r.links.append(gpa, try r.destination(link)),
+            .alert, .footnote => aegis.assert.never(not_gfm),
         }
     }
 
@@ -362,6 +369,7 @@ const Reader = struct {
                 }
                 t.row_cells += 1;
             },
+            .alert, .footnote => aegis.assert.never(not_gfm),
             .emphasis => r.emphasis -|= 1,
             .strong => r.strong -|= 1,
             .strikethrough => r.strikethrough -|= 1,

@@ -77,6 +77,7 @@ pub fn markdown(dep: *std.Build.Dependency) ?*std.Build.Module {
         .optimize = optimize,
         .imports = &.{
             .{ .name = "visor", .module = base },
+            .{ .name = "aegis", .module = d.dependency("aegis", .{ .target = target, .optimize = optimize }).module("aegis") },
             .{ .name = "datapad", .module = datapad.module("datapad") },
         },
     });
@@ -180,6 +181,7 @@ pub fn dev(b: *std.Build, tools: type) void {
             .optimize = optimize,
             .imports = &.{
                 .{ .name = "visor", .module = module },
+                .{ .name = "aegis", .module = aegis.module("aegis") },
                 .{ .name = "datapad", .module = datapad.module("datapad") },
             },
         }),
@@ -421,11 +423,12 @@ fn benchImports(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.l
     const xenoglyph = p.dependency("xenoglyph", .{ .target = target, .optimize = optimize });
     const morse = p.dependency("morse", .{ .target = target, .optimize = optimize });
     const conduit = p.dependency("conduit", .{ .target = target, .optimize = optimize });
+    const aegis = p.dependency("aegis", .{ .target = target, .optimize = optimize });
     const visor = b.createModule(.{
         .root_source_file = p.path("src/visor.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &dependencies(morse, conduit, xenoglyph, p.dependency("aegis", .{ .target = target, .optimize = optimize }), p.dependency("reactor", .{ .target = target, .optimize = optimize }), p.dependency("warp", .{ .target = target, .optimize = optimize })),
+        .imports = &dependencies(morse, conduit, xenoglyph, aegis, p.dependency("reactor", .{ .target = target, .optimize = optimize }), p.dependency("warp", .{ .target = target, .optimize = optimize })),
     });
     const widget = b.createModule(.{
         .root_source_file = p.path("src/markdown/markdown.zig"),
@@ -433,13 +436,14 @@ fn benchImports(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.l
         .optimize = optimize,
         .imports = &.{
             .{ .name = "visor", .module = visor },
+            .{ .name = "aegis", .module = aegis.module("aegis") },
             .{ .name = "datapad", .module = p.dependency("datapad", .{ .target = target, .optimize = optimize }).module("datapad") },
         },
     });
     return b.allocator.dupe(std.Build.Module.Import, &.{
         .{ .name = "visor", .module = visor },
         .{ .name = "visor.markdown", .module = widget },
-        .{ .name = "aegis", .module = p.dependency("aegis", .{ .target = target, .optimize = optimize }).module("aegis") },
+        .{ .name = "aegis", .module = aegis.module("aegis") },
         .{ .name = "xenoglyph", .module = xenoglyph.module("xenoglyph") },
     }) catch @panic("OOM");
 }

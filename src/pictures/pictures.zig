@@ -56,6 +56,7 @@ fn png(gpa: Allocator, image: aperture.View) Allocator.Error![]u8 {
     aperture.png.encode(gpa, &file.writer, image, .{}) catch |err| switch (err) {
         // An allocating writer fails only when it cannot grow.
         error.OutOfMemory, error.WriteFailed => return error.OutOfMemory,
+        error.UnsupportedProfile, error.UnsupportedDensity => aegis.assert.never("no profile and no density is given"),
     };
     return file.toOwnedSlice();
 }
