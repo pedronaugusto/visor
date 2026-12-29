@@ -157,8 +157,10 @@ pub const Layer = struct {
     /// these; re-declaring the same pair moves the picture rather than
     /// making a second one.
     placement: PlacementId = .fromRaw(1),
-    /// Where on the grid, in cells. A zero width and height draws the image
-    /// at its own size from the top-left cell.
+    /// Where on the grid, in cells. By the kitty protocol a zero width and
+    /// height draws the image at its own size from the top-left cell. Sixel
+    /// and iTerm2 pictures are fitted to the rectangle, and one of no columns
+    /// or no rows draws nothing.
     rect: Rect,
     /// The part of the image to show, in pixels. All zero shows all of it.
     source: morse.graphics.Rect = .{},
