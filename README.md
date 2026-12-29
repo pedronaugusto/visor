@@ -121,6 +121,7 @@ pub fn main(init: std.process.Init) !void {
 
 A full-screen program is its terminal and a loop:
 
+<!-- BEGIN GENERATED zig build docs -- loop -->
 ```zig
 const terminal = try visor.Terminal.open(gpa, io, .{});
 defer terminal.close(io);
@@ -131,6 +132,7 @@ while (true) {
     if (quit(event)) return;
 }
 ```
+<!-- END GENERATED -->
 
 `open` takes the screen and asks the terminal what it can do; `close` gives it
 back as it was found. `paint` draws in a `Window`, and `quit` is the program's.
@@ -704,18 +706,20 @@ A string is text here, and a control in it is never sent. For another program's
 coloured output there is a type, `EscapedText`, that reads the styles (SGR) and
 the links (OSC 8) in it and passes over every other sequence:
 
+<!-- BEGIN GENERATED zig build docs -- escaped -->
 ```zig
 const line: visor.EscapedText = .init(output); // "\x1b[1;31merror\x1b[0m: no such file"
 const columns = line.width(screen.measure);
 
 // In a window or a paragraph, as runs.
-const segments = try line.segments(gpa, &screen);
+const segments = try line.segments(gpa, screen);
 defer gpa.free(segments);
 _ = try window.print(segments, .{ .wrap = .word });
 
 // Or with no screen at all: cut to the width and written again.
 try line.fit(80, "", .unicode).write(stdout);
 ```
+<!-- END GENERATED -->
 
 `fit`, `skip` and `rows` cut it where the text without its sequences would be cut,
 and give an `EscapedText` that begins in the style and link the whole has there.
@@ -764,6 +768,7 @@ shell as this program found it; `takeBack` makes it raw again, turns off the
 reports the other program may have left on, undoes its scrolling region, enters
 the screen with the modes last asked for, and has the next frame drawn whole:
 
+<!-- BEGIN GENERATED zig build docs -- lend -->
 ```zig
 try terminal.lend(io);
 const edited = edit(io, path); // spawns $EDITOR and waits for it
@@ -772,6 +777,7 @@ try edited;
 _ = try terminal.begin(); // at the size the terminal has now
 _ = try terminal.present(io);
 ```
+<!-- END GENERATED -->
 
 `stop(io)` is the same around SIGTSTP, for a program whose key map has Ctrl+Z:
 it returns once the shell continues the program. While the terminal is lent no
@@ -880,6 +886,7 @@ A line of mixed styles is a slice of `Window.Segment`, what `Window.print`
 takes. A paragraph's `Line` holds one in place of its `text`, and wraps it as the
 one text it is:
 
+<!-- BEGIN GENERATED zig build docs -- paragraph -->
 ```zig
 try (widgets.Paragraph{
     .lines = &.{
@@ -893,10 +900,12 @@ try (widgets.Paragraph{
     .scroll = scroll,
 }).draw(window);
 ```
+<!-- END GENERATED -->
 
 A table's row holds one a column, beside a footer and an alignment for each
 column:
 
+<!-- BEGIN GENERATED zig build docs -- table -->
 ```zig
 try (widgets.Table{
     .rows = &.{
@@ -911,19 +920,23 @@ try (widgets.Table{
     .footer = .{ .cells = &.{ "total", "952" } },
 }).draw(window, &table_state);
 ```
+<!-- END GENERATED -->
 
 Panels that share a line overlap by it and `join`; a corner on another panel's
 side is drawn as a tee:
 
+<!-- BEGIN GENERATED zig build docs -- joined -->
 ```zig
 const panel: widgets.Block = .{ .borders = .all, .join = true };
 const left = try panel.draw(window.child(.{ .cols = 21 }));
 const right = try panel.draw(window.child(.{ .col = 20 }));
 ```
+<!-- END GENERATED -->
 
 A `TextInput` wraps. A `LineInput` draws one on a single row that scrolls
 sideways, over the same `TextInput.Buffer`:
 
+<!-- BEGIN GENERATED zig build docs -- line-input -->
 ```zig
 try (widgets.LineInput{
     .input = buffer.input(),
@@ -931,6 +944,7 @@ try (widgets.LineInput{
     .mask = "*",
 }).draw(window, &line_state);
 ```
+<!-- END GENERATED -->
 
 Without a mask, `suggestion` shows dimmed past the text's end. The keys, and
 which input they go to, are the program's.
@@ -956,16 +970,14 @@ by the caller; there is no bundled geographic dataset. The existing
 half blocks, dots or bars. Its y bounds name the bottom and top, and either may
 be the larger.
 
+<!-- BEGIN GENERATED zig build docs -- canvas -->
 ```zig
 const widgets = @import("visor").widgets;
-const canvas: widgets.Canvas = .{
-    .x_bounds = .{ 0, 100 }, .y_bounds = .{ 0, 100 }, .marker = .sextant,
-};
+
+const canvas: widgets.Canvas = .{ .x_bounds = .{ 0, 100 }, .y_bounds = .{ 0, 100 }, .marker = .sextant };
 const shapes: []const widgets.Canvas.Shape = &.{
-    .{ .geometry = .{ .circle = .{ 50, 50, 30 } },
-       .paint = .{ .rgba = .{ 255, 200, 0, 255 } } },
-    .{ .geometry = .{ .line = .{ 0, 0, 100, 100 } },
-       .paint = .{ .blend = .additive } },
+    .{ .geometry = .{ .circle = .{ 50, 50, 30 } }, .paint = .{ .rgba = .{ 255, 200, 0, 255 } } },
+    .{ .geometry = .{ .line = .{ 0, 0, 100, 100 } }, .paint = .{ .blend = .additive } },
 };
 try canvas.draw(window, shapes, .{}); // cells
 
@@ -973,10 +985,10 @@ var surface = try widgets.Canvas.Surface.init(gpa, 640, 320);
 defer surface.deinit();
 try canvas.draw(window, shapes, .{
     .caps = caps,
-    .picture = .{ .surface = &surface, .layers = &layers,
-                 .writer = writer, .image = image_id },
+    .picture = .{ .surface = &surface, .layers = &layers, .writer = writer, .image = image_id },
 });
 ```
+<!-- END GENERATED -->
 
 With kitty graphics and picture resources, or sixel graphics and a
 `sixel_palette` among them, `draw` clears the surface, rasterizes
@@ -1029,45 +1041,55 @@ each line's `text`, its `body` with the quote markers off, its quote `depth`,
 and whether it is `code` in a fenced block (with the `fence`, and whether the
 line `opens` or `closes` it). It borrows the source and allocates nothing.
 
+<!-- BEGIN GENERATED zig build docs -- markdown -->
 ```zig
 const Markdown = @import("visor.markdown").Markdown;
 
-var document = try Markdown.Document.init(gpa,
-    "# Notes\n> A **strong** point, a ~~struck~~ one and [a link](https://ziglang.org).\n"
-    ++ "\n- first item\n- second item\n\n```zig\nconst x = 1;\n```",
+var document = try Markdown.Document.init(
+    gpa,
+    "# Notes\n> A **strong** point, a ~~struck~~ one and [a link](https://ziglang.org).\n" ++
+        "\n- first item\n- second item\n\n```zig\nconst x = 1;\n```",
 );
 defer document.deinit();
 const markdown: Markdown = .{
     .document = &document,
     .theme = .{
         .heading = @splat(.{ .bold = true }),
-        .strong = .{ .bold = true }, .emphasis = .{ .italic = true },
+        .strong = .{ .bold = true },
+        .emphasis = .{ .italic = true },
         .strikethrough = .{ .strikethrough = true },
-        .code = .{ .dim = true }, .inline_code = .{ .reverse = true },
-        .link = .{ .underline = .single }, .quote = .{ .dim = true },
+        .code = .{ .dim = true },
+        .inline_code = .{ .reverse = true },
+        .link = .{ .underline = .single },
+        .quote = .{ .dim = true },
     },
     .scroll = 0,
 };
 try markdown.draw(window);
 const rows = markdown.rowCount(window.cols(), screen.measure);
 ```
+<!-- END GENERATED -->
 
 Code is drawn in the theme's `code` style. For a language's colours, give it a
 `highlighter`: a function that is handed a whole run of code and its fence's info
 string, and returns the spans that have a style of their own.
 
+<!-- BEGIN GENERATED zig build docs -- highlighter -->
 ```zig
 fn colours(context: ?*anyopaque, code: []const u8, info: []const u8) []const Markdown.CodeSpan {
     const mine: *Highlighting = @ptrCast(@alignCast(context.?));
     return mine.spansOf(code, info); // kept between frames
 }
 
-const markdown: Markdown = .{
-    .document = &document,
-    .theme = .{},
-    .highlighter = .{ .context = &highlighting, .spans = &colours },
-};
+fn coloured(document: *const Markdown.Document, highlighting: *Highlighting) Markdown {
+    return .{
+        .document = document,
+        .theme = .{},
+        .highlighter = .{ .context = highlighting, .spans = &colours },
+    };
+}
 ```
+<!-- END GENERATED -->
 
 The document is GitHub Flavored Markdown as datapad reads it: CommonMark,
 with GitHub's tables, task lists, strikethrough and autolinks. The widget

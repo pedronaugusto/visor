@@ -454,4 +454,5 @@ const example_sources = [_][]const u8{
     "examples/progress.zig",
     "examples/live.zig",
     "examples/queue.zig",
+    "examples/drawing.zig",
 };

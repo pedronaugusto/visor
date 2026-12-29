@@ -18,6 +18,60 @@
         "std",
         "visor"
       ]
+    },
+    "zig build docs -- loop": {
+      "source": "examples/drawing.zig",
+      "region": "loop",
+      "imports": []
+    },
+    "zig build docs -- escaped": {
+      "source": "examples/drawing.zig",
+      "region": "escaped",
+      "imports": []
+    },
+    "zig build docs -- lend": {
+      "source": "examples/drawing.zig",
+      "region": "lend",
+      "imports": []
+    },
+    "zig build docs -- paragraph": {
+      "source": "examples/drawing.zig",
+      "region": "paragraph",
+      "imports": []
+    },
+    "zig build docs -- table": {
+      "source": "examples/drawing.zig",
+      "region": "table",
+      "imports": []
+    },
+    "zig build docs -- joined": {
+      "source": "examples/drawing.zig",
+      "region": "joined",
+      "imports": []
+    },
+    "zig build docs -- line-input": {
+      "source": "examples/drawing.zig",
+      "region": "line-input",
+      "imports": []
+    },
+    "zig build docs -- canvas": {
+      "source": "examples/drawing.zig",
+      "region": "canvas",
+      "imports": [
+        "widgets"
+      ]
+    },
+    "zig build docs -- markdown": {
+      "source": "examples/drawing.zig",
+      "region": "markdown",
+      "imports": [
+        "Markdown"
+      ]
+    },
+    "zig build docs -- highlighter": {
+      "source": "examples/drawing.zig",
+      "region": "highlighter",
+      "imports": []
     }
   },
   "shipped": {
