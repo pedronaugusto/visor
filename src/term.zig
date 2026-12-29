@@ -1581,6 +1581,27 @@ test "with wrapping off, what is written past the last column goes over it, and 
     try testing.expectEqualStrings("f", textAt(&t, 0, 1));
 }
 
+test "with wrapping off, a cluster that grows in the last column stays in it" {
+    const Case = struct { bytes: []const u8, by_codepoint: []const u8, by_cluster: []const u8 };
+    const cases = [_]Case{
+        // By cluster the sign wants a second column, which there is not: it
+        // is left without its selector, and the next one goes over it.
+        .{ .bytes = "abc\u{26a0}\u{fe0f}", .by_codepoint = "\u{26a0}\u{fe0f}", .by_cluster = "\u{26a0}" },
+        .{ .bytes = "abc\u{26a0}\u{fe0f}d", .by_codepoint = "d", .by_cluster = "d" },
+        .{ .bytes = "\x1b[1;4H\u{26a0}\u{fe0f}\u{301}", .by_codepoint = "\u{26a0}\u{fe0f}\u{301}", .by_cluster = "\u{26a0}\u{301}" },
+    };
+    for ([_]textmod.Measure{ .wcwidth, .unicode }) |measure| for (cases) |case| {
+        errdefer log.err("{t}: {f}", .{ measure.method, std.ascii.hexEscape(case.bytes, .lower) });
+        var t = try fedPieces(.{ .cols = 4, .rows = 2 }, measure, &.{ "\x1b[?7l", case.bytes });
+        defer t.deinit();
+        try checkInvariants(t.screen());
+        try testing.expectEqualStrings(if (measure.method == .unicode) case.by_cluster else case.by_codepoint, textAt(&t, 3, 0));
+        for (0..4) |col| try testing.expectEqualStrings(" ", textAt(&t, @intCast(col), 1));
+        try expect.equal(geom.Point{ .col = 3, .row = 0 }, t.position());
+        try testing.expect(t.wrap_pending);
+    };
+}
+
 test "a graphics command is recorded and draws nothing" {
     var t = try made(4, 1);
     defer t.deinit();

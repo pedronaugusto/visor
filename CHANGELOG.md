@@ -39,7 +39,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Terminal`, which `Terminal.open` makes, holds two more private fields, `Terminal.own_mode` and `Terminal.held`; the second is in place of the private field `Terminal.left`.
 - `Terminal.Options.file` is gone: a terminal that is open already is given to `Terminal.adopt(gpa, io, file, options)`, which is `Terminal.open` for it. It is owned from the moment `adopt` succeeds, and still the caller's when it fails, as before.
 - `Layers`, which `Layers.init` makes, holds two more private fields, `Layers.departed` and `Layers.cut`.
-- `Renderer`, which `Renderer.init` makes, holds two more private fields, `Renderer.cut` and `Renderer.switched`.
+- `Renderer`, which `Renderer.init` makes, holds three more private fields, `Renderer.cut`, `Renderer.switched` and `Renderer.wrapping`.
 - `Term`, which `Term.init` makes, holds one more private field, `Term.text_open`.
 
 ### Fixed
@@ -49,6 +49,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Terminal.takeBack` ends a control string and closes a link that the other program left unfinished.
 - `Renderer.leave`, `Session.leave` and the next frame, after a frame or a `leave` whose write failed, first end the control string and the link it may have been cut in. After a picture whose write failed, the next command or frame ends that. So do `Renderer.enter`, `setModes` and `setCaps`, and those of `Session`.
 - Mode 2027, which is off around some clusters while they are written, is on again for the next frame after one whose write failed there, and after `Renderer.leave` as it was found.
+- A row with a cluster the terminal may count wider than the measure it is drawn by, such as U+26A0 U+FE0F measured by codepoint, is written with wrapping off (mode 7), in a frame and above it by `Renderer.printAbove`: what the terminal has no room for goes over the last column, and no other row changes or scrolls. Wrapping is on again after the row, for the next frame after one whose write failed there, and after `Renderer.leave`, `Terminal.lend` and `restoreGlobal`. A frame with no such row writes what it wrote.
 - A frame, a picture sent and a picture freed that find no memory leave nothing of themselves in the writer when it is an `Io.Writer.Allocating`, as `Terminal.writer` is. A frame that failed so takes no rows for an inline screen and prints none above it.
 - A character of two columns with the text selector, such as U+231A U+FE0E, is drawn in its one column on a terminal that prints codepoint by codepoint: in the last column it does not wrap to the next row, and anywhere else the cell on its right stays. In a row that is nothing but such characters, or on a screen one column wide, the terminal has no room to narrow the last one, and its column is blank.
 - Measured by cluster, a Hangul vowel or final with a spacing mark after it, which no terminal gives a cell, takes no column and is not drawn, and what follows it is in the column it was given.

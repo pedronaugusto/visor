@@ -334,6 +334,9 @@ pub const Renderer = struct {
     /// Private: whether the last frame turned mode 2027 off around a cluster
     /// (`writeByCodepoint`), so that one cut may have left it off.
     switched: bool = false,
+    /// Private: whether the terminal wraps at the end of a row, mode 7, as far
+    /// as what was written says (`wrap`).
+    wrapping: Wrapping = .on,
     /// Private: whether a complete frame has been written through this renderer.
     drawn: bool = false,
     /// Private: in inline mode, how many rows of the terminal are the screen's,
@@ -557,8 +560,8 @@ pub const Renderer = struct {
     /// of: a control string, such as a picture's, and a link. A terminal
     /// reads whatever follows an unfinished string as more of it, up to the
     /// string's end, so that comes before anything else. Where no string is
-    /// open the end of one does nothing. Mode 2027 goes back on where the
-    /// frame may have ended with it off. After no failure it writes nothing.
+    /// open the end of one does nothing. Modes 2027 and 7 go back on where the
+    /// frame may have ended with them off. After no failure it writes nothing.
     fn endCut(r: *Renderer, w: *Writer) Writer.Error!void {
         if (!r.cut) return;
         try w.writeAll(layer_internal.string_end);
@@ -568,6 +571,10 @@ pub const Renderer = struct {
         }
         if (r.switched and r.caps.width_method == .unicode) try morse.unicodeCore.set(w, true);
         r.switched = false;
+        if (r.wrapping != .on) {
+            try morse.autoWrap.set(w, true);
+            r.wrapping = .unsent;
+        }
         r.cut = false;
     }
 
@@ -993,6 +1000,7 @@ pub const Renderer = struct {
             // within the row is along it, which a relative move does without
             // the origin.
             r.own_cursor = .{ .col = 0, .row = row };
+            try r.wrap(out, !mayOverrun(fit, lines, caps, row));
             const end = trailingBlank(fit, stored.row(lines, row), caps);
             if (end != 0) {
                 stats.runs += 1;
@@ -1005,6 +1013,7 @@ pub const Renderer = struct {
             try out.writeAll("\r\n");
             stats.printed += 1;
         }
+        try r.wrap(out, true);
         try r.reserve(out, r.dimensions().rows);
         @memset(r.prev, .blank(.{}));
         @memset(r.untrusted, false);
@@ -1013,10 +1022,25 @@ pub const Renderer = struct {
         s.damageAll();
     }
 
+    /// Whether the terminal wraps from here on. Off around the rows it may
+    /// give more columns than they have (`mayOverrun`): what runs over then
+    /// goes over the last column, where wrapping it would write on the next
+    /// row, or scroll the screen from the last one. On again before any other
+    /// row and before the origin is saved. Written only where it changes.
+    fn wrap(r: *Renderer, out: *Writer, on: bool) Error!void {
+        if (on == (r.wrapping != .off)) return;
+        // Off before it is written: a write that fails may have gone out.
+        if (!on) r.wrapping = .off;
+        try morse.autoWrap.set(out, on);
+        if (on) r.wrapping = .unsent;
+    }
+
     /// Back to the saved origin, which also puts the style back to the
-    /// default it was saved in.
+    /// default it was saved in. So may a terminal put back whether it wraps,
+    /// which DEC's own did, and it was saved wrapping.
     fn home(r: *Renderer, out: *Writer) Error!void {
         try morse.cursorRestore(out);
+        if (r.wrapping == .off) try morse.autoWrap.set(out, false);
         r.own_cursor = .{ .col = 0, .row = 0 };
         r.style = .{};
     }
@@ -1210,14 +1234,19 @@ pub const Renderer = struct {
             const whole = forced or drift or try r.paintIsCheaper(fit, s, row, first, last);
             if (whole) stats.repainted += 1;
             try r.hideForWrite(out);
+            const overrun = current_untrusted and mayOverrun(fit, s, caps, row);
+            // The row is written whole, from here.
+            if (overrun) try r.moveTo(out, 0, row, stats);
+            try r.wrap(out, !overrun);
             try r.emitRow(fit, out, s, row, first, last, whole, stats);
-            // An over-measured cluster runs past the margin and wraps, so
-            // after a drifted row the cursor may be a row low as well as a
-            // column off. Nothing but an absolute move is safe.
+            // The terminal may have given a cluster other columns than it was
+            // written in, so after a drifted row the cursor may be off by
+            // them. Nothing but an absolute move is safe.
             if (drift and !widthsAgree(caps)) r.own_cursor = null;
             r.commitRow(fit, s, row, first, last);
             r.untrusted[row] = current_untrusted;
         }
+        try r.wrap(out, true);
     }
 
     /// Whether a row holds what the terminal is already showing.
@@ -1258,6 +1287,17 @@ pub const Renderer = struct {
             const c = visibleAs(fit, raw.*, caps);
             if (c.width() != 1) return true;
             if (c.shape.drift and (!agree or outgrows(c, stored.shownText(s, raw), caps))) return true;
+        }
+        return false;
+    }
+
+    /// Whether the terminal may give a row more columns than it has here, and
+    /// so write past its end: where it holds a cluster whose width the two
+    /// ends may count differently.
+    fn mayOverrun(comptime fit: Profile, s: *const Screen, caps: Caps, row: u16) bool {
+        if (widthsAgree(caps)) return false;
+        for (stored.row(s, row)) |raw| {
+            if (visibleAs(fit, raw, caps).shape.drift) return true;
         }
         return false;
     }
@@ -2277,6 +2317,18 @@ pub const PointerState = union(enum) {
     }
 };
 
+/// What a renderer knows of mode 7, whether the terminal wraps. Kept only by
+/// `Renderer` (`Renderer.wrap`).
+pub const Wrapping = enum {
+    /// Never turned off, or on again in bytes the terminal has.
+    on,
+    /// Off, while a row that may run over is written.
+    off,
+    /// On again, in bytes the terminal may not have got: one cut before them
+    /// is off, and `Renderer.endCut` turns it on.
+    unsent,
+};
+
 /// The terminal state carried through an arithmetic price.
 const CostState = struct {
     style: Style,
@@ -2495,6 +2547,7 @@ pub const internal = struct {
     /// The terminal has everything the renderer wrote.
     pub fn sent(r: *Renderer) void {
         r.unsent = .{};
+        if (r.wrapping == .unsent) r.wrapping = .on;
     }
 
     /// The terminal may have got a part of something this renderer did not
@@ -4027,6 +4080,207 @@ test "a cluster the two width models disagree about makes its row drift" {
     try expect.equal(@as(?Point, null), f.renderer.own_cursor);
     try testing.expect(f.renderer.untrusted[0]);
     try testing.expect(!f.renderer.untrusted[1]);
+}
+
+/// A row that holds a warning sign and its selector, one column by codepoint
+/// and two by cluster, for a terminal said to measure by codepoint.
+fn drawOverrun(f: *Fixture, row: u16) !void {
+    const cols = f.screen.dimensions().cols;
+    try f.screen.write(0, row, "\u{26a0}\u{fe0f}", .{}, .none);
+    for (1..cols) |col| try f.screen.write(@intCast(col), row, "a", .{}, .none);
+}
+
+fn measureByCodepoint(f: *Fixture) void {
+    f.renderer.caps.width_method = .wcwidth;
+    f.screen.measure = .wcwidth;
+}
+
+test "a row the terminal measures wider changes no other row" {
+    const warning = "\u{26a0}\u{fe0f}";
+    const family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}";
+    const Case = struct { method: textmod.Method = .wcwidth, terminal: textmod.Measure = .unicode, glyph: []const u8 = warning, at: u16 };
+    const cases = [_]Case{
+        .{ .at = 0 },
+        .{ .at = 5 },
+        // It grows in the last column, where there is no room for it.
+        .{ .at = 9 },
+        // Two columns by cluster, and more than the row has by codepoint.
+        .{ .method = .explicit, .terminal = .wcwidth, .glyph = family, .at = 0 },
+        .{ .method = .explicit, .terminal = .wcwidth, .glyph = family, .at = 8 },
+    };
+    for (cases) |case| for ([_]?Mode{ null, .alt, .@"inline" }) |mode| for (0..3) |at| {
+        const row: u16 = @intCast(at);
+        var f: Fixture = try .init(testing.allocator, 10, 3);
+        defer f.deinit();
+        f.renderer.caps.width_method = case.method;
+        f.screen.measure = f.renderer.caps.measure();
+        var t: Term = try .init(testing.allocator, f.screen.dimensions());
+        defer t.deinit();
+        t.setMeasure(case.terminal);
+        if (mode) |m| {
+            f.out.clearRetainingCapacity();
+            try f.renderer.enter(&f.out.writer, m, .{});
+            try t.feed(f.written());
+        }
+        for (0..3) |other| for (0..10) |col| try f.screen.write(@intCast(col), @intCast(other), "z", .{}, .none);
+        _ = try f.draw();
+        try t.feed(f.written());
+        for (0..10) |col| try f.screen.write(@intCast(col), row, "a", .{}, .none);
+        try f.screen.write(case.at, row, case.glyph, .{}, .none);
+        const stats = try f.draw();
+        try expect.equal(f.written().len, stats.bytes);
+        try t.feed(f.written());
+        try testing.expect(t.autowrap);
+        for (0..3) |other| {
+            if (other == row) continue;
+            for (0..10) |col| try testing.expectEqualStrings("z", t.screen().textAt(@intCast(col), @intCast(other)));
+        }
+    };
+}
+
+test "wrapping is off around the rows a terminal may measure wider, and no others" {
+    // Every width agreed on, wide characters and marks among them: the mode
+    // is never named.
+    var agreed: Fixture = try .init(testing.allocator, 6, 2);
+    defer agreed.deinit();
+    measureByCodepoint(&agreed);
+    try agreed.screen.write(0, 0, "\u{4e2d}", .{}, .none);
+    try agreed.screen.write(2, 0, "e\u{301}", .{}, .none);
+    _ = try agreed.draw();
+    try testing.expect(std.mem.find(u8, agreed.written(), "\x1b[?7") == null);
+
+    // Told the width, or measuring as this package does, the terminal agrees.
+    for ([_]Caps{ .{ .width_method = .wcwidth, .explicit_width = true }, .{ .width_method = .unicode } }) |caps| {
+        var f: Fixture = try .init(testing.allocator, 6, 1);
+        defer f.deinit();
+        f.renderer.caps = caps;
+        f.screen.measure = caps.measure();
+        try f.screen.write(0, 0, "\u{26a0}\u{fe0f}", .{}, .none);
+        _ = try f.draw();
+        try testing.expect(std.mem.find(u8, f.written(), "\x1b[?7") == null);
+    }
+
+    // Two such rows together are one stretch, and the row after them wraps.
+    var f: Fixture = try .init(testing.allocator, 3, 4);
+    defer f.deinit();
+    measureByCodepoint(&f);
+    try f.screen.write(0, 0, "x", .{}, .none);
+    try drawOverrun(&f, 1);
+    try drawOverrun(&f, 2);
+    try f.screen.write(0, 3, "y", .{}, .none);
+    try f.expectBytes("x\x1b[1E\x1b[?7l\u{26a0}\u{fe0f}aa\x1b[3;1H\u{26a0}\u{fe0f}aa\x1b[?7h\x1b[4;1Hy");
+    // Drawn over with what is agreed on, the row is one like any other.
+    try f.screen.write(0, 1, "a", .{}, .none);
+    _ = try f.draw();
+    try testing.expect(std.mem.find(u8, f.written(), "\x1b[?7") == null);
+}
+
+test "wrapping stays off in a row that goes back to the saved origin" {
+    // A terminal may save whether it wraps with the cursor, as DEC's did,
+    // and so put it back on.
+    var f: Fixture = try .init(testing.allocator, 6, 2);
+    defer f.deinit();
+    f.renderer.caps.width_method = .explicit;
+    f.screen.measure = f.renderer.caps.measure();
+    try f.renderer.enter(&f.out.writer, .@"inline", .{});
+    for (0..5) |col| try f.screen.write(@intCast(col), 0, "abcde"[col..][0..1], .{}, .none);
+    try f.screen.write(5, 0, "\u{231a}\u{fe0e}", .{}, .none);
+    _ = try f.draw();
+    const bytes = f.written();
+    const off = std.mem.find(u8, bytes, "\x1b[?7l").?;
+    const row = bytes[off..std.mem.find(u8, bytes, "\x1b[?7h").?];
+    try expect.equal(@as(usize, 1), std.mem.count(u8, row, "\x1b8"));
+    try expect.equal(@as(usize, 1), std.mem.count(u8, row, "\x1b8\x1b[?7l"));
+}
+
+test "a printed row the terminal measures wider changes no other row" {
+    var f: Fixture = try .init(testing.allocator, 6, 1);
+    defer f.deinit();
+    measureByCodepoint(&f);
+    var t = try promptedTerm(6, 6, 0);
+    defer t.deinit();
+    f.out.clearRetainingCapacity();
+    try f.renderer.enter(&f.out.writer, .@"inline", .{});
+    try t.feed(f.written());
+    try f.screen.write(0, 0, "v", .{}, .none);
+    var lines: Screen = try .init(testing.allocator, .{ .cols = 6, .rows = 3 });
+    defer lines.deinit();
+    lines.measure = .wcwidth;
+    for ([_][]const u8{ "first", "\u{26a0}\u{fe0f}aaaaa", "last" }, 0..) |text, row| {
+        _ = try lines.window().printSegment(.{ .text = text }, .{ .row = @intCast(row), .wrap = .none });
+    }
+    f.out.clearRetainingCapacity();
+    const stats = try f.renderer.printAbove(&f.out.writer, &lines, &f.screen, null);
+    try expect.equal(f.written().len, stats.bytes);
+    try expect.equal(@as(usize, 1), std.mem.count(u8, f.written(), "\x1b[?7l"));
+    try t.feed(f.written());
+    try testing.expect(t.autowrap);
+    try expectRowShown(&t, 0, "first");
+    try expectRowShown(&t, 1, "\u{26a0}\u{fe0f}aaaa");
+    try expectRowShown(&t, 2, "last");
+    try expectRowShown(&t, 3, "v");
+}
+
+test "after a frame cut anywhere, the terminal wraps again for the next one and after leaving" {
+    var whole: Fixture = try .init(testing.allocator, 5, 2);
+    defer whole.deinit();
+    measureByCodepoint(&whole);
+    try drawOverrun(&whole, 0);
+    for (0..5) |col| try whole.screen.write(@intCast(col), 1, "z", .{}, .none);
+    try whole.renderer.enter(&whole.out.writer, .alt, .{});
+    _ = try whole.draw();
+    try testing.expect(std.mem.find(u8, whole.written(), "\x1b[?7l") != null);
+    for (0..whole.written().len) |prefix| for ([_]bool{ true, false }) |leaving| {
+        var f: Fixture = try .init(testing.allocator, 5, 2);
+        defer f.deinit();
+        measureByCodepoint(&f);
+        var t: Term = try .init(testing.allocator, f.screen.dimensions());
+        defer t.deinit();
+        t.setMeasure(.unicode);
+        try f.renderer.enter(&f.out.writer, .alt, .{});
+        try t.feed(f.written());
+        try drawOverrun(&f, 0);
+        for (0..5) |col| try f.screen.write(@intCast(col), 1, "z", .{}, .none);
+        var bytes: [256]u8 = undefined;
+        var blocked: Writer = .fixed(bytes[0..prefix]);
+        try expect.failure(error.WriteFailed, f.renderer.draw(&blocked, &f.screen, null));
+        try t.feed(blocked.buffered());
+        f.out.clearRetainingCapacity();
+        if (leaving) {
+            try f.renderer.leave(&f.out.writer);
+            try t.feed(f.written());
+        } else {
+            const stats = try f.draw();
+            try expect.equal(f.written().len, stats.bytes);
+            try t.feed(f.written());
+            for (0..5) |col| try testing.expectEqualStrings("z", t.screen().textAt(@intCast(col), 1));
+        }
+        try testing.expect(t.autowrap);
+    };
+}
+
+test "a frame that turned wrapping off is made good on the way back until the terminal has all of it" {
+    const back = "\x1b\\\x1b]8;;\x1b\\\x1b[?7h";
+    var f: Fixture = try .init(testing.allocator, 4, 1);
+    defer f.deinit();
+    measureByCodepoint(&f);
+    try f.renderer.enter(&f.out.writer, .alt, .{});
+    try drawOverrun(&f, 0);
+    _ = try f.draw();
+    // A frame after it does not say the terminal has the first.
+    try f.screen.fill(.{ .col = 0, .row = 0, .cols = 4, .rows = 1 }, .blank(.{}));
+    _ = try f.draw();
+    f.out.clearRetainingCapacity();
+    try internal.leaveUnsent(&f.renderer, &f.out.writer);
+    try testing.expect(std.mem.startsWith(u8, f.written(), back));
+
+    try f.renderer.enter(&f.out.writer, .alt, .{});
+    try drawOverrun(&f, 0);
+    _ = try f.draw();
+    internal.sent(&f.renderer);
+    f.out.clearRetainingCapacity();
+    try internal.leaveUnsent(&f.renderer, &f.out.writer);
+    try testing.expect(std.mem.find(u8, f.written(), "\x1b[?7") == null);
 }
 
 test "a cluster the models disagree about is written with its width when the terminal takes one" {

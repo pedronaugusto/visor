@@ -641,7 +641,7 @@ test "an armed renderer is undone on the panic path, exactly as it was entered" 
 
 test "the longest way back fits the memory a panic has for it" {
     for ([_]render.Mode{ .alt, .@"inline" }) |mode| {
-        var r: Renderer = try .init(testing.allocator, .{ .cols = 1, .rows = 1 }, .{ .osc8 = true });
+        var r: Renderer = try .init(testing.allocator, .{ .cols = 1, .rows = 1 }, .{ .osc8 = true, .width_method = .unicode });
         defer r.deinit();
         r.own_entered = .{ .mode = mode, .in_band_resize = true, .unicode_core = true };
         r.region = if (mode == .@"inline") std.math.maxInt(u16) else null;
@@ -650,6 +650,8 @@ test "the longest way back fits the memory a panic has for it" {
             const owed = &@field(r.cleanup, name);
             owed.* = if (@TypeOf(owed.*) == bool) true else .full;
         }
+        r.switched = true;
+        r.wrapping = .off;
         var buffer: [way_back_bytes]u8 = undefined;
         var out: Writer = .fixed(&buffer);
         try render.internal.leaveUnsent(&r, &out);

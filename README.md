@@ -362,9 +362,10 @@ gives it a cell of its own, and such a codepoint is never repeated with `REP`.
 **A row the terminal might measure differently is never diffed.** Whether the
 two width models disagree about a cluster is worked out once, when the cell is
 written, and a row holding one is repainted whole from an absolute position
-with the cursor not trusted afterwards — because an over-measured cluster runs
-past the margin and wraps, so the following rows are a row out as well as a
-column. A change of capabilities, the width method and how wide ambiguous
+with the cursor not trusted afterwards. The terminal does not wrap while such a
+row is written: what it has no room for goes over the last column, so the row
+may be a column out and no other row changes. The rows of `printAbove` are
+written the same way, and a frame with no such row does not name the mode. A change of capabilities, the width method and how wide ambiguous
 characters are among them, repaints every row. A `Session`'s screen is measured
 again when the measure changes: a grapheme that takes another width there keeps
 its place where it fits, over a blank to its right if it needs one, and is a
