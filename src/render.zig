@@ -1297,9 +1297,11 @@ pub const Renderer = struct {
 
     /// Whether the terminal may give a row more columns than it has here, and
     /// so write past its end: where it holds a cluster whose width the two
-    /// ends may count differently.
+    /// ends may count differently. Not asked of a screen one column wide: a
+    /// cluster there has no cell beside it to go out from
+    /// (`landingUnwrapped`), and is written as it is measured.
     fn mayOverrun(comptime fit: Profile, s: *const Screen, caps: Caps, row: u16) bool {
-        if (widthsAgree(caps)) return false;
+        if (widthsAgree(caps) or s.dimensions().cols == 1) return false;
         for (stored.row(s, row)) |raw| {
             if (visibleAs(fit, raw, caps).shape.drift) return true;
         }
@@ -1582,6 +1584,7 @@ pub const Renderer = struct {
                 cost += sizedTextCost(c, text, caps);
             } else cost += switch (r.landing(fit, s, row, col, c, text, caps)) {
                 .plain => text.len,
+                .wrapping => aegis.assert.never("a row written with wrapping off is not priced, and `landing` alone never says so"),
                 .blank => 1,
                 .by_codepoint => apartCost(text),
                 .apart_from => |left| {
@@ -1873,8 +1876,13 @@ pub const Renderer = struct {
             } else if (toldWidth(c, caps)) {
                 try morse.textSize(out, textSizeOf(c), text);
                 stats.told += 1;
-            } else switch (r.landing(fit, s, row, col, c, text, caps)) {
+            } else switch (r.landingUnwrapped(fit, s, row, col, c, text, caps)) {
                 .plain => try out.writeAll(text),
+                .wrapping => {
+                    try r.wrap(out, true);
+                    try out.writeAll(text);
+                    try r.wrap(out, false);
+                },
                 .blank => try out.writeByte(' '),
                 .by_codepoint => try r.writeByCodepoint(out, text),
                 .apart_from => |left| {
@@ -1998,7 +2006,7 @@ pub const Renderer = struct {
         const raw = &stored.row(s, row)[col];
         return switch (r.landing(fit, s, row, col, visibleAs(fit, raw.*, r.caps), stored.shownText(s, raw), r.caps)) {
             .apart_from => |left| left,
-            .plain, .blank, .by_codepoint, .pushed => null,
+            .plain, .wrapping, .blank, .by_codepoint, .pushed => null,
         };
     }
 
@@ -2064,7 +2072,8 @@ pub const Renderer = struct {
     }
 
     /// How the clusters that end in the last column, `col`, go out when the
-    /// one there is wider while it is written than its cell (`outgrows`):
+    /// one there is wider while it is written than its cell (`outgrows`), or
+    /// may be on the terminal (`landingUnwrapped`):
     /// pushed there from the left, together with every such cluster beside
     /// it, or left blank where that cannot be done.
     ///
@@ -2091,6 +2100,24 @@ pub const Renderer = struct {
             }
         }
         return .{ .pushed = .{ .from = from, .first = first } };
+    }
+
+    /// How the cluster at `col` goes out as the terminal wraps now: as
+    /// `landing` says, and in the last column of a row written with wrapping
+    /// off so that its marks land there too. A terminal prints codepoint by
+    /// codepoint, and the marks and selectors after the first go to the cell
+    /// the cursor is waiting past. Not wrapping there is none, and one of them
+    /// may give them to the cell before the last, as Ghostty does.
+    fn landingUnwrapped(r: *const Renderer, comptime fit: Profile, s: *Screen, row: u16, col: u16, c: Cell, text: []const u8, caps: Caps) Landing {
+        const how = r.landing(fit, s, row, col, c, text, caps);
+        if (how != .plain or r.wrapping != .off or col + 1 != r.dimensions().cols or c.width() != 1) return how;
+        const first = std.unicode.utf8ByteSequenceLength(text[0]) catch return how;
+        if (first == text.len) return how;
+        // One column for every terminal: it has the room, and wraps nothing.
+        if (!c.shape.drift) return .wrapping;
+        // Where it cannot be pushed there, it goes without its marks at worst.
+        const pushed = pushedTo(fit, s, row, col, caps);
+        return if (pushed == .blank) .plain else pushed;
     }
 
     /// How the cluster at `col` goes out so that it lands in its own cell.
@@ -2848,6 +2875,9 @@ fn joinedTo(comptime fit: Profile, s: *Screen, row: u16, col: u16, c: Cell, text
 const Landing = union(enum) {
     /// As it is.
     plain,
+    /// With wrapping on around it, in a row written with it off
+    /// (`Renderer.landingUnwrapped`).
+    wrapping,
     /// As a space: a cluster in the last column that no order of writing
     /// lands there (`Renderer.pushedTo`).
     blank,
@@ -2862,7 +2892,7 @@ const Landing = union(enum) {
     apart_from: u16,
     /// One column to the left and then pushed right
     /// (`Renderer.writePushed`): a cluster in the last column that is wider
-    /// while it is written.
+    /// while it is written, or may be.
     pushed: Pushed,
 
     const Pushed = struct {

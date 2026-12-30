@@ -741,6 +741,40 @@ test "measured by codepoint, a cluster of wide codepoints is in the cells the te
     try expect.equal(@as(usize, 0), (try h.frame(o)).bytes);
 }
 
+test "measured by codepoint, a selector and a mark in the last column stay there in a row written with wrapping off" {
+    const gpa = testing.allocator;
+    const warning = "\u{26a0}\u{fe0f}";
+    const rows = [_][]const []const u8{
+        &.{ "a", "b", "c", warning },
+        &.{ warning, "b", "c", "e\u{301}" },
+        &.{ "a", "b", warning, warning },
+        &.{ "a", "\u{4e2d}", warning },
+        &.{ warning, "b", "\u{4e2d}\u{301}" },
+    };
+    var h: Harness = try .init(gpa, .{ .cols = 4, .rows = rows.len }, .wcwidth);
+    defer h.deinit();
+    const o = try Oracle.init(gpa, h.screen.dimensions(), .wcwidth);
+    defer o.deinit();
+    for (rows, 0..) |cells, row| {
+        var col: u16 = 0;
+        for (cells) |g| {
+            try h.screen.write(col, @intCast(row), g, .{}, .none);
+            col += visor.graphemeWidth(g, .wcwidth);
+        }
+        try expect.equal(@as(u16, 4), col);
+    }
+    _ = try h.frame(o);
+    try expect.equal(@as(usize, 0), (try h.frame(o)).bytes);
+    // One column wide, there is no cell beside it to be written from.
+    var narrow: Harness = try .init(gpa, .{ .cols = 1, .rows = 2 }, .wcwidth);
+    defer narrow.deinit();
+    const beside = try Oracle.init(gpa, narrow.screen.dimensions(), .wcwidth);
+    defer beside.deinit();
+    try narrow.screen.write(0, 0, warning, .{}, .none);
+    try narrow.screen.write(0, 1, "e\u{301}", .{}, .none);
+    _ = try narrow.frame(beside);
+}
+
 //=========================================================================
 // Resizing.
 //
