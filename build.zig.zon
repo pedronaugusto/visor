@@ -1,6 +1,6 @@
 .{
     .name = .visor,
-    .version = "0.8.0",
+    .version = "0.9.0",
     .dependencies = .{
         .aegis = .{
             .url = "git+https://github.com/pedronaugusto/aegis?ref=v0.7.0#fb7df57451b6b8e753ede69f61a803c04eea054e",
@@ -8,18 +8,18 @@
         },
 
         .morse = .{
-            .url = "git+https://github.com/pedronaugusto/morse?ref=v0.11.0#2309033ede8bc6249797fc84a18109c65f819003",
-            .hash = "morse-0.11.0-OKnGoc3dFABnl8Yeb5QqzkG0xuQS0vAP5TbVupYOwy4u",
+            .url = "git+https://github.com/pedronaugusto/morse?ref=v0.12.0#b0cee0190791112433d964870d49ed4b2cf080d4",
+            .hash = "morse-0.12.0-OKnGoYAgFQCzUUSZ6dQ7TzGgxb4BduJTlEEeLxgnwIOE",
         },
 
         .conduit = .{
-            .url = "git+https://github.com/pedronaugusto/conduit?ref=v0.14.0#cb062264385a677de874dc5a61e0a778362c05cc",
-            .hash = "conduit-0.14.0-4rIA78MTHgCpeWCZmF1wgVIyr8t-htqjHHJxumIVXOuF",
+            .url = "git+https://github.com/pedronaugusto/conduit?ref=v0.14.1#26838dec65493906aaa76e8960535c06cf4f8014",
+            .hash = "conduit-0.14.1-4rIA77YUHgA_olzRu_ZxLf8nmpglS1f1cxXTiZaVSiok",
         },
 
         .reactor = .{
-            .url = "git+https://github.com/pedronaugusto/reactor?ref=v0.13.0#77687523a030a7835d3dcc2df7cfe49ec594c5aa",
-            .hash = "reactor-0.13.0-MjQ-WJ99IQBS4fphGNKjmxc92N9S9PzetHy8Obs9pFT_",
+            .url = "git+https://github.com/pedronaugusto/reactor?ref=v0.13.2#25c61748ee1eebd0e077c09432c441a7ef044492",
+            .hash = "reactor-0.13.2-MjQ-WLCoIwA9MVmo-zlwmbltjeDQDRG8ycGDzXhv2D34",
         },
 
         .warp = .{
@@ -37,8 +37,8 @@
             .lazy = true,
         },
         .aperture = .{
-            .url = "git+https://github.com/pedronaugusto/aperture?ref=v0.3.0#29831e57171625c75e457e8c72313b249af46e3c",
-            .hash = "aperture-0.3.0-a2JfsuTjDACnwrbOyXZ36RY1cRR0AVojc1C2U3ZbDR_o",
+            .url = "git+https://github.com/pedronaugusto/aperture?ref=v0.5.0#778c292e0a4653bd271b2265754af89818bae686",
+            .hash = "aperture-0.5.0-a2Jfsu8xFwAqFUyl4sbAZ6Ui2aVU9FEUsyiws_cX_J-L",
             .lazy = true,
         },
     },
@@ -61,8 +61,8 @@
     },
     .tools = .{
         .preflight = .{
-            .url = "git+https://github.com/pedronaugusto/preflight?ref=v0.27.1#f137bc487c92033e92ae3cfcbc48b33df5b81e86",
-            .hash = "preflight-0.27.1-LX1ZwhTbSgA7XURqZEEbqXlBcubjLkqYPHHtNZ3mFO3d",
+            .url = "git+https://github.com/pedronaugusto/preflight?ref=v0.28.0#6ef048d5c2f5d3f937fe89c0f96263605af78f65",
+            .hash = "preflight-0.28.0-LX1ZwnHYSwBgs451HqRB_6d2sg_12VjDCaTaHfd7G8Lf",
         },
     },
 }

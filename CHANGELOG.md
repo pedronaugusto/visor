@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-31
+
+### Breaking
+
+- visor is on morse 0.12.0 and aperture 0.5.0, each a new breaking line: a program that uses either beside visor needs that one.
+
+### Added
+
+- `Caps.program_status`: the terminal takes the Program Status Protocol's reports (`morse.program_status`), as it
+  answered `Caps.Probe`.
+
+### Changed
+
+- Pins reactor 0.13.2 and conduit 0.14.1; developed on preflight 0.28.0.
+
 ## [0.8.0] - 2026-12-29
 
 ### Added
@@ -1140,7 +1155,8 @@ checks them with, and a second module of widgets drawn on the grid.
   the spacing anyway and placed the later parts past the edge. Positions are
   clamped to the area, and a part with no room left is empty.
 
-[Unreleased]: https://github.com/pedronaugusto/visor/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/pedronaugusto/visor/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/pedronaugusto/visor/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/pedronaugusto/visor/compare/v0.7.1...v0.8.0
 [0.6.0]: https://github.com/pedronaugusto/visor/compare/v0.5.9...v0.6.0
 [0.5.9]: https://github.com/pedronaugusto/visor/compare/v0.5.8...v0.5.9
