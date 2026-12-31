@@ -158,6 +158,10 @@ pub const Caps = struct {
     /// frames draw sixels; without it a sixel picture stops a row short of
     /// the bottom.
     sixel_cursor_right: bool = false,
+    /// The Program Status Protocol (OSC 7501): the terminal takes what
+    /// `morse.program_status.report` says the program is doing, and shows it
+    /// where it lists its windows. No frame writes one.
+    program_status: bool = false,
 
     /// How a picture reaches the screen.
     pub const Pictures = enum {
@@ -376,6 +380,7 @@ pub const Caps = struct {
                 // terminal that speaks the protocol; an answer about some
                 // other image is not an answer to it.
                 .graphics => p.caps.kitty_graphics = true,
+                .program_status => p.caps.program_status = true,
                 else => {},
             }
         }
@@ -486,6 +491,13 @@ test "the device attributes answer does not settle the probe while a forwarded a
     try testing.expect(!q.settled(ms(10_000), .fromMilliseconds(50)));
 }
 
+test "a terminal that answers the program status question takes reports" {
+    var p: Caps.Probe = .init(.{ .graphics_id = try morse.graphics.QueryImageId.fromRaw(1) });
+    try testing.expect(!p.caps.program_status);
+    p.feed(answer("\x1b]7501;?:states=idle,working\x1b\\"), ms(1));
+    try testing.expect(p.hasAnswered(.program_status) and p.caps.program_status);
+}
+
 test "a probe answered in full is settled at once" {
     var p: Caps.Probe = .init(.{
         .graphics_id = try morse.graphics.QueryImageId.fromRaw(1),
@@ -510,6 +522,7 @@ test "a probe answered in full is settled at once" {
         .sixel_cursor_right = false,
         .sixel_registers = false,
         .sixel_geometry = false,
+        .program_status = false,
     });
     p.feed(answer("\x1b[?62;4;22c"), ms(5));
     try testing.expect(!p.complete());
