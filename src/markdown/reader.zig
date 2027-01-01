@@ -208,9 +208,9 @@ const Reader = struct {
         r.links.deinit(gpa);
     }
 
-    /// Why no alert, footnote or math comes: the document is parsed with
-    /// `.gfm`, which leaves GitHub's extensions out.
-    const not_gfm = "the document is parsed without GitHub's extensions";
+    /// Why no alert, footnote, math, emoji, definition list or the like comes:
+    /// the document is parsed with `.gfm`, which sets none of their extensions.
+    const not_gfm = "the document is parsed with GFM's extensions alone";
 
     fn read(r: *Reader) !void {
         const src = r.d.own_source;
@@ -227,7 +227,7 @@ const Reader = struct {
                 if (ref.second != 0) len += std.unicode.utf8Encode(ref.second, buffer[len..]) catch 0;
                 try r.put(buffer[0..len]);
             },
-            .math, .footnote_reference => aegis.assert.never(not_gfm),
+            .math, .footnote_reference, .emoji => aegis.assert.never(not_gfm),
             .code => |content| {
                 var code = r.flags();
                 code.code = true;
@@ -310,7 +310,17 @@ const Reader = struct {
             .strong => r.strong += 1,
             .strikethrough => r.strikethrough += 1,
             .link, .image => |link| try r.links.append(gpa, try r.destination(link)),
-            .alert, .footnote => aegis.assert.never(not_gfm),
+            .alert,
+            .footnote,
+            .definition_list,
+            .definition_term,
+            .definition,
+            .div,
+            .superscript,
+            .subscript,
+            .highlight,
+            .insert,
+            => aegis.assert.never(not_gfm),
         }
     }
 
@@ -369,7 +379,17 @@ const Reader = struct {
                 }
                 t.row_cells += 1;
             },
-            .alert, .footnote => aegis.assert.never(not_gfm),
+            .alert,
+            .footnote,
+            .definition_list,
+            .definition_term,
+            .definition,
+            .div,
+            .superscript,
+            .subscript,
+            .highlight,
+            .insert,
+            => aegis.assert.never(not_gfm),
             .emphasis => r.emphasis -|= 1,
             .strong => r.strong -|= 1,
             .strikethrough => r.strikethrough -|= 1,

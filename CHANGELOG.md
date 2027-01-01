@@ -6,6 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.10.0] - 2027-01-01
+
+### Breaking
+
+- visor is on reactor 0.14, conduit 0.15 and datapad 0.4: a program that uses one of them beside it moves to it.
+
+### Changed
+
+- Pins reactor 0.14.0 and datapad 0.4.0; developed on preflight 0.28.1.
+
 ## [0.9.0] - 2026-12-31
 
 ### Breaking
@@ -1155,7 +1165,8 @@ checks them with, and a second module of widgets drawn on the grid.
   the spacing anyway and placed the later parts past the edge. Positions are
   clamped to the area, and a part with no room left is empty.
 
-[Unreleased]: https://github.com/pedronaugusto/visor/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/pedronaugusto/visor/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/pedronaugusto/visor/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/pedronaugusto/visor/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/pedronaugusto/visor/compare/v0.7.1...v0.8.0
 [0.6.0]: https://github.com/pedronaugusto/visor/compare/v0.5.9...v0.6.0
